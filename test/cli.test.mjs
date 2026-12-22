@@ -1,0 +1,136 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { VIEWPORT_PRESETS, formatFindingDetail, formatSummary, parseArguments } from "../src/index.mjs";
+
+test("parseArguments applies default options", () => {
+    const options = parseArguments(["--url", "http://127.0.0.1:4173"]);
+    assert.equal(options.url, "http://127.0.0.1:4173");
+    assert.deepEqual(options.viewports, [VIEWPORT_PRESETS.desktop, VIEWPORT_PRESETS.mobile]);
+    assert.equal(options.crawl, true);
+    assert.equal(options.maxStates, 8);
+    assert.equal(options.waitMilliseconds, 400);
+    assert.equal(options.strictWarnings, false);
+    assert.equal(options.asJson, false);
+});
+
+test("parseArguments parses presets, custom sizes, and flags", () => {
+    const options = parseArguments([
+        "--file",
+        "index.html",
+        "--viewports",
+        "narrow,1024x640",
+        "--no-crawl",
+        "--max-states",
+        "3",
+        "--wait",
+        "0",
+        "--strict-warnings",
+        "--json",
+    ]);
+    assert.equal(options.file, "index.html");
+    assert.deepEqual(options.viewports, [
+        VIEWPORT_PRESETS.narrow,
+        { name: "1024x640", width: 1024, height: 640 },
+    ]);
+    assert.equal(options.crawl, false);
+    assert.equal(options.maxStates, 3);
+    assert.equal(options.waitMilliseconds, 0);
+    assert.equal(options.strictWarnings, true);
+    assert.equal(options.asJson, true);
+});
+
+test("parseArguments rejects invalid viewports and unknown flags", () => {
+    assert.throws(() => parseArguments(["--viewports", "wide"]), /Invalid viewport/);
+    assert.throws(() => parseArguments(["--unknown"]), /Unknown argument/);
+});
+
+test("formatFindingDetail formats every finding type without undefined", () => {
+    assert.equal(
+        formatFindingDetail({
+            kind: "overlap",
+            first: 'button.first "A"',
+            second: 'button.second "B"',
+            overlap: "40x20px",
+            point: [100, 50],
+        }),
+        'button.first "A" overlaps button.second "B" (40x20px at 100,50)'
+    );
+    assert.equal(
+        formatFindingDetail({
+            kind: "surface-overlap",
+            first: 'a "Docs"',
+            second: 'header "Top"',
+            overlap: "80x12px",
+            point: [200, 20],
+        }),
+        'a "Docs" overlaps header "Top" (80x12px at 200,20)'
+    );
+    assert.equal(
+        formatFindingDetail({
+            kind: "text-occluded",
+            first: 'header "Top"',
+            second: 'h1 "Title"',
+            overlap: "200x20px",
+            point: [300, 30],
+        }),
+        'header "Top" overlaps h1 "Title" (200x20px at 300,30)'
+    );
+    assert.equal(
+        formatFindingDetail({
+            kind: "disclosure-sibling-shift",
+            message: 'Sibling control "Next" shifted 20px vertically relative to disclosure trigger',
+        }),
+        'Sibling control "Next" shifted 20px vertically relative to disclosure trigger'
+    );
+    assert.equal(
+        formatFindingDetail({
+            kind: "viewport-clip",
+            element: 'button "Save"',
+            sides: ["right"],
+        }),
+        'button "Save" right'
+    );
+});
+
+test("formatSummary prints state findings using full detail formatter", () => {
+    const summary = formatSummary({
+        url: "http://127.0.0.1:8080/page.html",
+        passed: false,
+        totalFindings: 1,
+        totalWarnings: 0,
+        viewports: [
+            {
+                viewport: "desktop-1280x720",
+                runtimeErrors: [],
+                base: {
+                    interactiveCount: 2,
+                    findingsTotal: 0,
+                    warningsTotal: 0,
+                    findings: [],
+                    warnings: [],
+                    screenshot: null,
+                },
+                deadControls: [],
+                statesWithNewIssues: [
+                    {
+                        state: "Open Dialog",
+                        findingsTotal: 1,
+                        findings: [
+                            {
+                                kind: "surface-overlap",
+                                first: 'button "One"',
+                                second: 'header "Nav"',
+                                overlap: "10x10px",
+                                point: [12, 14],
+                            },
+                        ],
+                        screenshot: null,
+                    },
+                ],
+            },
+        ],
+    });
+    assert.match(summary, /loupe FAIL \(1 findings, 0 warnings\)/);
+    assert.match(summary, /button "One" overlaps header "Nav" \(10x10px at 12,14\)/);
+    assert.doesNotMatch(summary, /undefined/);
+});

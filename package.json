@@ -1,0 +1,32 @@
+{
+  "name": "@codepawlhq/loupe",
+  "version": "0.1.0",
+  "description": "Zero-selector DOM, layout, and interactive state probe for web apps and AI coding agents.",
+  "type": "module",
+  "license": "MIT",
+  "repository": "https://github.com/codepawl/loupe",
+  "homepage": "https://github.com/codepawl/loupe#readme",
+  "bin": {
+    "loupe": "./bin/loupe.mjs"
+  },
+  "exports": {
+    ".": "./src/index.mjs"
+  },
+  "files": [
+    "bin",
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node bin/loupe.mjs",
+    "test": "node --test test/cli.test.mjs test/probe.test.mjs",
+    "test:unit": "node --test test/cli.test.mjs"
+  },
+  "dependencies": {
+    "playwright-core": "^1.52.0"
+  }
+}
