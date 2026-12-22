@@ -22,4 +22,4 @@ export const MIME_TYPES = Object.freeze({
 });
 
 export const DANGEROUS_LABEL_PATTERN =
-    /\b(delete|remove|destroy|reset|clear all|logout|log out|sign out|pay|purchase|buy|checkout|submit|send|publish|deploy|kill|close window|uninstall|erase|wipe|format)\b/i;
+    /\b(delete|remove|destroy|reset|clear all|logout|log out|sign out|pay|purchase|buy|checkout|submit|send|publish|deploy|kill|close window|uninstall|erase|wipe|format|choose\s+folder|pick\s+folder|select\s+folder|open\s+folder|browse|upload|attach\s+file)\b/i;

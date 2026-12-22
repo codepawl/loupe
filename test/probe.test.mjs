@@ -343,3 +343,349 @@ test("catches horizontal overflow, broken image, and unlabeled button", async ()
         assert.ok(kinds.has("unlabeled-control"));
     });
 });
+
+test("detects orphan flex wrap and ignores single row or balanced 2x2 grid", async () => {
+    const orphanHtml = `<!doctype html>
+    <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <style>
+      body { margin: 20px; font-family: sans-serif; }
+      .pills { display: flex; flex-wrap: wrap; gap: 6px; width: 440px; }
+      .pills button { height: 34px; padding: 0 14px; white-space: nowrap; }
+    </style></head>
+    <body>
+      <div class="pills">
+        <button type="button">Antigravity</button>
+        <button type="button">Codex Provider</button>
+        <button type="button">Claude Code CLI</button>
+        <button type="button">Ollama / OpenAI</button>
+      </div>
+    </body></html>`;
+    await withFixture(orphanHtml, async (filePath, screenshotDirectory) => {
+        const result = await runProbe({
+            file: filePath,
+            viewports: [VIEWPORT_PRESETS.desktop],
+            crawl: false,
+            maxStates: 0,
+            waitMilliseconds: 0,
+            screenshotsDirectory: screenshotDirectory,
+            strictWarnings: false,
+        });
+        assert.equal(result.passed, false);
+        const orphan = result.viewports[0].base.findings.find((finding) => finding.kind === "orphan-wrap");
+        assert.ok(orphan, formatSummary(result));
+        assert.match(orphan.message, /3\+1/);
+    });
+
+    const cleanRowHtml = `<!doctype html>
+    <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <style>
+      body { margin: 20px; font-family: sans-serif; }
+      .pills { display: flex; flex-wrap: wrap; gap: 6px; width: 560px; }
+      .pills button { height: 34px; padding: 0 12px; white-space: nowrap; }
+    </style></head>
+    <body>
+      <div class="pills">
+        <button type="button">Antigravity</button>
+        <button type="button">Codex</button>
+        <button type="button">Claude Code</button>
+        <button type="button">Ollama / OpenAI</button>
+      </div>
+    </body></html>`;
+    await withFixture(cleanRowHtml, async (filePath, screenshotDirectory) => {
+        const result = await runProbe({
+            file: filePath,
+            viewports: [VIEWPORT_PRESETS.desktop],
+            crawl: false,
+            maxStates: 0,
+            waitMilliseconds: 0,
+            screenshotsDirectory: screenshotDirectory,
+            strictWarnings: false,
+        });
+        assert.equal(result.passed, true, formatSummary(result));
+    });
+
+    const balancedGridHtml = `<!doctype html>
+    <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <style>
+      body { margin: 20px; font-family: sans-serif; }
+      .pills { display: flex; flex-wrap: wrap; gap: 6px; width: 320px; }
+      .pills button { width: 150px; height: 34px; }
+    </style></head>
+    <body>
+      <div class="pills">
+        <button type="button">Antigravity</button>
+        <button type="button">Codex</button>
+        <button type="button">Claude Code</button>
+        <button type="button">Ollama / API</button>
+      </div>
+    </body></html>`;
+    await withFixture(balancedGridHtml, async (filePath, screenshotDirectory) => {
+        const result = await runProbe({
+            file: filePath,
+            viewports: [VIEWPORT_PRESETS.desktop],
+            crawl: false,
+            maxStates: 0,
+            waitMilliseconds: 0,
+            screenshotsDirectory: screenshotDirectory,
+            strictWarnings: false,
+        });
+        assert.equal(result.passed, true, formatSummary(result));
+    });
+});
+
+test("detects nested vertical scroll inside floating overlay and passes single scroll", async () => {
+    const nestedHtml = `<!doctype html>
+    <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <style>
+      body { margin: 0; font-family: sans-serif; }
+      .popover { position: fixed; top: 40px; left: 40px; width: 280px; height: 180px; overflow-y: auto; background: #fff; border: 1px solid #ccc; }
+      .inner { height: 120px; overflow-y: auto; }
+      .row { height: 50px; }
+      .spacer { height: 140px; }
+    </style></head>
+    <body>
+      <div class="popover" role="menu">
+        <div class="inner">
+          <div class="row">Option 1</div>
+          <div class="row">Option 2</div>
+          <div class="row">Option 3</div>
+          <div class="row">Option 4</div>
+        </div>
+        <div class="spacer">Extra</div>
+      </div>
+    </body></html>`;
+    await withFixture(nestedHtml, async (filePath, screenshotDirectory) => {
+        const result = await runProbe({
+            file: filePath,
+            viewports: [VIEWPORT_PRESETS.desktop],
+            crawl: false,
+            maxStates: 0,
+            waitMilliseconds: 0,
+            screenshotsDirectory: screenshotDirectory,
+            strictWarnings: false,
+        });
+        assert.equal(result.passed, false);
+        assert.ok(
+            result.viewports[0].base.findings.some((finding) => finding.kind === "nested-scroll"),
+            formatSummary(result)
+        );
+    });
+
+    const singleScrollHtml = `<!doctype html>
+    <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <style>
+      body { margin: 0; font-family: sans-serif; }
+      .popover { position: fixed; top: 40px; left: 40px; width: 280px; height: 180px; overflow-y: auto; background: #fff; border: 1px solid #ccc; }
+      .row { height: 50px; }
+    </style></head>
+    <body>
+      <div class="popover" role="menu">
+        <div class="row">Option 1</div>
+        <div class="row">Option 2</div>
+        <div class="row">Option 3</div>
+        <div class="row">Option 4</div>
+        <div class="row">Option 5</div>
+      </div>
+    </body></html>`;
+    await withFixture(singleScrollHtml, async (filePath, screenshotDirectory) => {
+        const result = await runProbe({
+            file: filePath,
+            viewports: [VIEWPORT_PRESETS.desktop],
+            crawl: false,
+            maxStates: 0,
+            waitMilliseconds: 0,
+            screenshotsDirectory: screenshotDirectory,
+            strictWarnings: false,
+        });
+        assert.equal(result.passed, true, formatSummary(result));
+    });
+});
+
+test("detects all-disabled floating menu and ignores menus with an enabled item", async () => {
+    const disabledHtml = `<!doctype html>
+    <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <style>
+      body { margin: 0; font-family: sans-serif; }
+      .menu { position: fixed; top: 40px; left: 40px; width: 200px; background: #fff; border: 1px solid #ddd; display: flex; flex-direction: column; }
+      .menu button { height: 34px; text-align: left; }
+    </style></head>
+    <body>
+      <div class="menu" role="menu">
+        <button type="button" disabled>Export Markdown</button>
+        <button type="button" disabled>Export JSONL</button>
+        <button type="button" disabled>Fork thread</button>
+      </div>
+    </body></html>`;
+    await withFixture(disabledHtml, async (filePath, screenshotDirectory) => {
+        const result = await runProbe({
+            file: filePath,
+            viewports: [VIEWPORT_PRESETS.desktop],
+            crawl: false,
+            maxStates: 0,
+            waitMilliseconds: 0,
+            screenshotsDirectory: screenshotDirectory,
+            strictWarnings: false,
+        });
+        assert.equal(result.passed, false);
+        assert.ok(
+            result.viewports[0].base.findings.some((finding) => finding.kind === "all-disabled-menu"),
+            formatSummary(result)
+        );
+    });
+
+    const enabledHtml = disabledHtml.replace("<button type=\"button\" disabled>Fork thread</button>", "<button type=\"button\">Fork thread</button>");
+    await withFixture(enabledHtml, async (filePath, screenshotDirectory) => {
+        const result = await runProbe({
+            file: filePath,
+            viewports: [VIEWPORT_PRESETS.desktop],
+            crawl: false,
+            maxStates: 0,
+            waitMilliseconds: 0,
+            screenshotsDirectory: screenshotDirectory,
+            strictWarnings: false,
+        });
+        assert.equal(result.passed, true, formatSummary(result));
+    });
+});
+
+test("detects undismissible popover on outside click and passes dismissible popover", async () => {
+    const stuckHtml = `<!doctype html>
+    <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <style>
+      body { margin: 20px; font-family: sans-serif; }
+      button { height: 36px; padding: 0 12px; }
+      .menu { position: absolute; top: 70px; left: 20px; width: 180px; background: #fff; border: 1px solid #ddd; display: flex; flex-direction: column; }
+    </style></head>
+    <body>
+      <button type="button" id="trigger" aria-haspopup="menu" aria-expanded="false">More</button>
+      <div class="menu" id="menu" role="menu" hidden>
+        <button type="button">Copy</button>
+        <button type="button">Export</button>
+      </div>
+      <script>
+        const trigger = document.getElementById("trigger");
+        const menu = document.getElementById("menu");
+        trigger.addEventListener("click", () => {
+          const open = menu.hidden;
+          menu.hidden = !open;
+          trigger.setAttribute("aria-expanded", String(open));
+        });
+      </script>
+    </body></html>`;
+    await withFixture(stuckHtml, async (filePath, screenshotDirectory) => {
+        const result = await runProbe({
+            file: filePath,
+            viewports: [VIEWPORT_PRESETS.desktop],
+            crawl: true,
+            maxStates: 2,
+            waitMilliseconds: 0,
+            screenshotsDirectory: screenshotDirectory,
+            strictWarnings: false,
+        });
+        assert.equal(result.passed, false);
+        const stateFinding = result.viewports[0].statesWithNewIssues
+            .flatMap((state) => state.findings || [])
+            .find((finding) => finding.kind === "undismissible-popover");
+        assert.ok(stateFinding, formatSummary(result));
+    });
+
+    const dismissibleHtml = stuckHtml.replace(
+        "</script>",
+        `document.addEventListener("click", (event) => {
+          if (!menu.contains(event.target) && event.target !== trigger) {
+            menu.hidden = true;
+            trigger.setAttribute("aria-expanded", "false");
+          }
+        });
+        </script>`
+    );
+    await withFixture(dismissibleHtml, async (filePath, screenshotDirectory) => {
+        const result = await runProbe({
+            file: filePath,
+            viewports: [VIEWPORT_PRESETS.desktop],
+            crawl: true,
+            maxStates: 2,
+            waitMilliseconds: 0,
+            screenshotsDirectory: screenshotDirectory,
+            strictWarnings: false,
+        });
+        assert.equal(result.passed, true, formatSummary(result));
+    });
+});
+
+test("warns on duplicate search inputs and redundant back controls without false positives", async () => {
+    const duplicateHtml = `<!doctype html>
+    <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <style>
+      body { margin: 0; font-family: sans-serif; }
+      header { padding: 12px 16px; display: flex; gap: 12px; }
+      main { padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+      button { height: 34px; width: 140px; }
+      input { height: 32px; width: 220px; }
+    </style></head>
+    <body>
+      <header>
+        <button type="button">Back</button>
+        <input type="search" placeholder="Search threads">
+      </header>
+      <main>
+        <button type="button">Back to chats</button>
+        <input type="search" placeholder="Search settings">
+      </main>
+    </body></html>`;
+    await withFixture(duplicateHtml, async (filePath, screenshotDirectory) => {
+        const result = await runProbe({
+            file: filePath,
+            viewports: [VIEWPORT_PRESETS.desktop],
+            crawl: false,
+            maxStates: 0,
+            waitMilliseconds: 0,
+            screenshotsDirectory: screenshotDirectory,
+            strictWarnings: false,
+        });
+        assert.equal(result.passed, true, formatSummary(result));
+        const duplicateWarnings = result.viewports[0].base.warnings.filter((warning) => warning.kind === "duplicate-control");
+        assert.equal(duplicateWarnings.length, 2, formatSummary(result));
+
+        const strictResult = await runProbe({
+            file: filePath,
+            viewports: [VIEWPORT_PRESETS.desktop],
+            crawl: false,
+            maxStates: 0,
+            waitMilliseconds: 0,
+            screenshotsDirectory: screenshotDirectory,
+            strictWarnings: true,
+        });
+        assert.equal(strictResult.passed, false);
+    });
+
+    const cleanHtml = `<!doctype html>
+    <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <style>
+      body { margin: 0; font-family: sans-serif; }
+      header { padding: 12px 16px; display: flex; gap: 12px; }
+      main { padding: 16px; }
+      button { height: 34px; }
+      input { height: 32px; }
+    </style></head>
+    <body>
+      <header>
+        <button type="button">Back</button>
+        <input type="search" placeholder="Search settings">
+      </header>
+      <main><p>Single search and single back button.</p></main>
+    </body></html>`;
+    await withFixture(cleanHtml, async (filePath, screenshotDirectory) => {
+        const result = await runProbe({
+            file: filePath,
+            viewports: [VIEWPORT_PRESETS.desktop],
+            crawl: false,
+            maxStates: 0,
+            waitMilliseconds: 0,
+            screenshotsDirectory: screenshotDirectory,
+            strictWarnings: true,
+        });
+        assert.equal(result.passed, true, formatSummary(result));
+        assert.equal(result.totalWarnings, 0);
+    });
+});

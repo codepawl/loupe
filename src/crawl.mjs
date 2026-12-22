@@ -38,7 +38,7 @@ export async function collectCrawlCandidates(page, maxStates) {
     return page.evaluate(
         ({ limit, dangerousSource }) => {
             const dangerous = new RegExp(dangerousSource, "i");
-            const selector = '[role="tab"], details > summary, button[aria-expanded], button[aria-pressed], nav button, [class*="tab"] button, [class*="mode"] button';
+            const selector = '[role="tab"], details > summary, button[aria-expanded], button[aria-haspopup], button[aria-pressed], nav button, [class*="tab"] button, [class*="mode"] button';
             const candidates = [];
             const seenLabels = new Set();
             for (const element of document.querySelectorAll(selector)) {
@@ -126,6 +126,155 @@ export async function dismissOpenOverlay(page) {
         await page.mouse.click(4, 4).catch(() => {});
     }
     await page.waitForTimeout(150);
+}
+
+export async function readTriggerExpandedState(page, probeId) {
+    return page.evaluate((id) => {
+        const trigger = document.querySelector(`[data-loupe-id="${id}"]`);
+        if (!trigger) {
+            return { expanded: null, hasPopup: false, inDetails: false };
+        }
+        return {
+            expanded: trigger.getAttribute("aria-expanded"),
+            hasPopup: trigger.hasAttribute("aria-haspopup"),
+            inDetails: trigger.tagName === "SUMMARY" || Boolean(trigger.closest("details")),
+        };
+    }, probeId);
+}
+
+export async function snapshotFloatingSurfaces(page) {
+    return page.evaluate(() => {
+        const viewportWidth = window.innerWidth;
+        const viewportHeight = window.innerHeight;
+        const isBackdrop = (element) => {
+            const style = getComputedStyle(element);
+            if (style.position !== "fixed") {
+                return false;
+            }
+            const rect = element.getBoundingClientRect();
+            return rect.width >= viewportWidth * 0.9 && rect.height >= viewportHeight * 0.9;
+        };
+        const isVisible = (element) => {
+            if (element.closest('[hidden], [hidden="until-found"], [aria-hidden="true"]')) {
+                return false;
+            }
+            const style = getComputedStyle(element);
+            if (style.display === "none" || style.visibility === "hidden" || parseFloat(style.opacity) === 0) {
+                return false;
+            }
+            const rect = element.getBoundingClientRect();
+            return rect.width > 1 && rect.height > 1;
+        };
+        const surfaces = [];
+        for (const element of document.querySelectorAll("body *")) {
+            if (!isVisible(element)) {
+                continue;
+            }
+            const isModal = element.matches('dialog[open], [role="dialog"], [role="alertdialog"], [aria-modal="true"]');
+            const isMenu = element.matches('[role="menu"], [role="listbox"], [popover]:popover-open');
+            const style = getComputedStyle(element);
+            const rect = element.getBoundingClientRect();
+            const isFloatingPanel =
+                (style.position === "fixed" || style.position === "absolute") &&
+                !isBackdrop(element) &&
+                !element.matches("header, nav, footer, aside") &&
+                rect.width >= 60 &&
+                rect.height >= 36 &&
+                rect.height < viewportHeight * 0.9;
+            if (isModal || isMenu || isFloatingPanel) {
+                surfaces.push({
+                    left: rect.left,
+                    top: rect.top,
+                    right: rect.right,
+                    bottom: rect.bottom,
+                    isModal,
+                });
+            }
+        }
+        return surfaces;
+    });
+}
+
+async function findSafeOutsidePoint(page, probeId, floatingRects) {
+    return page.evaluate(({ id, rects }) => {
+        const width = window.innerWidth;
+        const height = window.innerHeight;
+        const trigger = document.querySelector(`[data-loupe-id="${id}"]`);
+        const blocked = [...rects];
+        if (trigger) {
+            const rect = trigger.getBoundingClientRect();
+            blocked.push({ left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom });
+        }
+        const candidates = [
+            { x: 4, y: 4 },
+            { x: Math.max(4, width - 4), y: 4 },
+            { x: 4, y: Math.max(4, height - 4) },
+            { x: Math.max(4, width - 4), y: Math.max(4, height - 4) },
+            { x: Math.round(width / 2), y: 4 },
+        ];
+        const hitRect = (point, rect) =>
+            point.x >= rect.left - 2 && point.x <= rect.right + 2 && point.y >= rect.top - 2 && point.y <= rect.bottom + 2;
+        return candidates.find((point) => blocked.every((rect) => !hitRect(point, rect))) || { x: 4, y: 4 };
+    }, { id: probeId, rects: floatingRects });
+}
+
+export async function verifyAndDismissOverlay(page, probeId, triggerLabel, beforeState) {
+    const issues = [];
+    const hasModalNow = await hasOpenOverlay(page);
+    const floatingAfter = await snapshotFloatingSurfaces(page);
+    const triggerAfter = await readTriggerExpandedState(page, probeId);
+    const openedModal = !beforeState.hadOverlayBefore && hasModalNow;
+    const openedPopover =
+        !openedModal &&
+        !triggerAfter.inDetails &&
+        ((beforeState.expandedBefore !== "true" &&
+            triggerAfter.expanded === "true" &&
+            (triggerAfter.hasPopup || floatingAfter.length > beforeState.floatingCountBefore)) ||
+            floatingAfter.length > beforeState.floatingCountBefore);
+
+    if (!openedModal && !openedPopover) {
+        return issues;
+    }
+
+    if (openedModal) {
+        await page.keyboard.press("Escape");
+        await page.waitForTimeout(150);
+        if (await hasOpenOverlay(page)) {
+            issues.push(`Dialog opened by "${triggerLabel}" stayed open after pressing Escape`);
+            await dismissOpenOverlay(page);
+        }
+        return issues;
+    }
+
+    const safePoint = await findSafeOutsidePoint(page, probeId, floatingAfter);
+    await page.mouse.click(safePoint.x, safePoint.y).catch(() => {});
+    await page.waitForTimeout(150);
+    const floatingAfterClick = await snapshotFloatingSurfaces(page);
+    const triggerAfterClick = await readTriggerExpandedState(page, probeId);
+    const stillOpenAfterClick =
+        (triggerAfter.expanded === "true" && triggerAfterClick.expanded === "true") ||
+        floatingAfterClick.length > beforeState.floatingCountBefore;
+
+    if (stillOpenAfterClick) {
+        await page.keyboard.press("Escape");
+        await page.waitForTimeout(150);
+        const floatingAfterEscape = await snapshotFloatingSurfaces(page);
+        const triggerAfterEscape = await readTriggerExpandedState(page, probeId);
+        const stillOpenAfterEscape =
+            (triggerAfter.expanded === "true" && triggerAfterEscape.expanded === "true") ||
+            floatingAfterEscape.length > beforeState.floatingCountBefore;
+        if (stillOpenAfterEscape) {
+            issues.push(`Popover opened by "${triggerLabel}" stayed open after clicking outside and pressing Escape`);
+            const targetLocator = page.locator(`[data-loupe-id="${probeId}"]`).first();
+            if ((await targetLocator.count()) > 0 && (await targetLocator.isVisible().catch(() => false))) {
+                await targetLocator.click({ timeout: 1000 }).catch(() => {});
+                await page.waitForTimeout(100);
+            }
+        } else {
+            issues.push(`Popover opened by "${triggerLabel}" stayed open after clicking outside`);
+        }
+    }
+    return issues;
 }
 
 export async function measureSiblingOffsetsBefore(page, probeId) {

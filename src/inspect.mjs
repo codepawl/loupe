@@ -399,6 +399,221 @@ export async function inspectPageState(page) {
             }
         }
 
+        // orphan-wrap: flex-wrap row with 3..12 pill/button/link items where last row has 1 orphan item
+        for (const container of allElements) {
+            const containerStyle = getComputedStyle(container);
+            const isFlex = containerStyle.display === "flex" || containerStyle.display === "inline-flex";
+            const isRow = containerStyle.flexDirection.startsWith("row");
+            const isWrap = containerStyle.flexWrap === "wrap" || containerStyle.flexWrap === "wrap-reverse";
+            if (!isFlex || !isRow || !isWrap) {
+                continue;
+            }
+            const containerBox = container.getBoundingClientRect();
+            if (containerBox.width < 240) {
+                continue;
+            }
+            const visibleChildren = [...container.children].filter((child) => isVisible(child));
+            if (visibleChildren.length < 3 || visibleChildren.length > 12) {
+                continue;
+            }
+            const itemSelector = 'button, a, [role="tab"], [role="button"], [role="radio"], [role="option"], label';
+            const allMatchItem = visibleChildren.every((child) => {
+                if (!child.matches(itemSelector)) {
+                    return false;
+                }
+                return child.getBoundingClientRect().height <= 64;
+            });
+            if (!allMatchItem) {
+                continue;
+            }
+            const childEntries = visibleChildren
+                .map((element) => ({ element, rect: element.getBoundingClientRect() }))
+                .sort((first, second) => (Math.abs(first.rect.top - second.rect.top) > 4 ? first.rect.top - second.rect.top : first.rect.left - second.rect.left));
+            const rows = [];
+            for (const entry of childEntries) {
+                const currentRow = rows.length > 0 ? rows[rows.length - 1] : null;
+                if (
+                    currentRow &&
+                    Math.abs(entry.rect.top - currentRow.top) <= Math.max(8, Math.min(currentRow.height, entry.rect.height) * 0.45)
+                ) {
+                    currentRow.items.push(entry);
+                    currentRow.height = Math.max(currentRow.height, entry.rect.height);
+                } else {
+                    rows.push({ top: entry.rect.top, height: entry.rect.height, items: [entry] });
+                }
+            }
+            if (rows.length < 2) {
+                continue;
+            }
+            const lastRow = rows[rows.length - 1];
+            const previousRow = rows[rows.length - 2];
+            if (lastRow.items.length === 1 && previousRow.items.length >= 2) {
+                const orphanItem = lastRow.items[0];
+                if (orphanItem.rect.width < containerBox.width * 0.65) {
+                    const paddingRight = parseFloat(containerStyle.paddingRight) || 0;
+                    const previousRowRight = Math.max(...previousRow.items.map((entry) => entry.rect.right));
+                    const unusedWidth = Math.max(0, Math.round(containerBox.right - paddingRight - previousRowRight));
+                    const rowPattern = rows.map((row) => row.items.length).join("+");
+                    findings.push({
+                        kind: "orphan-wrap",
+                        element: describeElement(container),
+                        message: `Flex row wrapped 1 orphan item (${describeElement(orphanItem.element)}) onto the last line (${rowPattern}, ${unusedWidth}px unused on previous row)`,
+                    });
+                    highlightBoxes.push({ label: "ORPHAN", ...boxOf(containerBox) });
+                }
+            }
+        }
+
+        // nested-scroll: floating overlay with both an outer and inner vertically scrollable element
+        const scrollsVertically = (element) => {
+            const style = getComputedStyle(element);
+            return (style.overflowY === "auto" || style.overflowY === "scroll") && element.scrollHeight > element.clientHeight + 4;
+        };
+        const floatingOverlays = allElements.filter((element) => {
+            if (element.matches('dialog[open], [role="dialog"], [role="alertdialog"], [aria-modal="true"], [role="menu"], [role="listbox"], [popover]:popover-open')) {
+                return true;
+            }
+            const style = getComputedStyle(element);
+            if (style.position !== "fixed" && style.position !== "absolute") {
+                return false;
+            }
+            if (isFullscreenBackdrop(element) || element.matches("header, nav, footer, aside")) {
+                return false;
+            }
+            const rect = element.getBoundingClientRect();
+            return rect.width >= 80 && rect.height >= 40 && rect.height < viewportHeight * 0.9;
+        });
+        const seenNestedScrollInner = new Set();
+        for (const overlay of floatingOverlays) {
+            const scrollables = [overlay, ...overlay.querySelectorAll("*")].filter(
+                (node) => isVisible(node) && scrollsVertically(node)
+            );
+            for (const outer of scrollables) {
+                for (const inner of scrollables) {
+                    if (outer === inner || !outer.contains(inner) || seenNestedScrollInner.has(inner)) {
+                        continue;
+                    }
+                    seenNestedScrollInner.add(inner);
+                    findings.push({
+                        kind: "nested-scroll",
+                        element: describeElement(inner),
+                        message: `Nested vertical scroll inside ${describeElement(overlay)} (${describeElement(outer)} and ${describeElement(inner)} both scroll)`,
+                    });
+                    highlightBoxes.push({ label: "NESTED-SCROLL", ...boxOf(inner.getBoundingClientRect()) });
+                }
+            }
+        }
+
+        // all-disabled-menu: visible floating menu container where every item is disabled
+        const menuContainers = allElements.filter((element) => {
+            if (element.matches('[role="menu"], [role="listbox"], [popover]:popover-open')) {
+                return true;
+            }
+            const style = getComputedStyle(element);
+            if (style.position !== "fixed" && style.position !== "absolute") {
+                return false;
+            }
+            if (isFullscreenBackdrop(element) || element.matches('header, nav, footer, aside, dialog, [role="dialog"], [role="alertdialog"]')) {
+                return false;
+            }
+            const rect = element.getBoundingClientRect();
+            return rect.width <= 480 && rect.height <= 480;
+        });
+        const innermostMenus = menuContainers.filter(
+            (candidate) => !menuContainers.some((other) => other !== candidate && candidate.contains(other))
+        );
+        for (const menuContainer of innermostMenus) {
+            const menuItems = [...menuContainer.querySelectorAll('button, [role="menuitem"], [role="option"], [role="menuitemcheckbox"], [role="menuitemradio"]')].filter(
+                (item) => isVisible(item)
+            );
+            if (menuItems.length >= 2) {
+                const allDisabled = menuItems.every(
+                    (item) => Boolean(item.disabled) || item.getAttribute("aria-disabled") === "true"
+                );
+                if (allDisabled) {
+                    findings.push({
+                        kind: "all-disabled-menu",
+                        element: describeElement(menuContainer),
+                        message: `Visible menu ${describeElement(menuContainer)} has ${menuItems.length} items and all are disabled`,
+                    });
+                    highlightBoxes.push({ label: "ALL-DISABLED", ...boxOf(menuContainer.getBoundingClientRect()) });
+                }
+            }
+        }
+
+        // duplicate-control (warnings): simultaneous search inputs, redundant back controls, identical sibling buttons
+        const searchInputs = allElements.filter((element) => {
+            if (!element.matches("input")) {
+                return false;
+            }
+            const inputType = (element.getAttribute("type") || "text").toLowerCase();
+            if (inputType === "hidden" || inputType === "checkbox" || inputType === "radio" || inputType === "file" || inputType === "submit" || inputType === "button") {
+                return false;
+            }
+            const role = (element.getAttribute("role") || "").toLowerCase();
+            const hint = `${element.getAttribute("placeholder") || ""} ${element.getAttribute("aria-label") || ""}`;
+            return inputType === "search" || role === "searchbox" || /\bsearch\b/i.test(hint);
+        });
+        if (searchInputs.length >= 2) {
+            warnings.push({
+                kind: "duplicate-control",
+                element: searchInputs.slice(0, 3).map(describeElement).join(" & "),
+                message: `${searchInputs.length} search inputs visible simultaneously`,
+            });
+        }
+
+        const normalizeControlLabel = (element) =>
+            (element.getAttribute("aria-label") || element.textContent || "").trim().replace(/\s+/g, " ");
+        const headerSelector = 'header, [role="banner"], [role="toolbar"]';
+        const headerBackControl = allElements.find((element) => {
+            if (!element.matches('button, a, [role="button"]') || !element.closest(headerSelector)) {
+                return false;
+            }
+            return /^(go\s+)?back\b/i.test(normalizeControlLabel(element));
+        });
+        if (headerBackControl) {
+            const secondaryBackControl = allElements.find((element) => {
+                if (!element.matches('button, a, [role="button"]') || element.closest(headerSelector)) {
+                    return false;
+                }
+                return /^(go\s+)?back(\s+to\b.*)?$/i.test(normalizeControlLabel(element));
+            });
+            if (secondaryBackControl) {
+                warnings.push({
+                    kind: "duplicate-control",
+                    element: describeElement(secondaryBackControl),
+                    message: `Redundant back control while top bar already has ${describeElement(headerBackControl)}`,
+                });
+            }
+        }
+
+        for (const container of allElements) {
+            const siblingButtons = [...container.children].filter(
+                (child) => child.matches("button") && isVisible(child) && !child.disabled
+            );
+            if (siblingButtons.length < 2) {
+                continue;
+            }
+            const seenLabels = new Map();
+            for (const button of siblingButtons) {
+                const label = normalizeControlLabel(button).toLowerCase();
+                if (label.length < 2) {
+                    continue;
+                }
+                seenLabels.set(label, (seenLabels.get(label) || 0) + 1);
+            }
+            for (const [label, count] of seenLabels.entries()) {
+                if (count >= 2) {
+                    warnings.push({
+                        kind: "duplicate-control",
+                        element: describeElement(container),
+                        message: `Duplicate sibling buttons labeled "${label}" in the same container`,
+                    });
+                    break;
+                }
+            }
+        }
+
         return {
             interactiveCount: interactive.length,
             findings: findings.slice(0, 30),

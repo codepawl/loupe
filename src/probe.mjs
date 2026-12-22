@@ -3,12 +3,14 @@ import path from "node:path";
 import { collectSearchRoots, launchBrowser, loadPlaywright } from "./browser.mjs";
 import {
     collectCrawlCandidates,
-    dismissOpenOverlay,
     fingerprintsDiffer,
     hasOpenOverlay,
     measureSiblingOffsetsBefore,
     measureSiblingShiftIssues,
     readPageFingerprint,
+    readTriggerExpandedState,
+    snapshotFloatingSurfaces,
+    verifyAndDismissOverlay,
 } from "./crawl.mjs";
 import { inspectPageState } from "./inspect.mjs";
 import { saveAnnotatedScreenshot } from "./screenshot.mjs";
@@ -28,7 +30,11 @@ async function crawlInteractiveStates(page, options, baseResult, runtimeErrors, 
             if ((await targetLocator.count()) === 0 || !(await targetLocator.isVisible().catch(() => false))) {
                 continue;
             }
-            const overlayOpenBefore = await hasOpenOverlay(page);
+            const beforeOverlayState = {
+                hadOverlayBefore: await hasOpenOverlay(page),
+                floatingCountBefore: (await snapshotFloatingSurfaces(page)).length,
+                expandedBefore: (await readTriggerExpandedState(page, candidate.probeId)).expanded,
+            };
             await targetLocator.scrollIntoViewIfNeeded({ timeout: 2000 });
             await targetLocator.click({ timeout: 2000 });
             await page.waitForTimeout(250);
@@ -45,13 +51,25 @@ async function crawlInteractiveStates(page, options, baseResult, runtimeErrors, 
             if (!fingerprintsDiffer(before, after) && newErrors.length === 0) {
                 deadControls.push(candidate.label);
             }
-            if (stateInspection.findingsTotal > baseResult.findingsTotal || newErrors.length > 0) {
-                let stateScreenshot = null;
-                if (stateInspection.findingsTotal > 0) {
+            let stateScreenshot = null;
+            if (stateInspection.findingsTotal > baseResult.findingsTotal && stateInspection.findingsTotal > 0) {
+                const safeSlug = candidate.label.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 24) || `state-${stateIndex}`;
+                stateScreenshot = path.join(screenshotsDirectory, `${viewport.name}-${safeSlug}.png`);
+                await saveAnnotatedScreenshot(page, stateInspection.highlightBoxes, stateScreenshot);
+            }
+            const dismissIssues = await verifyAndDismissOverlay(page, candidate.probeId, candidate.label, beforeOverlayState);
+            if (dismissIssues.length > 0) {
+                for (const message of dismissIssues) {
+                    stateInspection.findings.push({ kind: "undismissible-popover", message });
+                }
+                stateInspection.findingsTotal += dismissIssues.length;
+                if (!stateScreenshot) {
                     const safeSlug = candidate.label.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 24) || `state-${stateIndex}`;
                     stateScreenshot = path.join(screenshotsDirectory, `${viewport.name}-${safeSlug}.png`);
                     await saveAnnotatedScreenshot(page, stateInspection.highlightBoxes, stateScreenshot);
                 }
+            }
+            if (stateInspection.findingsTotal > baseResult.findingsTotal || newErrors.length > 0 || dismissIssues.length > 0) {
                 stateResults.push({
                     state: candidate.label,
                     findings: stateInspection.findings,
@@ -60,9 +78,6 @@ async function crawlInteractiveStates(page, options, baseResult, runtimeErrors, 
                     newErrors,
                     screenshot: stateScreenshot,
                 });
-            }
-            if (!overlayOpenBefore && (await hasOpenOverlay(page))) {
-                await dismissOpenOverlay(page);
             }
         } catch (error) {
             stateResults.push({

@@ -36,7 +36,11 @@ export function formatSummary(result) {
             lines.push(`    warnings (no-op clicks): ${report.deadControls.join(", ")}`);
         }
         for (const warning of report.base.warnings.slice(0, 5)) {
-            lines.push(`    warning [${warning.kind}]: ${warning.element} (${warning.size || `${warning.scrollWidth}px > ${warning.clientWidth}px`})`);
+            const detail =
+                warning.message ||
+                warning.size ||
+                (warning.scrollWidth != null ? `${warning.scrollWidth}px > ${warning.clientWidth}px` : "");
+            lines.push(`    warning [${warning.kind}]: ${warning.element}${detail ? ` (${detail})` : ""}`);
         }
     }
     return lines.join("\n") + "\n";

@@ -134,3 +134,43 @@ test("formatSummary prints state findings using full detail formatter", () => {
     assert.match(summary, /button "One" overlaps header "Nav" \(10x10px at 12,14\)/);
     assert.doesNotMatch(summary, /undefined/);
 });
+
+test("formatSummary formats duplicate-control warnings and new finding kinds cleanly", () => {
+    const summary = formatSummary({
+        url: "http://127.0.0.1:8080/page.html",
+        passed: false,
+        totalFindings: 1,
+        totalWarnings: 1,
+        viewports: [
+            {
+                viewport: "desktop-1280x720",
+                runtimeErrors: [],
+                base: {
+                    interactiveCount: 4,
+                    findingsTotal: 1,
+                    warningsTotal: 1,
+                    findings: [
+                        {
+                            kind: "orphan-wrap",
+                            element: "div.pills",
+                            message: 'Flex row wrapped 1 orphan item (button "Ollama") onto the last line (3+1, 80px unused on previous row)',
+                        },
+                    ],
+                    warnings: [
+                        {
+                            kind: "duplicate-control",
+                            element: "input & input",
+                            message: "2 search inputs visible simultaneously",
+                        },
+                    ],
+                    screenshot: null,
+                },
+                deadControls: [],
+                statesWithNewIssues: [],
+            },
+        ],
+    });
+    assert.match(summary, /\[orphan-wrap\]/);
+    assert.match(summary, /warning \[duplicate-control\]: input & input \(2 search inputs visible simultaneously\)/);
+    assert.doesNotMatch(summary, /undefined/);
+});

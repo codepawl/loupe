@@ -61,12 +61,17 @@ Findings fail the run:
 - `broken-image`: A visible `<img>` finished loading with `naturalWidth === 0`.
 - `unlabeled-control`: A button has no text, `aria-label`, `title`, or `aria-labelledby`.
 - `disclosure-sibling-shift`: Opening a disclosure shifts another control in the same horizontal row vertically by more than 8px.
+- `orphan-wrap`: A wrapping flex row of 3 to 12 controls drops 1 lone orphan item onto the last line.
+- `nested-scroll`: A floating overlay contains both an outer and inner vertically scrollable element.
+- `all-disabled-menu`: A visible floating menu has 2 or more items and every item is disabled.
+- `undismissible-popover`: Opening a popover or dialog during crawl fails to close on outside click or `Escape`.
 - Runtime errors: `pageerror`, `console.error`, and HTTP responses with status `400` or higher (except `/favicon.ico`).
 
 Warnings are reported without failing unless `--strict-warnings` is set:
 
 - `silent-truncation`: Text overflows a clipped box with no `title` tooltip.
 - `tiny-target`: An interactive control is smaller than `20x20px`.
+- `duplicate-control`: Simultaneous visible search inputs, redundant back controls when the top bar has one, or duplicate sibling button labels.
 - Dead controls: Safe clicked controls produce no DOM, URL, state, or error change.
 
 When a dialog is open (`dialog[open]`, `[role="dialog"]`, `[role="alertdialog"]`, or `[aria-modal="true"]`), checks scope inside that dialog and ignore full-screen backdrops. After probing a modal trigger, `loupe` dismisses the overlay with `Escape` before checking the next control. Already-selected tabs and pressed segmented switch buttons are skipped during crawling.
