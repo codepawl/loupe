@@ -21,7 +21,8 @@ export function startStaticFileServer(filePath) {
             }
             const relativePath = rawUrl === "/" ? entryName : decodeURIComponent(rawUrl.replace(/^\/+/, ""));
             const targetPath = path.resolve(rootDirectory, relativePath);
-            if (!targetPath.startsWith(rootDirectory) || !fs.existsSync(targetPath) || fs.statSync(targetPath).isDirectory()) {
+            const relativePathToRoot = path.relative(rootDirectory, targetPath);
+            if (relativePathToRoot.startsWith("..") || path.isAbsolute(relativePathToRoot) || !fs.existsSync(targetPath) || fs.statSync(targetPath).isDirectory()) {
                 response.writeHead(404);
                 response.end("Not found");
                 return;

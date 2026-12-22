@@ -1,22 +1,47 @@
 export async function inspectPageState(page) {
     return page.evaluate(() => {
+        const styleCache = new WeakMap();
+        const rectCache = new WeakMap();
+        const visibilityCache = new WeakMap();
+        const overlayCache = new WeakMap();
+        const descriptionCache = new WeakMap();
+        const floatingLayerCache = new WeakMap();
+
+        const getStyle = (element) => {
+            if (!styleCache.has(element)) {
+                styleCache.set(element, getComputedStyle(element));
+            }
+            return styleCache.get(element);
+        };
+
+        const getRect = (element) => {
+            if (!rectCache.has(element)) {
+                rectCache.set(element, element.getBoundingClientRect());
+            }
+            return rectCache.get(element);
+        };
+
         const isVisible = (element) => {
-            if (element.closest('[hidden], [hidden="until-found"], [aria-hidden="true"]')) {
-                return false;
+            if (visibilityCache.has(element)) {
+                return visibilityCache.get(element);
             }
-            const style = getComputedStyle(element);
-            if (style.display === "none" || style.visibility === "hidden" || parseFloat(style.opacity) === 0) {
-                return false;
+            let visible = false;
+            if (!element.closest('[hidden], [hidden="until-found"], [aria-hidden="true"]')) {
+                const style = getStyle(element);
+                if (style.display !== "none" && style.visibility !== "hidden" && parseFloat(style.opacity) !== 0) {
+                    const box = getRect(element);
+                    visible = box.width > 1 && box.height > 1;
+                }
             }
-            const box = element.getBoundingClientRect();
-            return box.width > 1 && box.height > 1;
+            visibilityCache.set(element, visible);
+            return visible;
         };
 
         const isClippedByAncestor = (element, pointX, pointY) => {
             for (let ancestor = element.parentElement; ancestor; ancestor = ancestor.parentElement) {
-                const style = getComputedStyle(ancestor);
+                const style = getStyle(ancestor);
                 if (style.overflowX !== "visible" || style.overflowY !== "visible") {
-                    const box = ancestor.getBoundingClientRect();
+                    const box = getRect(ancestor);
                     if (pointX < box.left || pointX > box.right || pointY < box.top || pointY > box.bottom) {
                         return true;
                     }
@@ -27,10 +52,10 @@ export async function inspectPageState(page) {
 
         const isScrolledOutsideScrollContainer = (element, box) => {
             for (let ancestor = element.parentElement; ancestor; ancestor = ancestor.parentElement) {
-                const style = getComputedStyle(ancestor);
+                const style = getStyle(ancestor);
                 const scrolls = /auto|scroll/.test(style.overflowX + style.overflowY);
                 if (scrolls && (ancestor.scrollHeight > ancestor.clientHeight + 2 || ancestor.scrollWidth > ancestor.clientWidth + 2)) {
-                    const ancestorBox = ancestor.getBoundingClientRect();
+                    const ancestorBox = getRect(ancestor);
                     if (
                         box.bottom > ancestorBox.bottom + 1 ||
                         box.top < ancestorBox.top - 1 ||
@@ -44,12 +69,31 @@ export async function inspectPageState(page) {
             return false;
         };
 
+        const readNormalizedLabel = (element) => {
+            const ariaLabel = element.getAttribute("aria-label") || "";
+            if (ariaLabel.trim()) {
+                return ariaLabel.trim().replace(/\s+/g, " ");
+            }
+            const titleText = element.getAttribute("title") || "";
+            if (titleText.trim()) {
+                return titleText.trim().replace(/\s+/g, " ");
+            }
+            const rawText = typeof element.innerText === "string" && element.innerText.trim()
+                ? element.innerText
+                : element.textContent || "";
+            return rawText.trim().replace(/\s+/g, " ");
+        };
+
         const describeElement = (element) => {
+            if (descriptionCache.has(element)) {
+                return descriptionCache.get(element);
+            }
             const idPart = element.id ? `#${element.id}` : "";
             const classPart = [...element.classList].slice(0, 2).join(".");
-            const rawLabel = element.getAttribute("aria-label") || element.getAttribute("title") || element.textContent || "";
-            const label = rawLabel.trim().replace(/\s+/g, " ").slice(0, 40);
-            return `${element.tagName.toLowerCase()}${idPart}${classPart ? "." + classPart : ""}${label ? ` "${label}"` : ""}`;
+            const label = readNormalizedLabel(element).slice(0, 40);
+            const description = `${element.tagName.toLowerCase()}${idPart}${classPart ? "." + classPart : ""}${label ? ` "${label}"` : ""}`;
+            descriptionCache.set(element, description);
+            return description;
         };
 
         const boxOf = (box) => ({
@@ -63,29 +107,194 @@ export async function inspectPageState(page) {
             if (element.matches('.skip-link, .sr-only, .visually-hidden, [class*="skip-link"], [class*="sr-only"]')) {
                 return true;
             }
-            const style = getComputedStyle(element);
+            const style = getStyle(element);
             return style.clip === "rect(0px, 0px, 0px, 0px)" || style.clipPath === "inset(50%)";
         };
 
         const isFixedOrStickyOverlay = (element) => {
-            for (let node = element; node && node !== document.body; node = node.parentElement) {
-                const position = getComputedStyle(node).position;
+            if (overlayCache.has(element)) {
+                return overlayCache.get(element);
+            }
+            let result = false;
+            if (element && element !== document.body) {
+                const position = getStyle(element).position;
                 if (position === "fixed" || position === "sticky") {
-                    return true;
+                    result = true;
+                } else if (element.parentElement) {
+                    result = isFixedOrStickyOverlay(element.parentElement);
                 }
             }
-            return false;
+            overlayCache.set(element, result);
+            return result;
+        };
+
+        const isClearColor = (color) =>
+            !color || color === "transparent" || /(,\s*0\)|\/\s*0\))$/.test(color);
+
+        const parseRgba = (colorString) => {
+            if (!colorString || colorString === "transparent") {
+                return [0, 0, 0, 0];
+            }
+            const match = /^rgba?\(([^)]+)\)$/i.exec(colorString.trim());
+            if (!match) {
+                return null;
+            }
+            const parts = match[1].replace("/", " ").split(/[\s,]+/).filter(Boolean).map(Number);
+            if (parts.length < 3 || parts.some((value) => !Number.isFinite(value))) {
+                return null;
+            }
+            const alpha = parts.length >= 4 ? Math.max(0, Math.min(1, parts[3])) : 1;
+            return [parts[0], parts[1], parts[2], alpha];
+        };
+
+        const relativeLuminance = (rgb) => {
+            const channels = rgb.slice(0, 3).map((value) => {
+                const normalized = value / 255;
+                return normalized <= 0.04045 ? normalized / 12.92 : Math.pow((normalized + 0.055) / 1.055, 2.4);
+            });
+            return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+        };
+
+        const contrastRatio = (foregroundRgb, backgroundRgb) => {
+            const lumA = relativeLuminance(foregroundRgb);
+            const lumB = relativeLuminance(backgroundRgb);
+            return (Math.max(lumA, lumB) + 0.05) / (Math.min(lumA, lumB) + 0.05);
         };
 
         const viewportWidth = window.innerWidth;
         const viewportHeight = window.innerHeight;
         const isFullscreenBackdrop = (element) => {
-            const style = getComputedStyle(element);
+            const style = getStyle(element);
             if (style.position !== "fixed") {
                 return false;
             }
-            const rect = element.getBoundingClientRect();
+            const rect = getRect(element);
             return rect.width >= viewportWidth * 0.9 && rect.height >= viewportHeight * 0.9;
+        };
+
+        const getFloatingLayer = (element) => {
+            if (!element || element === document.body || element === document.documentElement) {
+                return null;
+            }
+            if (floatingLayerCache.has(element)) {
+                return floatingLayerCache.get(element);
+            }
+            let layer = null;
+            if (element.matches('dialog[open], [role="dialog"], [role="alertdialog"], [aria-modal="true"], [role="menu"], [role="listbox"], [popover]:popover-open')) {
+                layer = element;
+            } else {
+                const style = getStyle(element);
+                if (
+                    (style.position === "fixed" || style.position === "absolute") &&
+                    !element.matches("header, nav, footer, aside") &&
+                    !isFullscreenBackdrop(element)
+                ) {
+                    const rect = getRect(element);
+                    const hasSurfaceStyle =
+                        !isClearColor(style.backgroundColor) ||
+                        style.boxShadow !== "none" ||
+                        parseFloat(style.borderTopWidth) > 0 ||
+                        parseFloat(style.borderBottomWidth) > 0;
+                    const isDropdownContext =
+                        style.zIndex !== "auto" ||
+                        Boolean(element.closest('details[open], [data-state="open"], header, nav'));
+                    const isOverlaySize = rect.width >= 100 && rect.height >= 50;
+                    const notFullWidthFixedBar = !(
+                        style.position === "fixed" &&
+                        rect.width >= viewportWidth * 0.85 &&
+                        rect.height <= 140 &&
+                        (rect.top <= 180 || rect.bottom >= viewportHeight - 180)
+                    );
+                    if (hasSurfaceStyle && isDropdownContext && isOverlaySize && notFullWidthFixedBar) {
+                        layer = element;
+                    }
+                }
+            }
+            if (!layer) {
+                layer = getFloatingLayer(element.parentElement);
+            }
+            floatingLayerCache.set(element, layer);
+            return layer;
+        };
+
+        const getTightTextRect = (element) => {
+            let left = Infinity;
+            let top = Infinity;
+            let right = -Infinity;
+            let bottom = -Infinity;
+            let found = false;
+            const range = document.createRange();
+            for (const node of element.childNodes) {
+                if (node.nodeType !== 3 || !node.textContent || !node.textContent.trim()) {
+                    continue;
+                }
+                range.selectNodeContents(node);
+                const rect = range.getBoundingClientRect();
+                if (rect.width <= 1 || rect.height <= 1) {
+                    continue;
+                }
+                found = true;
+                left = Math.min(left, rect.left);
+                top = Math.min(top, rect.top);
+                right = Math.max(right, rect.right);
+                bottom = Math.max(bottom, rect.bottom);
+            }
+            if (!found) {
+                return null;
+            }
+            return { left, top, right, bottom, width: right - left, height: bottom - top };
+        };
+
+        const countTextLines = (element) => {
+            const lineTops = [];
+            const range = document.createRange();
+            for (const node of element.childNodes) {
+                if (node.nodeType !== 3 || !node.textContent || !node.textContent.trim()) {
+                    continue;
+                }
+                range.selectNodeContents(node);
+                for (const rect of range.getClientRects()) {
+                    if (rect.width <= 1 || rect.height <= 1) {
+                        continue;
+                    }
+                    if (!lineTops.some((existingTop) => Math.abs(existingTop - rect.top) <= 6)) {
+                        lineTops.push(rect.top);
+                    }
+                }
+            }
+            return lineTops.length;
+        };
+
+        const compositeEffectiveBackground = (element) => {
+            const layers = [];
+            let hasGradientOrImage = false;
+            for (let node = element; node && node.nodeType === 1; node = node.parentElement) {
+                const style = getStyle(node);
+                if (style.backgroundImage && style.backgroundImage !== "none") {
+                    hasGradientOrImage = true;
+                    break;
+                }
+                const rgba = parseRgba(style.backgroundColor);
+                if (rgba && rgba[3] > 0) {
+                    layers.push(rgba);
+                    if (rgba[3] >= 0.99) {
+                        break;
+                    }
+                }
+            }
+            if (hasGradientOrImage) {
+                return null;
+            }
+            let composited = [255, 255, 255];
+            for (let index = layers.length - 1; index >= 0; index -= 1) {
+                const [r, g, b, alpha] = layers[index];
+                composited = [
+                    r * alpha + composited[0] * (1 - alpha),
+                    g * alpha + composited[1] * (1 - alpha),
+                    b * alpha + composited[2] * (1 - alpha),
+                ];
+            }
+            return composited;
         };
 
         const visibleElements = [...document.querySelectorAll("body *")].filter(
@@ -100,8 +309,10 @@ export async function inspectPageState(page) {
         const allElements = activeModal
             ? visibleElements.filter((element) => element === activeModal || activeModal.contains(element))
             : visibleElements;
-        const interactive = allElements.filter((element) =>
-            element.matches('button, [role="button"], [role="tab"], input:not([type="hidden"]), select, textarea, a[href]')
+        const interactive = allElements.filter(
+            (element) =>
+                element.matches('button, [role="button"], [role="tab"], input:not([type="hidden"]), select, textarea, a[href]') &&
+                !isFullscreenBackdrop(element)
         );
 
         const findings = [];
@@ -120,15 +331,20 @@ export async function inspectPageState(page) {
 
         const interactiveBoxes = interactive.map((element) => ({
             element,
-            box: element.getBoundingClientRect(),
+            box: getRect(element),
             isOverlay: isFixedOrStickyOverlay(element),
+            floatingLayer: getFloatingLayer(element),
         }));
         const seenOverlapPairs = new Set();
+        const seenOverlapElements = new Set();
         for (let firstIndex = 0; firstIndex < interactiveBoxes.length; firstIndex += 1) {
             for (let secondIndex = firstIndex + 1; secondIndex < interactiveBoxes.length; secondIndex += 1) {
                 const first = interactiveBoxes[firstIndex];
                 const second = interactiveBoxes[secondIndex];
                 if (first.element.contains(second.element) || second.element.contains(first.element)) {
+                    continue;
+                }
+                if (first.floatingLayer !== second.floatingLayer) {
                     continue;
                 }
                 if (pageScrollsVertically && first.isOverlay !== second.isOverlay) {
@@ -158,6 +374,8 @@ export async function inspectPageState(page) {
                     const pairKey = `${describeElement(first.element)}||${describeElement(second.element)}`;
                     if (!seenOverlapPairs.has(pairKey)) {
                         seenOverlapPairs.add(pairKey);
+                        seenOverlapElements.add(`${describeElement(first.element)}||${describeElement(second.element)}`);
+                        seenOverlapElements.add(`${describeElement(second.element)}||${describeElement(first.element)}`);
                         findings.push({
                             kind: "overlap",
                             first: describeElement(first.element),
@@ -182,18 +400,21 @@ export async function inspectPageState(page) {
                 if (element.matches('header, nav, footer, [role="banner"], [role="navigation"], [role="toolbar"], [role="menubar"]')) {
                     return true;
                 }
-                const style = getComputedStyle(element);
+                const style = getStyle(element);
                 const isFixed = style.position === "fixed" || style.position === "sticky";
                 if (!isFixed || isFullscreenBackdrop(element)) {
                     return false;
                 }
-                const isClear = (color) => color === "transparent" || /(,\s*0\)|\/\s*0\))$/.test(color);
-                return !isClear(style.backgroundColor) || parseFloat(style.borderTopWidth) > 0 || parseFloat(style.borderBottomWidth) > 0;
+                if (element.matches('[role="menu"], [role="listbox"], [popover]:popover-open')) {
+                    return false;
+                }
+                return !isClearColor(style.backgroundColor) || parseFloat(style.borderTopWidth) > 0 || parseFloat(style.borderBottomWidth) > 0;
             })
             .map((element) => ({
                 element,
-                box: element.getBoundingClientRect(),
+                box: getRect(element),
                 isOverlay: isFixedOrStickyOverlay(element),
+                floatingLayer: getFloatingLayer(element),
             }));
 
         const seenSurfacePairs = new Set();
@@ -202,8 +423,12 @@ export async function inspectPageState(page) {
                 if (control.element === surface.element || control.element.contains(surface.element) || surface.element.contains(control.element)) {
                     continue;
                 }
+                if (control.floatingLayer !== surface.floatingLayer) {
+                    continue;
+                }
                 if (pageScrollsVertically && control.isOverlay !== surface.isOverlay) {
                     const isTopHeaderStraddle =
+                        window.scrollY <= 2 &&
                         surface.isOverlay &&
                         surface.box.top <= 4 &&
                         control.box.top < surface.box.bottom - 3 &&
@@ -255,6 +480,7 @@ export async function inspectPageState(page) {
             }
         }
 
+        const seenTextOccludedPairs = new Set();
         const fixedTopSurfaces = chromeSurfaces.filter(
             (surface) =>
                 surface.isOverlay &&
@@ -264,15 +490,12 @@ export async function inspectPageState(page) {
         );
         const headingTextNodes = allElements.filter((element) => element.matches("h1, h2, h3, p"));
         for (const textElement of headingTextNodes) {
-            if (isFixedOrStickyOverlay(textElement)) {
+            if (isFixedOrStickyOverlay(textElement) || window.scrollY > 2) {
                 continue;
             }
-            const textBox = textElement.getBoundingClientRect();
+            const textBox = getRect(textElement);
             for (const headerSurface of fixedTopSurfaces) {
                 if (headerSurface.element.contains(textElement)) {
-                    continue;
-                }
-                if (window.scrollY > 2) {
                     continue;
                 }
                 const left = Math.max(textBox.left, headerSurface.box.left);
@@ -286,6 +509,8 @@ export async function inspectPageState(page) {
                     const hitHeader = hitStack.some((node) => node === headerSurface.element || headerSurface.element.contains(node));
                     const hitText = hitStack.some((node) => node === textElement || textElement.contains(node));
                     if (hitHeader && hitText) {
+                        seenTextOccludedPairs.add(`${describeElement(headerSurface.element)}||${describeElement(textElement)}`);
+                        seenTextOccludedPairs.add(`${describeElement(textElement)}||${describeElement(headerSurface.element)}`);
                         findings.push({
                             kind: "text-occluded",
                             first: describeElement(headerSurface.element),
@@ -346,7 +571,7 @@ export async function inspectPageState(page) {
                     element: describeElement(image),
                     src: image.getAttribute("src") || "",
                 });
-                highlightBoxes.push({ label: "IMG", ...boxOf(image.getBoundingClientRect()) });
+                highlightBoxes.push({ label: "IMG", ...boxOf(getRect(image)) });
             }
         }
 
@@ -363,7 +588,7 @@ export async function inspectPageState(page) {
                     kind: "unlabeled-control",
                     element: describeElement(element),
                 });
-                highlightBoxes.push({ label: "NO-LABEL", ...boxOf(element.getBoundingClientRect()) });
+                highlightBoxes.push({ label: "NO-LABEL", ...boxOf(getRect(element)) });
             }
         }
 
@@ -371,7 +596,7 @@ export async function inspectPageState(page) {
             if (element.matches("input, textarea, select")) {
                 continue;
             }
-            const style = getComputedStyle(element);
+            const style = getStyle(element);
             const hasDirectText = [...element.childNodes].some((node) => node.nodeType === 3 && node.textContent.trim().length > 0);
             if (!hasDirectText) {
                 continue;
@@ -391,24 +616,190 @@ export async function inspectPageState(page) {
 
         for (const item of interactiveBoxes) {
             if (item.box.width < 20 || item.box.height < 20) {
-                warnings.push({
-                    kind: "tiny-target",
-                    element: describeElement(item.element),
-                    size: `${Math.round(item.box.width)}x${Math.round(item.box.height)}px`,
-                });
+                const isInlineTextLink =
+                    item.element.matches("a[href]") &&
+                    readNormalizedLabel(item.element).length >= 2 &&
+                    item.box.width >= 20 &&
+                    item.box.height >= 14 &&
+                    isClearColor(getStyle(item.element).backgroundColor) &&
+                    parseFloat(getStyle(item.element).borderTopWidth) === 0;
+                if (!isInlineTextLink) {
+                    warnings.push({
+                        kind: "tiny-target",
+                        element: describeElement(item.element),
+                        size: `${Math.round(item.box.width)}x${Math.round(item.box.height)}px`,
+                    });
+                }
+            }
+        }
+
+        const isIconOnlyButton = (button, rect) => {
+            const rawText = (typeof button.innerText === "string" ? button.innerText : button.textContent || "")
+                .trim()
+                .replace(/\s+/g, "");
+            const hasAlphanumeric = /[A-Za-z0-9]/.test(rawText);
+            if (hasAlphanumeric || rawText.length > 2) {
+                return false;
+            }
+            const hasIconChild = Boolean(button.querySelector('svg, img, i, [class*="icon"]'));
+            const hasAccessibleLabel = Boolean((button.getAttribute("aria-label") || button.getAttribute("title") || "").trim());
+            return hasIconChild || hasAccessibleLabel || (rect.width <= 56 && rect.height <= 56);
+        };
+
+        const classifyButtonTier = (button) => {
+            const style = getStyle(button);
+            if (!isClearColor(style.backgroundColor)) {
+                return "filled";
+            }
+            const hasBorder =
+                (parseFloat(style.borderTopWidth) >= 1 && !isClearColor(style.borderTopColor)) ||
+                (parseFloat(style.borderBottomWidth) >= 1 && !isClearColor(style.borderBottomColor));
+            return hasBorder ? "bordered" : "ghost";
+        };
+
+        const groupByVerticalRow = (entries) => {
+            const sorted = [...entries].sort((first, second) => first.midY - second.midY);
+            const rows = [];
+            for (const entry of sorted) {
+                const targetRow = rows.find((row) => Math.abs(row.midY - entry.midY) <= 6);
+                if (targetRow) {
+                    targetRow.items.push(entry);
+                } else {
+                    rows.push({ midY: entry.midY, items: [entry] });
+                }
+            }
+            return rows;
+        };
+
+        const reportedIconSizeControls = new WeakSet();
+        const reportedTextSizeGroups = new Set();
+        const barSelector = 'header, nav, [role="toolbar"], [role="menubar"]';
+        const rowContainers = allElements.filter((element) => {
+            if (element.matches(barSelector)) {
+                return true;
+            }
+            if (element.closest(barSelector)) {
+                return false;
+            }
+            const style = getStyle(element);
+            return (style.display === "flex" || style.display === "inline-flex") && style.flexDirection.startsWith("row");
+        });
+
+        for (const container of rowContainers) {
+            const isExplicitBar = container.matches(barSelector);
+            const peerButtons = [...container.querySelectorAll('button, [role="button"]')].filter((button) => {
+                if (!isVisible(button)) {
+                    return false;
+                }
+                const nestedOverlay = button.closest('dialog, [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [popover]');
+                if (nestedOverlay && nestedOverlay !== activeModal && container.contains(nestedOverlay)) {
+                    return false;
+                }
+                if (!isExplicitBar && button.parentElement !== container) {
+                    return false;
+                }
+                return true;
+            });
+            if (peerButtons.length < 2) {
+                continue;
+            }
+            const entries = peerButtons.map((element) => {
+                const rect = getRect(element);
+                return {
+                    element,
+                    rect,
+                    midY: rect.top + rect.height / 2,
+                    iconOnly: isIconOnlyButton(element, rect),
+                };
+            });
+            for (const row of groupByVerticalRow(entries)) {
+                const iconPeers = row.items.filter(
+                    (entry) =>
+                        entry.iconOnly &&
+                        entry.rect.width <= 64 &&
+                        entry.rect.height <= 64 &&
+                        !reportedIconSizeControls.has(entry.element)
+                );
+                if (iconPeers.length >= 2) {
+                    const widths = iconPeers.map((entry) => Math.round(entry.rect.width));
+                    const heights = iconPeers.map((entry) => Math.round(entry.rect.height));
+                    const widthDelta = Math.max(...widths) - Math.min(...widths);
+                    const heightDelta = Math.max(...heights) - Math.min(...heights);
+                    if (widthDelta >= 3 || heightDelta >= 3) {
+                        const sortedByArea = [...iconPeers].sort(
+                            (first, second) => first.rect.width * first.rect.height - second.rect.width * second.rect.height
+                        );
+                        const smallest = sortedByArea[0];
+                        const largest = sortedByArea[sortedByArea.length - 1];
+                        for (const peer of iconPeers) {
+                            reportedIconSizeControls.add(peer.element);
+                        }
+                        findings.push({
+                            kind: "sibling-size-mismatch",
+                            element: describeElement(container),
+                            message: `Same-row icon buttons differ in size: ${describeElement(smallest.element)} is ${Math.round(smallest.rect.width)}x${Math.round(smallest.rect.height)}px while ${describeElement(largest.element)} is ${Math.round(largest.rect.width)}x${Math.round(largest.rect.height)}px`,
+                        });
+                        highlightBoxes.push({ label: "SIZE", ...boxOf(smallest.rect) });
+                        highlightBoxes.push({ label: "SIZE", ...boxOf(largest.rect) });
+                    }
+                }
+
+                const textBuckets = new Map();
+                for (const entry of row.items) {
+                    if (entry.iconOnly) {
+                        continue;
+                    }
+                    const label = readNormalizedLabel(entry.element);
+                    if (/\bsearch\b/i.test(label) || entry.element.querySelector("kbd")) {
+                        continue;
+                    }
+                    const tier = classifyButtonTier(entry.element);
+                    const parentKey = entry.element.parentElement;
+                    if (!textBuckets.has(parentKey)) {
+                        textBuckets.set(parentKey, new Map());
+                    }
+                    const tierMap = textBuckets.get(parentKey);
+                    if (!tierMap.has(tier)) {
+                        tierMap.set(tier, []);
+                    }
+                    tierMap.get(tier).push(entry);
+                }
+                for (const [parentNode, tierMap] of textBuckets.entries()) {
+                    for (const [tier, group] of tierMap.entries()) {
+                        if (group.length < 2) {
+                            continue;
+                        }
+                        const groupKey = `${describeElement(parentNode)}::${tier}::${Math.round(row.midY / 10)}`;
+                        if (reportedTextSizeGroups.has(groupKey)) {
+                            continue;
+                        }
+                        const heights = group.map((entry) => Math.round(entry.rect.height));
+                        if (Math.max(...heights) - Math.min(...heights) >= 3) {
+                            reportedTextSizeGroups.add(groupKey);
+                            const sortedByHeight = [...group].sort((first, second) => first.rect.height - second.rect.height);
+                            const shortest = sortedByHeight[0];
+                            const tallest = sortedByHeight[sortedByHeight.length - 1];
+                            warnings.push({
+                                kind: "sibling-size-mismatch",
+                                element: describeElement(container),
+                                message: `Same-row ${tier} buttons differ in height: ${describeElement(shortest.element)} is ${Math.round(shortest.rect.height)}px while ${describeElement(tallest.element)} is ${Math.round(tallest.rect.height)}px`,
+                            });
+                        }
+                    }
+                }
             }
         }
 
         // orphan-wrap: flex-wrap row with 3..12 pill/button/link items where last row has 1 orphan item
         for (const container of allElements) {
-            const containerStyle = getComputedStyle(container);
+            const containerStyle = getStyle(container);
             const isFlex = containerStyle.display === "flex" || containerStyle.display === "inline-flex";
             const isRow = containerStyle.flexDirection.startsWith("row");
             const isWrap = containerStyle.flexWrap === "wrap" || containerStyle.flexWrap === "wrap-reverse";
             if (!isFlex || !isRow || !isWrap) {
                 continue;
             }
-            const containerBox = container.getBoundingClientRect();
+            const containerBox = getRect(container);
             if (containerBox.width < 240) {
                 continue;
             }
@@ -421,13 +812,13 @@ export async function inspectPageState(page) {
                 if (!child.matches(itemSelector)) {
                     return false;
                 }
-                return child.getBoundingClientRect().height <= 64;
+                return getRect(child).height <= 64;
             });
             if (!allMatchItem) {
                 continue;
             }
             const childEntries = visibleChildren
-                .map((element) => ({ element, rect: element.getBoundingClientRect() }))
+                .map((element) => ({ element, rect: getRect(element) }))
                 .sort((first, second) => (Math.abs(first.rect.top - second.rect.top) > 4 ? first.rect.top - second.rect.top : first.rect.left - second.rect.left));
             const rows = [];
             for (const entry of childEntries) {
@@ -466,21 +857,21 @@ export async function inspectPageState(page) {
 
         // nested-scroll: floating overlay with both an outer and inner vertically scrollable element
         const scrollsVertically = (element) => {
-            const style = getComputedStyle(element);
+            const style = getStyle(element);
             return (style.overflowY === "auto" || style.overflowY === "scroll") && element.scrollHeight > element.clientHeight + 4;
         };
         const floatingOverlays = allElements.filter((element) => {
             if (element.matches('dialog[open], [role="dialog"], [role="alertdialog"], [aria-modal="true"], [role="menu"], [role="listbox"], [popover]:popover-open')) {
                 return true;
             }
-            const style = getComputedStyle(element);
+            const style = getStyle(element);
             if (style.position !== "fixed" && style.position !== "absolute") {
                 return false;
             }
             if (isFullscreenBackdrop(element) || element.matches("header, nav, footer, aside")) {
                 return false;
             }
-            const rect = element.getBoundingClientRect();
+            const rect = getRect(element);
             return rect.width >= 80 && rect.height >= 40 && rect.height < viewportHeight * 0.9;
         });
         const seenNestedScrollInner = new Set();
@@ -499,7 +890,7 @@ export async function inspectPageState(page) {
                         element: describeElement(inner),
                         message: `Nested vertical scroll inside ${describeElement(overlay)} (${describeElement(outer)} and ${describeElement(inner)} both scroll)`,
                     });
-                    highlightBoxes.push({ label: "NESTED-SCROLL", ...boxOf(inner.getBoundingClientRect()) });
+                    highlightBoxes.push({ label: "NESTED-SCROLL", ...boxOf(getRect(inner)) });
                 }
             }
         }
@@ -509,14 +900,14 @@ export async function inspectPageState(page) {
             if (element.matches('[role="menu"], [role="listbox"], [popover]:popover-open')) {
                 return true;
             }
-            const style = getComputedStyle(element);
+            const style = getStyle(element);
             if (style.position !== "fixed" && style.position !== "absolute") {
                 return false;
             }
             if (isFullscreenBackdrop(element) || element.matches('header, nav, footer, aside, dialog, [role="dialog"], [role="alertdialog"]')) {
                 return false;
             }
-            const rect = element.getBoundingClientRect();
+            const rect = getRect(element);
             return rect.width <= 480 && rect.height <= 480;
         });
         const innermostMenus = menuContainers.filter(
@@ -536,7 +927,7 @@ export async function inspectPageState(page) {
                         element: describeElement(menuContainer),
                         message: `Visible menu ${describeElement(menuContainer)} has ${menuItems.length} items and all are disabled`,
                     });
-                    highlightBoxes.push({ label: "ALL-DISABLED", ...boxOf(menuContainer.getBoundingClientRect()) });
+                    highlightBoxes.push({ label: "ALL-DISABLED", ...boxOf(getRect(menuContainer)) });
                 }
             }
         }
@@ -562,21 +953,19 @@ export async function inspectPageState(page) {
             });
         }
 
-        const normalizeControlLabel = (element) =>
-            (element.getAttribute("aria-label") || element.textContent || "").trim().replace(/\s+/g, " ");
         const headerSelector = 'header, [role="banner"], [role="toolbar"]';
         const headerBackControl = allElements.find((element) => {
             if (!element.matches('button, a, [role="button"]') || !element.closest(headerSelector)) {
                 return false;
             }
-            return /^(go\s+)?back\b/i.test(normalizeControlLabel(element));
+            return /^(go\s+)?back\b/i.test(readNormalizedLabel(element));
         });
         if (headerBackControl) {
             const secondaryBackControl = allElements.find((element) => {
                 if (!element.matches('button, a, [role="button"]') || element.closest(headerSelector)) {
                     return false;
                 }
-                return /^(go\s+)?back(\s+to\b.*)?$/i.test(normalizeControlLabel(element));
+                return /^(go\s+)?back(\s+to\b.*)?$/i.test(readNormalizedLabel(element));
             });
             if (secondaryBackControl) {
                 warnings.push({
@@ -596,7 +985,7 @@ export async function inspectPageState(page) {
             }
             const seenLabels = new Map();
             for (const button of siblingButtons) {
-                const label = normalizeControlLabel(button).toLowerCase();
+                const label = readNormalizedLabel(button).toLowerCase();
                 if (label.length < 2) {
                     continue;
                 }
@@ -611,6 +1000,348 @@ export async function inspectPageState(page) {
                     });
                     break;
                 }
+            }
+        }
+
+        // text-collision: tight text-node bounding boxes overlapping visibly in the same layer
+        const textRectEntries = [];
+        for (const element of allElements) {
+            if (!element.matches("h1, h2, h3, h4, p, span, a, button, label, li, dt, dd")) {
+                continue;
+            }
+            if (isFixedOrStickyOverlay(element)) {
+                continue;
+            }
+            const tightRect = getTightTextRect(element);
+            if (!tightRect) {
+                continue;
+            }
+            if (tightRect.right < 0 || tightRect.left > viewportWidth || tightRect.bottom < 0 || tightRect.top > viewportHeight) {
+                continue;
+            }
+            textRectEntries.push({
+                element,
+                rect: tightRect,
+                floatingLayer: getFloatingLayer(element),
+            });
+        }
+        textRectEntries.sort((first, second) => first.rect.top - second.rect.top);
+        const seenTextCollisions = new Set();
+        for (let firstIndex = 0; firstIndex < textRectEntries.length; firstIndex += 1) {
+            const first = textRectEntries[firstIndex];
+            for (let secondIndex = firstIndex + 1; secondIndex < textRectEntries.length; secondIndex += 1) {
+                const second = textRectEntries[secondIndex];
+                if (second.rect.top >= first.rect.bottom - 4) {
+                    break;
+                }
+                if (first.element.contains(second.element) || second.element.contains(first.element)) {
+                    continue;
+                }
+                if (first.floatingLayer !== second.floatingLayer) {
+                    continue;
+                }
+                const left = Math.max(first.rect.left, second.rect.left);
+                const right = Math.min(first.rect.right, second.rect.right);
+                const top = Math.max(first.rect.top, second.rect.top);
+                const bottom = Math.min(first.rect.bottom, second.rect.bottom);
+                const overlapX = right - left;
+                const overlapY = bottom - top;
+                if (overlapX <= 4 || overlapY <= 4) {
+                    continue;
+                }
+                const centerX = (left + right) / 2;
+                const centerY = (top + bottom) / 2;
+                if (centerX < 0 || centerX > viewportWidth || centerY < 0 || centerY > viewportHeight) {
+                    continue;
+                }
+                if (isClippedByAncestor(first.element, centerX, centerY) || isClippedByAncestor(second.element, centerX, centerY)) {
+                    continue;
+                }
+                const firstDesc = describeElement(first.element);
+                const secondDesc = describeElement(second.element);
+                const lookupKey = `${firstDesc}||${secondDesc}`;
+                if (
+                    seenOverlapElements.has(lookupKey) ||
+                    seenTextOccludedPairs.has(lookupKey) ||
+                    seenTextCollisions.has(lookupKey)
+                ) {
+                    continue;
+                }
+                const hitStack = document.elementsFromPoint(centerX, centerY);
+                const hitFirst = hitStack.some((node) => node === first.element || first.element.contains(node));
+                const hitSecond = hitStack.some((node) => node === second.element || second.element.contains(node));
+                if (hitFirst && hitSecond) {
+                    seenTextCollisions.add(lookupKey);
+                    seenTextCollisions.add(`${secondDesc}||${firstDesc}`);
+                    findings.push({
+                        kind: "text-collision",
+                        first: firstDesc,
+                        second: secondDesc,
+                        overlap: `${Math.round(overlapX)}x${Math.round(overlapY)}px`,
+                        point: [Math.round(centerX), Math.round(centerY)],
+                    });
+                    highlightBoxes.push({
+                        label: "TEXT-OVERLAP",
+                        left: Math.round(left),
+                        top: Math.round(top),
+                        width: Math.round(overlapX),
+                        height: Math.round(overlapY),
+                    });
+                }
+            }
+        }
+
+        // bad-control-wrap: compact nav/header/toolbar/tab controls wrapping onto 2+ lines
+        const horizontalBars = allElements.filter((element) =>
+            element.matches('header, nav, [role="toolbar"], [role="menubar"], [role="tablist"]')
+        );
+        const reportedWrapControls = new WeakSet();
+        for (const bar of horizontalBars) {
+            const controls = [...bar.querySelectorAll('button, [role="button"], [role="tab"], a[href]')].filter(
+                (control) => {
+                    if (!isVisible(control) || reportedWrapControls.has(control)) {
+                        return false;
+                    }
+                    if (control.querySelector("br, div, p, h1, h2, h3, h4, ul, ol")) {
+                        return false;
+                    }
+                    const rect = getRect(control);
+                    return rect.width <= 260 && rect.height <= 72;
+                }
+            );
+            for (const control of controls) {
+                const lineCount = countTextLines(control);
+                if (lineCount >= 2) {
+                    reportedWrapControls.add(control);
+                    const rect = getRect(control);
+                    findings.push({
+                        kind: "bad-control-wrap",
+                        element: describeElement(control),
+                        message: `Control ${describeElement(control)} wrapped onto ${lineCount} lines inside ${describeElement(bar)}`,
+                    });
+                    highlightBoxes.push({ label: "WRAP", ...boxOf(rect) });
+                }
+            }
+        }
+
+        // contrast-check: WCAG 2.0 text contrast against composited background color
+        for (const element of allElements) {
+            if (element.matches("input, textarea, select, option, script, style, svg")) {
+                continue;
+            }
+            if (element.disabled || element.closest('[disabled], [aria-disabled="true"]')) {
+                continue;
+            }
+            if (typeof element.getAnimations === "function" && element.getAnimations().some((animation) => animation.playState === "running")) {
+                continue;
+            }
+            const directText = [...element.childNodes]
+                .filter((node) => node.nodeType === 3)
+                .map((node) => node.textContent.trim())
+                .join(" ")
+                .trim();
+            if (directText.length < 3) {
+                continue;
+            }
+            const tightRect = getTightTextRect(element);
+            if (!tightRect || tightRect.bottom < 0 || tightRect.top > viewportHeight || tightRect.right < 0 || tightRect.left > viewportWidth) {
+                continue;
+            }
+            const style = getStyle(element);
+            const foregroundRgba = parseRgba(style.color);
+            if (!foregroundRgba || foregroundRgba[3] < 0.2) {
+                continue;
+            }
+            const backgroundRgb = compositeEffectiveBackground(element);
+            if (!backgroundRgb) {
+                continue;
+            }
+            const centerX = Math.max(0, Math.min(viewportWidth - 1, (tightRect.left + tightRect.right) / 2));
+            const centerY = Math.max(0, Math.min(viewportHeight - 1, (tightRect.top + tightRect.bottom) / 2));
+            const hitStack = document.elementsFromPoint(centerX, centerY);
+            const overMedia = hitStack.some((node) => node.matches("img, video, canvas"));
+            if (overMedia) {
+                continue;
+            }
+            const fgAlpha = foregroundRgba[3];
+            const blendedFg = [
+                foregroundRgba[0] * fgAlpha + backgroundRgb[0] * (1 - fgAlpha),
+                foregroundRgba[1] * fgAlpha + backgroundRgb[1] * (1 - fgAlpha),
+                foregroundRgba[2] * fgAlpha + backgroundRgb[2] * (1 - fgAlpha),
+            ];
+            const ratio = contrastRatio(blendedFg, backgroundRgb);
+            const fontSize = parseFloat(style.fontSize) || 16;
+            const fontWeight = parseInt(style.fontWeight, 10) || 400;
+            const isLargeText = fontSize >= 24 || (fontSize >= 18.66 && fontWeight >= 700);
+            const minWarning = isLargeText ? 3.0 : 4.5;
+            const minCritical = isLargeText ? 2.0 : 2.5;
+            if (ratio < minCritical) {
+                findings.push({
+                    kind: "contrast-check",
+                    element: describeElement(element),
+                    message: `Low contrast ${ratio.toFixed(2)}:1 (minimum ${minWarning}:1 for ${Math.round(fontSize)}px text)`,
+                });
+                highlightBoxes.push({ label: "CONTRAST", ...boxOf(tightRect) });
+            } else if (ratio < minWarning) {
+                warnings.push({
+                    kind: "contrast-check",
+                    element: describeElement(element),
+                    message: `Contrast ${ratio.toFixed(2)}:1 below WCAG AA ${minWarning}:1 (${Math.round(fontSize)}px text)`,
+                });
+            }
+        }
+
+        // chrome-budget: merged vertical share of fixed/sticky horizontal bars
+        const chromeIntervals = [];
+        for (const element of allElements) {
+            if (element.matches('dialog[open], [role="dialog"], [role="alertdialog"], [aria-modal="true"], [role="menu"], [role="listbox"], [popover]:popover-open')) {
+                continue;
+            }
+            const style = getStyle(element);
+            if (style.position !== "fixed" && style.position !== "sticky") {
+                continue;
+            }
+            if (isFullscreenBackdrop(element) || getFloatingLayer(element) !== null) {
+                continue;
+            }
+            const rect = getRect(element);
+            if (rect.width < viewportWidth * 0.85 || rect.height < 24 || rect.height >= viewportHeight * 0.6) {
+                continue;
+            }
+            const pinnedTop = rect.top <= 180;
+            const pinnedBottom = rect.bottom >= viewportHeight - 180;
+            if (!pinnedTop && !pinnedBottom) {
+                continue;
+            }
+            const clampedTop = Math.max(0, rect.top);
+            const clampedBottom = Math.min(viewportHeight, rect.bottom);
+            if (clampedBottom > clampedTop + 4) {
+                chromeIntervals.push([clampedTop, clampedBottom]);
+            }
+        }
+        chromeIntervals.sort((first, second) => first[0] - second[0]);
+        const mergedIntervals = [];
+        for (const interval of chromeIntervals) {
+            const last = mergedIntervals[mergedIntervals.length - 1];
+            if (last && interval[0] <= last[1] + 2) {
+                last[1] = Math.max(last[1], interval[1]);
+            } else {
+                mergedIntervals.push([interval[0], interval[1]]);
+            }
+        }
+        const coveredHeight = mergedIntervals.reduce((sum, interval) => sum + (interval[1] - interval[0]), 0);
+        const chromeRatio = coveredHeight / viewportHeight;
+        const isMobileViewport = viewportWidth <= 500;
+        const chromeFindingThreshold = isMobileViewport ? 0.25 : 0.3;
+        const chromeWarningThreshold = isMobileViewport ? 0.2 : 0.23;
+        const chromePercent = Math.round(chromeRatio * 100);
+        if (chromeRatio >= chromeFindingThreshold) {
+            findings.push({
+                kind: "chrome-budget",
+                element: "fixed/sticky chrome",
+                message: `Persistent bars cover ${chromePercent}% of viewport height (${Math.round(coveredHeight)}px / ${viewportHeight}px)`,
+            });
+        } else if (chromeRatio >= chromeWarningThreshold && mergedIntervals.length >= 2) {
+            warnings.push({
+                kind: "chrome-budget",
+                element: "fixed/sticky chrome",
+                message: `${mergedIntervals.length} persistent bars cover ${chromePercent}% of viewport height (${Math.round(coveredHeight)}px / ${viewportHeight}px)`,
+            });
+        }
+
+        // badge-pill-sprawl: >= 5 compact non-interactive pill/chip elements inside one container
+        const pillsByParent = new Map();
+        for (const element of allElements) {
+            if (!element.matches("span, small, div")) {
+                continue;
+            }
+            if (element.querySelector("button, a, input, select, textarea, [role='button']")) {
+                continue;
+            }
+            const rect = getRect(element);
+            if (rect.height < 14 || rect.height > 32 || rect.width < 16 || rect.width > 160) {
+                continue;
+            }
+            const label = readNormalizedLabel(element);
+            if (label.length < 1 || label.length > 24) {
+                continue;
+            }
+            const style = getStyle(element);
+            const radius = parseFloat(style.borderTopLeftRadius) || 0;
+            const hasDistinctSurface = !isClearColor(style.backgroundColor) || (parseFloat(style.borderTopWidth) >= 1 && !isClearColor(style.borderTopColor));
+            if (!hasDistinctSurface || radius < 8) {
+                continue;
+            }
+            const parent = element.parentElement;
+            if (!parent) {
+                continue;
+            }
+            if (!pillsByParent.has(parent)) {
+                pillsByParent.set(parent, []);
+            }
+            pillsByParent.get(parent).push(element);
+        }
+        for (const [parent, pills] of pillsByParent.entries()) {
+            if (pills.length >= 5) {
+                warnings.push({
+                    kind: "badge-pill-sprawl",
+                    element: describeElement(parent),
+                    message: `Container holds ${pills.length} pill badges in one group`,
+                });
+            }
+        }
+
+        // action-overload: >= 8 peer buttons in one toolbar, or >= 2 competing solid primary CTAs
+        const actionContainers = allElements.filter((element) => {
+            if (element.matches('[role="tablist"]')) {
+                return false;
+            }
+            if (element.matches('header, [role="toolbar"], [role="menubar"]')) {
+                return true;
+            }
+            const style = getStyle(element);
+            return (style.display === "flex" || style.display === "inline-flex") && style.flexDirection.startsWith("row");
+        });
+        const reportedActionOverload = new WeakSet();
+        for (const container of actionContainers) {
+            if (reportedActionOverload.has(container)) {
+                continue;
+            }
+            const directButtons = [...container.children].filter(
+                (child) => child.matches('button, [role="button"]') && isVisible(child) && !child.disabled
+            );
+            if (directButtons.length >= 8) {
+                reportedActionOverload.add(container);
+                warnings.push({
+                    kind: "action-overload",
+                    element: describeElement(container),
+                    message: `Toolbar/row exposes ${directButtons.length} peer action buttons without grouping`,
+                });
+                continue;
+            }
+            const parentBg = compositeEffectiveBackground(container) || [255, 255, 255];
+            const solidCtas = directButtons.filter((button) => {
+                if (button.hasAttribute("aria-pressed") || button.hasAttribute("aria-selected")) {
+                    return false;
+                }
+                const label = readNormalizedLabel(button);
+                if (label.length < 2) {
+                    return false;
+                }
+                const style = getStyle(button);
+                const rgba = parseRgba(style.backgroundColor);
+                if (!rgba || rgba[3] < 0.85) {
+                    return false;
+                }
+                return contrastRatio(rgba, parentBg) >= 4.5;
+            });
+            if (solidCtas.length >= 2) {
+                reportedActionOverload.add(container);
+                warnings.push({
+                    kind: "action-overload",
+                    element: describeElement(container),
+                    message: `${solidCtas.length} competing high-emphasis CTA buttons in the same row`,
+                });
             }
         }
 

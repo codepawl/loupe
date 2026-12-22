@@ -8,7 +8,7 @@ test("parseArguments applies default options", () => {
     assert.deepEqual(options.viewports, [VIEWPORT_PRESETS.desktop, VIEWPORT_PRESETS.mobile]);
     assert.equal(options.crawl, true);
     assert.equal(options.maxStates, 8);
-    assert.equal(options.waitMilliseconds, 400);
+    assert.equal(options.waitMilliseconds, 0);
     assert.equal(options.strictWarnings, false);
     assert.equal(options.asJson, false);
 });
@@ -173,4 +173,78 @@ test("formatSummary formats duplicate-control warnings and new finding kinds cle
     assert.match(summary, /\[orphan-wrap\]/);
     assert.match(summary, /warning \[duplicate-control\]: input & input \(2 search inputs visible simultaneously\)/);
     assert.doesNotMatch(summary, /undefined/);
+});
+
+test("parseArguments supports positional targets, inline values, and new flags", () => {
+    const urlOptions = parseArguments([
+        "https://example.com",
+        "--viewports=desktop,mobile",
+        "--max-states=5",
+        "--wait=150",
+        "--no-screenshots",
+    ]);
+    assert.equal(urlOptions.url, "https://example.com");
+    assert.equal(urlOptions.file, "");
+    assert.deepEqual(urlOptions.viewports, [VIEWPORT_PRESETS.desktop, VIEWPORT_PRESETS.mobile]);
+    assert.equal(urlOptions.maxStates, 5);
+    assert.equal(urlOptions.waitMilliseconds, 150);
+    assert.equal(urlOptions.noScreenshots, true);
+
+    const fileOptions = parseArguments(["./index.html", "--version"]);
+    assert.equal(fileOptions.file, "./index.html");
+    assert.equal(fileOptions.version, true);
+});
+
+test("parseArguments rejects bad numeric values, empty viewports, flag-as-value, and extra targets", () => {
+    assert.throws(() => parseArguments(["--max-states", "abc"]), /Invalid value/);
+    assert.throws(() => parseArguments(["--max-states", "-1"]), /Invalid value/);
+    assert.throws(() => parseArguments(["--wait", "nope"]), /Invalid value/);
+    assert.throws(() => parseArguments(["--viewports", ""]), /Missing value|Provide at least one/);
+    assert.throws(() => parseArguments(["--viewports", " , "]), /Provide at least one viewport/);
+    assert.throws(() => parseArguments(["--url", "--json"]), /Missing value for --url/);
+    assert.throws(() => parseArguments(["https://a.test", "https://b.test"]), /extra target/);
+    assert.throws(() => parseArguments(["--url", "https://a.test", "--file", "index.html"]), /Target already set/);
+});
+
+test("formatSummary includes duration and truncation counts", () => {
+    const manyFindings = Array.from({ length: 10 }, (_, index) => ({
+        kind: "unlabeled-control",
+        element: `button.btn-${index}`,
+    }));
+    const manyWarnings = Array.from({ length: 7 }, (_, index) => ({
+        kind: "tiny-target",
+        element: `a.link-${index}`,
+        size: "12x12px",
+    }));
+    const manyErrors = Array.from({ length: 6 }, (_, index) => ({
+        kind: "console-error",
+        message: `Error ${index}`,
+    }));
+    const summary = formatSummary({
+        url: "http://127.0.0.1:8080/",
+        durationMs: 2340,
+        passed: false,
+        totalFindings: 16,
+        totalWarnings: 7,
+        viewports: [
+            {
+                viewport: "desktop-1280x720",
+                runtimeErrors: manyErrors,
+                base: {
+                    interactiveCount: 12,
+                    findingsTotal: 10,
+                    warningsTotal: 7,
+                    findings: manyFindings,
+                    warnings: manyWarnings,
+                    screenshot: null,
+                },
+                deadControls: [],
+                statesWithNewIssues: [],
+            },
+        ],
+    });
+    assert.match(summary, /loupe FAIL \(16 findings, 7 warnings\) in 2\.3s/);
+    assert.match(summary, /\.\.\. and 1 more runtime errors/);
+    assert.match(summary, /\.\.\. and 2 more findings/);
+    assert.match(summary, /\.\.\. and 2 more warnings/);
 });

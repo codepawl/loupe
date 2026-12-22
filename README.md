@@ -4,62 +4,88 @@
 
 ## Install
 
-Requires Node 20 or later and `pnpm`.
+Requires Node 20 or later. Works with `npm`, `pnpm`, or `npx`.
+
+From npm (once published):
 
 ```bash
-pnpm install
+npx @codepawlhq/loupe http://127.0.0.1:5173
 ```
 
-`loupe` uses Playwright (`playwright-core`). It tries `LOUPE_CHROME_PATH`, bundled Chromium, Google Chrome, and Microsoft Edge in that order.
+From a local clone:
+
+```bash
+npm install
+# or: pnpm install
+```
+
+`loupe` uses Playwright (`playwright-core`). It tries `LOUPE_CHROME_PATH`, bundled Chromium (when installed), Google Chrome, Microsoft Edge, and common system Chromium paths on Linux and macOS. If no browser is found, run:
+
+```bash
+npx playwright-core install chromium
+```
 
 ## CLI usage
 
-Check a running URL:
+Check a running URL (positional or `--url`):
 
 ```bash
+loupe http://127.0.0.1:5173
 node bin/loupe.mjs --url http://127.0.0.1:5173
 ```
 
-Check a local HTML file:
+Check a local HTML file (positional or `--file`):
 
 ```bash
+loupe path/to/index.html
 node bin/loupe.mjs --file path/to/index.html
 ```
 
 Options:
 
+- `--url <url>`: Target HTTP(S) URL to probe.
+- `--file <html-path>`: Local HTML file to serve and probe.
 - `--viewports <list>`: Comma-separated `WxH` sizes or presets (`desktop`, `narrow`, `mobile`). Defaults to `1280x720,390x844`.
 - `--no-crawl`: Inspect only the initial paint. Skip clicking safe tabs, switches, and disclosures.
 - `--max-states <n>`: Maximum interactive controls to click per viewport. Defaults to `8`.
 - `--ready <js-expr>`: JavaScript expression to wait for before inspecting.
-- `--wait <ms>`: Extra settle delay after load in milliseconds. Defaults to `400`.
+- `--wait <ms>`: Extra settle delay after Smart Settle in milliseconds. Defaults to `0`.
 - `--screenshots <dir>`: Output folder for annotated failure PNGs.
+- `--no-screenshots`: Skip writing failure screenshots.
 - `--strict-warnings`: Return exit code `1` on warnings as well as findings.
 - `--json`: Print the full JSON report.
+- `-v, --version`: Print the package version.
+- `-h, --help`: Show usage help.
 
-Exit codes: `0` when checks pass, `1` when findings fail, and `2` on invalid input or launch errors.
+Both `--flag value` and `--flag=value` forms are supported. Exit codes: `0` when checks pass, `1` when findings fail, and `2` on invalid input or launch errors.
 
 ## Programmatic usage
 
 ```js
-import { formatSummary, parseArguments, runProbe } from "@codepawlhq/loupe";
+import { formatSummary, runProbe } from "@codepawlhq/loupe";
 
-const options = parseArguments(["--url", "http://127.0.0.1:5173"]);
-const result = await runProbe(options);
+const result = await runProbe({ url: "http://127.0.0.1:5173" });
 console.log(formatSummary(result));
 ```
+
+You can also pass an existing Playwright `browser` instance via `runProbe({ url, browser })` to reuse it across multiple runs. TypeScript declarations are bundled in `src/index.d.ts`.
 
 ## Checks
 
 Findings fail the run:
 
 - `horizontal-overflow`: Document scroll width exceeds the viewport width.
-- `overlap`: Two visible interactive controls overlap at their shared center.
-- `surface-overlap`: An interactive control overlaps chrome such as a header, nav bar, or sticky surface.
+- `overlap`: Two visible interactive controls in the same layer overlap at their shared center.
+- `surface-overlap`: An interactive control overlaps chrome such as a header, nav bar, or sticky surface (top header straddle checks run at `scrollY <= 2`).
 - `text-occluded`: A fixed top bar covers a heading or paragraph at the top of the page (`scrollY <= 2`).
+- `text-collision`: Two non-overlapping text nodes visibly collide in the same layer.
+- `bad-control-wrap`: A compact header, nav, toolbar, or tab control wraps onto 2 or more lines.
+- `contrast-check`: Critically low text contrast (`< 2.5:1` normal, `< 2.0:1` large) against the composited background.
+- `chrome-budget`: Persistent fixed or sticky bars cover too much viewport height (`>= 25%` mobile, `>= 30%` desktop).
 - `viewport-clip`: An interactive control extends outside the viewport bounds.
 - `broken-image`: A visible `<img>` finished loading with `naturalWidth === 0`.
 - `unlabeled-control`: A button has no text, `aria-label`, `title`, or `aria-labelledby`.
+- `sibling-size-mismatch`: Same-row icon-only buttons inside a toolbar, header, nav, or flex row differ in width or height by `3px` or more.
 - `disclosure-sibling-shift`: Opening a disclosure shifts another control in the same horizontal row vertically by more than 8px.
 - `orphan-wrap`: A wrapping flex row of 3 to 12 controls drops 1 lone orphan item onto the last line.
 - `nested-scroll`: A floating overlay contains both an outer and inner vertically scrollable element.
@@ -69,12 +95,17 @@ Findings fail the run:
 
 Warnings are reported without failing unless `--strict-warnings` is set:
 
+- `sibling-size-mismatch`: Same-row peer text buttons in the same visual tier differ in height by `3px` or more.
+- `contrast-check`: Text contrast falls below WCAG AA (`4.5:1` normal, `3.0:1` large) without reaching the critical threshold.
+- `chrome-budget`: Multiple persistent bars cover `20%` (mobile) or `23%` (desktop) or more of the viewport height.
+- `badge-pill-sprawl`: A single container holds `5` or more compact pill badges.
+- `action-overload`: A toolbar exposes `8` or more peer action buttons or `2` or more competing primary CTAs.
 - `silent-truncation`: Text overflows a clipped box with no `title` tooltip.
-- `tiny-target`: An interactive control is smaller than `20x20px`.
+- `tiny-target`: An interactive control is smaller than `20x20px` (standard inline text links are exempt).
 - `duplicate-control`: Simultaneous visible search inputs, redundant back controls when the top bar has one, or duplicate sibling button labels.
 - Dead controls: Safe clicked controls produce no DOM, URL, state, or error change.
 
-When a dialog is open (`dialog[open]`, `[role="dialog"]`, `[role="alertdialog"]`, or `[aria-modal="true"]`), checks scope inside that dialog and ignore full-screen backdrops. After probing a modal trigger, `loupe` dismisses the overlay with `Escape` before checking the next control. Already-selected tabs and pressed segmented switch buttons are skipped during crawling.
+When a dialog is open (`dialog[open]`, `[role="dialog"]`, `[role="alertdialog"]`, or `[aria-modal="true"]`), checks scope inside that dialog and ignore full-screen backdrops. Failure screenshots capture the page before dismissing open or stuck overlays.
 
 ## Tests
 
@@ -82,7 +113,7 @@ When a dialog is open (`dialog[open]`, `[role="dialog"]`, `[role="alertdialog"]`
 pnpm test
 ```
 
-`test/cli.test.mjs` covers argument parsing and summary formatting. `test/probe.test.mjs` runs real headless browser checks against temporary HTML fixtures. They cover clean pages, occlusion, sticky headers, modals, overlaps, switches, disclosures, overflow, broken images, and unlabeled buttons.
+`test/cli.test.mjs` covers argument parsing, validation, and summary formatting. `test/probe.test.mjs` runs real headless browser checks against temporary HTML fixtures across layout, overlay dismissal, state diffing, and peer control sizing rules.
 
 ## License
 
