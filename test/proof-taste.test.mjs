@@ -331,3 +331,120 @@ test("MCP taste_bank tool and probe_ui proofDir forwarding work end-to-end", asy
         fs.rmSync(tempDir, { recursive: true, force: true });
     }
 });
+
+test("proof capture uses fresh colorScheme context, waits for transitions, and preserves class-only dark themes", async () => {
+    const tempDir = makeTempDir("loupe-dark-proof-");
+    try {
+        const mediaHtmlPath = path.join(tempDir, "media-dark.html");
+        const lightBackdrop = "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720"><rect width="1280" height="720" fill="#fafafa"/></svg>');
+        const darkBackdrop = "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720"><rect width="1280" height="720" fill="#111114"/></svg>');
+        fs.writeFileSync(
+            mediaHtmlPath,
+            `<!doctype html>
+<html lang="en" data-theme="crucible">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Media Dark Fixture</title>
+<style>
+  :root { --bg: #fafafa; --fg: #111114; --cta-bg: #181818; --cta-fg: #ffffff; color-scheme: light; }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) { --bg: #111114; --fg: #ffffff; --cta-bg: #ffffff; --cta-fg: #0d0d0d; color-scheme: dark; }
+  }
+  html, body { margin: 0; background: var(--bg); color: var(--fg); font-family: system-ui, sans-serif; }
+  .backdrop { position: fixed; inset: 0; z-index: 0; }
+  .backdrop img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  main { position: relative; z-index: 1; padding: 80px 40px; }
+  .cta { position: fixed; left: 40px; top: 40px; width: 180px; height: 48px; border: 0; border-radius: 999px; background: var(--cta-bg); color: var(--cta-fg); transition: background-color 400ms ease; }
+</style>
+</head>
+<body>
+  <picture class="backdrop">
+    <source media="(prefers-color-scheme: dark)" srcset="${darkBackdrop}" />
+    <img src="${lightBackdrop}" alt="" />
+  </picture>
+  <main>
+    <button type="button" class="cta">Open</button>
+  </main>
+</body>
+</html>`,
+            "utf8"
+        );
+
+        const mediaProofDir = path.join(tempDir, "media-proof");
+        await runProbe({
+            file: mediaHtmlPath,
+            crawl: false,
+            viewports: ["desktop"],
+            proofDirectory: mediaProofDir,
+            themes: ["light", "dark"],
+            dpr: 1,
+        });
+
+        const classHtmlPath = writeCleanFixture(tempDir);
+        const classProofDir = path.join(tempDir, "class-proof");
+        await runProbe({
+            file: classHtmlPath,
+            crawl: false,
+            viewports: ["desktop"],
+            proofDirectory: classProofDir,
+            themes: ["light", "dark"],
+            dpr: 1,
+        });
+
+        const { chromium } = await import("playwright-core");
+        const chromePath = [
+            "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+            "/usr/bin/google-chrome",
+        ].find((candidate) => fs.existsSync(candidate));
+        const browser = await chromium.launch({ executablePath: chromePath, headless: true });
+        try {
+            const page = await browser.newPage();
+            const sample = async (filePath, points) => {
+                const dataUrl = `data:image/png;base64,${fs.readFileSync(filePath).toString("base64")}`;
+                return page.evaluate(
+                    async ({ url, coords }) => {
+                        const image = new Image();
+                        await new Promise((resolve, reject) => {
+                            image.onload = resolve;
+                            image.onerror = reject;
+                            image.src = url;
+                        });
+                        const canvas = document.createElement("canvas");
+                        canvas.width = image.naturalWidth;
+                        canvas.height = image.naturalHeight;
+                        const context = canvas.getContext("2d");
+                        context.drawImage(image, 0, 0);
+                        return coords.map(([x, y]) => {
+                            const [red, green, blue] = context.getImageData(x, y, 1, 1).data;
+                            return { red, green, blue };
+                        });
+                    },
+                    { url: dataUrl, coords: points }
+                );
+            };
+
+            const [mediaLightBackdrop, mediaLightCta] = await sample(path.join(mediaProofDir, "desktop-light.png"), [
+                [900, 360],
+                [56, 56],
+            ]);
+            assert.ok(mediaLightBackdrop.red > 235 && mediaLightBackdrop.blue > 235, `Expected light backdrop, got ${JSON.stringify(mediaLightBackdrop)}`);
+            assert.ok(mediaLightCta.red < 40 && mediaLightCta.blue < 40, `Expected dark CTA in light mode, got ${JSON.stringify(mediaLightCta)}`);
+
+            const [mediaDarkBackdrop, mediaDarkCta] = await sample(path.join(mediaProofDir, "desktop-dark.png"), [
+                [900, 360],
+                [56, 56],
+            ]);
+            assert.ok(mediaDarkBackdrop.red < 35 && mediaDarkBackdrop.blue < 40, `Expected dark backdrop, got ${JSON.stringify(mediaDarkBackdrop)}`);
+            assert.ok(mediaDarkCta.red > 240 && mediaDarkCta.blue > 240, `Expected crisp white CTA in dark mode, got ${JSON.stringify(mediaDarkCta)}`);
+
+            const [classDarkBg] = await sample(path.join(classProofDir, "desktop-dark.png"), [[900, 360]]);
+            assert.ok(classDarkBg.red < 35 && classDarkBg.blue < 40, `Expected class-only dark bg, got ${JSON.stringify(classDarkBg)}`);
+        } finally {
+            await browser.close();
+        }
+    } finally {
+        fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+});

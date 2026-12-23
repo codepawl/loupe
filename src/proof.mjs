@@ -49,17 +49,143 @@ async function settleFrames(page) {
     );
 }
 
+async function waitForImagesDecoded(page, timeoutMilliseconds = 4000) {
+    await page
+        .evaluate(async (timeoutMs) => {
+            const viewportHeight = window.innerHeight || 900;
+            const visibleImages = Array.from(document.querySelectorAll("img")).filter((image) => {
+                const rect = image.getBoundingClientRect();
+                return rect.width > 0 && rect.height > 0 && rect.top < viewportHeight * 1.25;
+            });
+            const waitSingle = (image) => {
+                const loadPromise = image.complete
+                    ? Promise.resolve()
+                    : new Promise((resolve) => {
+                          image.addEventListener("load", resolve, { once: true });
+                          image.addEventListener("error", resolve, { once: true });
+                      });
+                return loadPromise.then(() =>
+                    typeof image.decode === "function" ? image.decode().catch(() => {}) : undefined
+                );
+            };
+            await Promise.race([
+                Promise.all(visibleImages.map(waitSingle)),
+                new Promise((resolve) => setTimeout(resolve, timeoutMs)),
+            ]);
+        }, timeoutMilliseconds)
+        .catch(() => {});
+}
+
+async function waitForCssTransitions(page, timeoutMilliseconds = 650) {
+    await page
+        .evaluate(async (timeoutMs) => {
+            if (typeof document.getAnimations !== "function") {
+                return;
+            }
+            const transitions = document.getAnimations().filter((animation) => {
+                return typeof CSSTransition !== "undefined" && animation instanceof CSSTransition;
+            });
+            if (transitions.length === 0) {
+                return;
+            }
+            await Promise.race([
+                Promise.all(transitions.map((animation) => animation.finished.catch(() => {}))),
+                new Promise((resolve) => setTimeout(resolve, timeoutMs)),
+            ]);
+        }, timeoutMilliseconds)
+        .catch(() => {});
+    await settleFrames(page);
+}
+
+async function navigateSettled(page, targetUrl) {
+    try {
+        await page.goto(targetUrl, { waitUntil: "load", timeout: 25000 });
+    } catch {
+        await page.goto(targetUrl, { waitUntil: "domcontentloaded", timeout: 30000 });
+    }
+}
+
 async function applyTheme(page, theme) {
     await page.emulateMedia({ colorScheme: theme });
-    await page.evaluate((targetTheme) => {
+    const changed = await page.evaluate((targetTheme) => {
+        function parseRgbAlpha(value) {
+            const match = String(value || "").match(/rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[,/\s]+([\d.]+))?/i);
+            if (!match) {
+                return null;
+            }
+            const red = Number(match[1]);
+            const green = Number(match[2]);
+            const blue = Number(match[3]);
+            const alpha = match[4] === undefined ? 1 : Number(match[4]);
+            if (![red, green, blue, alpha].every(Number.isFinite)) {
+                return null;
+            }
+            return { red, green, blue, alpha };
+        }
+
+        function relativeLuminance(rgb) {
+            const linear = [rgb.red, rgb.green, rgb.blue].map((channel) => {
+                const normalized = channel / 255;
+                return normalized <= 0.03928 ? normalized / 12.92 : Math.pow((normalized + 0.055) / 1.055, 2.4);
+            });
+            return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
+        }
+
+        function backgroundIsDark() {
+            const candidates = [document.body, document.documentElement].filter(Boolean);
+            for (const element of candidates) {
+                const rgb = parseRgbAlpha(window.getComputedStyle(element).backgroundColor);
+                if (rgb && rgb.alpha > 0.5) {
+                    return relativeLuminance(rgb) < 0.35;
+                }
+            }
+            return false;
+        }
+
         const root = document.documentElement;
         const hasLockedInlineScheme = root.style && root.style.colorScheme && root.style.colorScheme !== targetTheme;
-        if (!hasLockedInlineScheme) {
-            root.classList.toggle("dark", targetTheme === "dark");
-            root.dataset.theme = targetTheme;
+        if (hasLockedInlineScheme) {
+            return false;
         }
+
+        const currentThemeAttribute = root.dataset.theme;
+        const canEditThemeAttribute =
+            !currentThemeAttribute || currentThemeAttribute === "light" || currentThemeAttribute === "dark";
+        const rootColorScheme = window.getComputedStyle(root).colorScheme || "";
+        const bodyColorScheme = document.body ? window.getComputedStyle(document.body).colorScheme || "" : "";
+        const alreadyDark =
+            rootColorScheme.includes("dark") || bodyColorScheme.includes("dark") || backgroundIsDark();
+
+        let didChange = false;
+        if (targetTheme === "dark") {
+            if (!alreadyDark) {
+                if (!root.classList.contains("dark")) {
+                    root.classList.add("dark");
+                    didChange = true;
+                }
+                if (canEditThemeAttribute && currentThemeAttribute !== "dark") {
+                    root.dataset.theme = "dark";
+                    didChange = true;
+                }
+            }
+        } else {
+            if (root.classList.contains("dark")) {
+                root.classList.remove("dark");
+                didChange = true;
+            }
+            if (currentThemeAttribute === "dark") {
+                root.dataset.theme = "light";
+                didChange = true;
+            }
+        }
+        return didChange;
     }, theme);
-    await settleFrames(page);
+    if (changed) {
+        await waitForImagesDecoded(page);
+        await waitForCssTransitions(page);
+    } else {
+        await settleFrames(page);
+    }
 }
 
 async function waitForPageSettled(page, options) {
@@ -67,7 +193,8 @@ async function waitForPageSettled(page, options) {
         await page.waitForFunction(options.readyExpression, undefined, { timeout: 15000 }).catch(() => {});
     }
     await page.evaluate(() => document.fonts?.ready).catch(() => {});
-    await settleFrames(page);
+    await waitForImagesDecoded(page);
+    await waitForCssTransitions(page);
     if (options.waitMilliseconds > 0) {
         await page.waitForTimeout(options.waitMilliseconds);
     }
@@ -651,12 +778,13 @@ export async function captureProofPack(browser, targetUrl, options = {}) {
     const desktopContext = await browser.newContext({
         viewport: { width: desktop.width, height: desktop.height },
         deviceScaleFactor: dpr,
+        colorScheme: primaryTheme,
     });
 
     const tempStatePaths = [];
     try {
         const page = await desktopContext.newPage();
-        await page.goto(targetUrl, { waitUntil: "domcontentloaded", timeout: 30000 });
+        await navigateSettled(page, targetUrl);
         await waitForPageSettled(page, options);
 
         await applyTheme(page, primaryTheme);
@@ -707,11 +835,6 @@ export async function captureProofPack(browser, targetUrl, options = {}) {
                 );
             }
         }
-
-        if (hasDarkTheme && primaryTheme !== "dark") {
-            await applyTheme(page, "dark");
-            await page.screenshot({ path: registerFile("desktopDark", "desktop-dark.png") });
-        }
     } finally {
         await desktopContext.close();
         for (const tempPath of tempStatePaths) {
@@ -725,15 +848,33 @@ export async function captureProofPack(browser, targetUrl, options = {}) {
         }
     }
 
+    if (hasDarkTheme && primaryTheme !== "dark") {
+        const desktopDarkContext = await browser.newContext({
+            viewport: { width: desktop.width, height: desktop.height },
+            deviceScaleFactor: dpr,
+            colorScheme: "dark",
+        });
+        try {
+            const desktopDarkPage = await desktopDarkContext.newPage();
+            await navigateSettled(desktopDarkPage, targetUrl);
+            await waitForPageSettled(desktopDarkPage, options);
+            await applyTheme(desktopDarkPage, "dark");
+            await desktopDarkPage.screenshot({ path: registerFile("desktopDark", "desktop-dark.png") });
+        } finally {
+            await desktopDarkContext.close();
+        }
+    }
+
     const tabletContext = await browser.newContext({
         viewport: { width: tablet.width, height: tablet.height },
         deviceScaleFactor: dpr,
+        colorScheme: primaryTheme,
         hasTouch: true,
         isMobile: false,
     });
     try {
         const tabletPage = await tabletContext.newPage();
-        await tabletPage.goto(targetUrl, { waitUntil: "domcontentloaded", timeout: 30000 });
+        await navigateSettled(tabletPage, targetUrl);
         await waitForPageSettled(tabletPage, options);
         await applyTheme(tabletPage, primaryTheme);
         await tabletPage.screenshot({ path: registerFile("tabletLight", "tablet-light.png") });
@@ -744,11 +885,13 @@ export async function captureProofPack(browser, targetUrl, options = {}) {
     const mobileContext = await browser.newContext({
         viewport: { width: mobile.width, height: mobile.height },
         deviceScaleFactor: dpr,
+        colorScheme: primaryTheme,
         hasTouch: true,
+        isMobile: false,
     });
     try {
         const mobilePage = await mobileContext.newPage();
-        await mobilePage.goto(targetUrl, { waitUntil: "domcontentloaded", timeout: 30000 });
+        await navigateSettled(mobilePage, targetUrl);
         await waitForPageSettled(mobilePage, options);
         await applyTheme(mobilePage, primaryTheme);
         await mobilePage.screenshot({ path: registerFile("mobileLight", "mobile-light.png") });
@@ -767,13 +910,27 @@ export async function captureProofPack(browser, targetUrl, options = {}) {
                 fullPage: true,
             });
         }
-
-        if (hasDarkTheme && primaryTheme !== "dark") {
-            await applyTheme(mobilePage, "dark");
-            await mobilePage.screenshot({ path: registerFile("mobileDark", "mobile-dark.png") });
-        }
     } finally {
         await mobileContext.close();
+    }
+
+    if (hasDarkTheme && primaryTheme !== "dark") {
+        const mobileDarkContext = await browser.newContext({
+            viewport: { width: mobile.width, height: mobile.height },
+            deviceScaleFactor: dpr,
+            colorScheme: "dark",
+            hasTouch: true,
+            isMobile: false,
+        });
+        try {
+            const mobileDarkPage = await mobileDarkContext.newPage();
+            await navigateSettled(mobileDarkPage, targetUrl);
+            await waitForPageSettled(mobileDarkPage, options);
+            await applyTheme(mobileDarkPage, "dark");
+            await mobileDarkPage.screenshot({ path: registerFile("mobileDark", "mobile-dark.png") });
+        } finally {
+            await mobileDarkContext.close();
+        }
     }
 
     const gridSourcePath = absoluteFiles.desktopLight || absoluteFiles.desktopDark;
