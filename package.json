@@ -4,11 +4,14 @@
   "description": "Zero-selector DOM, layout, and interactive state probe for web apps and AI coding agents.",
   "type": "module",
   "license": "MIT",
-  "repository": "https://github.com/codepawl/loupe",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/codepawl/loupe.git"
+  },
   "homepage": "https://github.com/codepawl/loupe#readme",
   "bin": {
-    "loupe": "./bin/loupe.mjs",
-    "loupe-mcp": "./bin/loupe-mcp.mjs"
+    "loupe": "bin/loupe.mjs",
+    "loupe-mcp": "bin/loupe-mcp.mjs"
   },
   "exports": {
     ".": {
