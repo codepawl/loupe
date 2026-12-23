@@ -1942,3 +1942,32 @@ test("loupe mcp serves JSON-RPC tools over stdio using warm daemon and exits cle
         fs.rmSync(tempDirectory, { recursive: true, force: true });
     }
 });
+
+test("ignores asymmetric-sibling-alignment drift caused by CSS transform scale on animated cards", async () => {
+    const scaledHtml = `<!doctype html>
+    <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <style>
+      * { box-sizing: border-box; }
+      body { margin: 0; font-family: system-ui, sans-serif; padding: 16px; }
+      section { width: 320px; display: flex; flex-direction: column; gap: 16px; }
+      .card { padding: 16px; background: #f4f4f5; border-radius: 12px; }
+      .card.scaled { transform: translateY(20px) scale(0.985); }
+      .card a { display: block; width: 100%; height: 40px; line-height: 40px; text-align: center; background: #111114; color: #fff; text-decoration: none; border-radius: 999px; }
+    </style></head>
+    <body>
+      <section>
+        <div class="card"><a href="#one">Open showcase</a></div>
+        <div class="card scaled"><a href="#two">Open benchmark</a></div>
+      </section>
+    </body></html>`;
+    await withFixture(scaledHtml, async (filePath) => {
+        const result = await runWithSharedBrowser({
+            file: filePath,
+            viewports: [VIEWPORT_PRESETS.mobile],
+            crawl: false,
+            noScreenshots: true,
+            strictWarnings: true,
+        });
+        assert.equal(result.passed, true, formatSummary(result));
+    });
+});

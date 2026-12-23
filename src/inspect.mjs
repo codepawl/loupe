@@ -1929,6 +1929,26 @@ export async function inspectPageState(page) {
             const style = getStyle(element);
             return (style.display === "flex" || style.display === "inline-flex") && style.flexDirection.startsWith("column");
         });
+        const hasScaledAncestor = (element) => {
+            for (let node = element; node && node !== document.body && node !== document.documentElement; node = node.parentElement) {
+                const transformValue = getStyle(node).transform;
+                if (!transformValue || transformValue === "none") {
+                    continue;
+                }
+                if (transformValue.startsWith("matrix3d(")) {
+                    const values = transformValue.slice(9, -1).split(",").map(Number);
+                    if (values.length === 16 && (Math.abs(values[0] - 1) > 0.002 || Math.abs(values[5] - 1) > 0.002)) {
+                        return true;
+                    }
+                } else if (transformValue.startsWith("matrix(")) {
+                    const values = transformValue.slice(7, -1).split(",").map(Number);
+                    if (values.length === 6 && (Math.abs(values[0] - 1) > 0.002 || Math.abs(values[3] - 1) > 0.002)) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        };
         for (const container of columnContainers) {
             const containerRect = getRect(container);
             if (containerRect.width < 160) {
@@ -1945,7 +1965,7 @@ export async function inspectPageState(page) {
             }
             const fullWidthControls = [...container.querySelectorAll('button, a[href], input:not([type="hidden"])')].filter(
                 (control) => {
-                    if (!isVisible(control) || getFloatingLayer(control) !== null) {
+                    if (!isVisible(control) || getFloatingLayer(control) !== null || hasScaledAncestor(control)) {
                         return false;
                     }
                     if (control.closest('dialog, [role="dialog"], [role="menu"], [role="listbox"], [popover], table')) {
