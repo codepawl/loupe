@@ -82,10 +82,15 @@ Findings fail the run:
 - `bad-control-wrap`: A compact header, nav, toolbar, or tab control wraps onto 2 or more lines.
 - `contrast-check`: Critically low text contrast (`< 2.5:1` normal, `< 2.0:1` large) against the composited background.
 - `chrome-budget`: Persistent fixed or sticky bars cover too much viewport height (`>= 25%` mobile, `>= 30%` desktop).
+- `placeholder-copy`: Visible text outside code blocks contains broken render tokens such as `[object Object]`, `Invalid Date`, `Lorem ipsum`, or `$NaN`.
+- `distorted-image`: A visible raster `<img>` is stretched by `1.35x` or more via `object-fit: fill`.
+- `grid-blowout`: A static or relative child overflows an `overflow-x: visible` grid or bordered container without a clipping/scrolling ancestor.
+- `unlabeled-input`: A visible form control (`input`, `select`, `textarea`) has no label, `aria-label`, `title`, or `placeholder`.
 - `viewport-clip`: An interactive control extends outside the viewport bounds.
 - `broken-image`: A visible `<img>` finished loading with `naturalWidth === 0`.
 - `unlabeled-control`: A button has no text, `aria-label`, `title`, or `aria-labelledby`.
 - `sibling-size-mismatch`: Same-row icon-only buttons inside a toolbar, header, nav, or flex row differ in width or height by `3px` or more.
+- `asymmetric-sibling-alignment`: Full-width peer controls inside a sidebar `aside` drift by `2px` to `8px` in width.
 - `disclosure-sibling-shift`: Opening a disclosure shifts another control in the same horizontal row vertically by more than 8px.
 - `orphan-wrap`: A wrapping flex row of 3 to 12 controls drops 1 lone orphan item onto the last line.
 - `nested-scroll`: A floating overlay contains both an outer and inner vertically scrollable element.
@@ -96,10 +101,16 @@ Findings fail the run:
 Warnings are reported without failing unless `--strict-warnings` is set:
 
 - `sibling-size-mismatch`: Same-row peer text buttons in the same visual tier differ in height by `3px` or more.
+- `asymmetric-sibling-alignment`: Full-width peer controls in a column container drift by `2px` to `8px` in left, right, or width.
 - `contrast-check`: Text contrast falls below WCAG AA (`4.5:1` normal, `3.0:1` large) without reaching the critical threshold.
 - `chrome-budget`: Multiple persistent bars cover `20%` (mobile) or `23%` (desktop) or more of the viewport height.
 - `badge-pill-sprawl`: A single container holds `5` or more compact pill badges.
 - `action-overload`: A toolbar exposes `8` or more peer action buttons or `2` or more competing primary CTAs.
+- `unlabeled-input`: A form control relies solely on `placeholder` text without a real label.
+- `crowded-targets`: Small interactive targets (`< 24x24px`) sit closer than `24px` center-to-center (WCAG 2.2 SC 2.5.8).
+- `nested-card-depth`: Bordered or elevated cards nest `3` or more levels deep.
+- `weak-hierarchy`: Flat/inverted `h1` size, micro text under `10px`, overly wide prose measure (`> 65x` font size), or crushed narrow text columns.
+- `missing-alt-text`: A visible loaded `<img>` has no `alt` attribute (use `alt=""` for decorative images).
 - `silent-truncation`: Text overflows a clipped box with no `title` tooltip.
 - `tiny-target`: An interactive control is smaller than `20x20px` (standard inline text links are exempt).
 - `duplicate-control`: Simultaneous visible search inputs, redundant back controls when the top bar has one, or duplicate sibling button labels.

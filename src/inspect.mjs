@@ -1345,6 +1345,456 @@ export async function inspectPageState(page) {
             }
         }
 
+        // placeholder-copy: leaked template/broken JS render tokens outside code blocks
+        const brokenCopyPatterns = [
+            { pattern: /\[object Object\]/, label: "[object Object]" },
+            { pattern: /\bInvalid Date\b/, label: "Invalid Date" },
+            { pattern: /\bLorem ipsum\b/i, label: "Lorem ipsum" },
+            { pattern: /(?:^|[\s:(])(?:\$|€|£)?NaN%?(?:$|[\s),.!?;])/, label: "NaN" },
+            { pattern: /(?:\$|€|£)undefined\b|:\s*undefined(?:$|\s)/, label: "undefined" },
+        ];
+        for (const element of allElements) {
+            if (element.closest("code, pre, kbd, samp, script, style, textarea, input")) {
+                continue;
+            }
+            const directText = [...element.childNodes]
+                .filter((node) => node.nodeType === 3)
+                .map((node) => node.textContent)
+                .join(" ")
+                .trim();
+            if (!directText) {
+                continue;
+            }
+            const rect = getRect(element);
+            if (rect.bottom < 0 || rect.top > viewportHeight || rect.right < 0 || rect.left > viewportWidth) {
+                continue;
+            }
+            const hit = brokenCopyPatterns.find((entry) => entry.pattern.test(directText));
+            if (hit) {
+                findings.push({
+                    kind: "placeholder-copy",
+                    element: describeElement(element),
+                    message: `Visible text contains placeholder or broken value "${hit.label}"`,
+                });
+                highlightBoxes.push({ label: "BROKEN-TEXT", ...boxOf(rect) });
+            }
+        }
+
+        // distorted-image: raster images stretched via object-fit: fill
+        for (const image of document.querySelectorAll("img")) {
+            if (!isVisible(image) || !image.complete || image.naturalWidth <= 0 || image.naturalHeight <= 0) {
+                continue;
+            }
+            const srcValue = (image.getAttribute("src") || "").trim();
+            if (/\.svg(?:[?#]|$)/i.test(srcValue) || /^data:image\/svg/i.test(srcValue)) {
+                continue;
+            }
+            const style = getStyle(image);
+            if (style.objectFit !== "fill") {
+                continue;
+            }
+            const box = getRect(image);
+            if (box.width < 32 || box.height < 32) {
+                continue;
+            }
+            const naturalRatio = image.naturalWidth / image.naturalHeight;
+            const renderedRatio = box.width / box.height;
+            const distortion = Math.max(naturalRatio / renderedRatio, renderedRatio / naturalRatio);
+            if (distortion >= 1.35) {
+                findings.push({
+                    kind: "distorted-image",
+                    element: describeElement(image),
+                    message: `Image stretched ${distortion.toFixed(2)}x (natural ${image.naturalWidth}x${image.naturalHeight} rendered at ${Math.round(box.width)}x${Math.round(box.height)} with object-fit: fill)`,
+                });
+                highlightBoxes.push({ label: "STRETCHED", ...boxOf(box) });
+            }
+        }
+
+        // grid-blowout: static/relative child overflowing an overflow-x: visible card or grid container
+        const isContainedByScrollOrClipAncestor = (element) => {
+            for (let ancestor = element.parentElement; ancestor && ancestor !== document.body; ancestor = ancestor.parentElement) {
+                if (getStyle(ancestor).overflowX !== "visible") {
+                    return true;
+                }
+            }
+            return false;
+        };
+        const reportedBlowoutChildren = new WeakSet();
+        for (const container of allElements) {
+            if (!container.matches("section, article, main, aside, div, li")) {
+                continue;
+            }
+            if (getFloatingLayer(container) !== null) {
+                continue;
+            }
+            const containerStyle = getStyle(container);
+            if (containerStyle.overflowX !== "visible") {
+                continue;
+            }
+            const containerRect = getRect(container);
+            if (containerRect.width < 160 || containerRect.width >= viewportWidth - 4) {
+                continue;
+            }
+            const hasBorder =
+                (parseFloat(containerStyle.borderLeftWidth) >= 1 && !isClearColor(containerStyle.borderLeftColor)) ||
+                (parseFloat(containerStyle.borderRightWidth) >= 1 && !isClearColor(containerStyle.borderRightColor));
+            const isGrid = containerStyle.display === "grid" || containerStyle.display === "inline-grid";
+            const parentBg = container.parentElement ? compositeEffectiveBackground(container.parentElement) : null;
+            const ownBg = parseRgba(containerStyle.backgroundColor);
+            const hasDistinctBg =
+                ownBg &&
+                ownBg[3] >= 0.85 &&
+                (!parentBg ||
+                    Math.abs(ownBg[0] - parentBg[0]) + Math.abs(ownBg[1] - parentBg[1]) + Math.abs(ownBg[2] - parentBg[2]) >= 12);
+            if (!hasBorder && !isGrid && !hasDistinctBg) {
+                continue;
+            }
+            for (const child of container.children) {
+                if (!isVisible(child) || reportedBlowoutChildren.has(child)) {
+                    continue;
+                }
+                const childStyle = getStyle(child);
+                if (childStyle.position !== "static" && childStyle.position !== "relative") {
+                    continue;
+                }
+                if (childStyle.transform !== "none" || isFullscreenBackdrop(child) || getFloatingLayer(child) !== null) {
+                    continue;
+                }
+                const childRect = getRect(child);
+                if (childRect.right > containerRect.right + 8 || childRect.left < containerRect.left - 8) {
+                    if (isContainedByScrollOrClipAncestor(container)) {
+                        continue;
+                    }
+                    reportedBlowoutChildren.add(child);
+                    const overflowPx = Math.round(Math.max(childRect.right - containerRect.right, containerRect.left - childRect.left));
+                    findings.push({
+                        kind: "grid-blowout",
+                        element: describeElement(child),
+                        message: `Child ${describeElement(child)} overflows ${describeElement(container)} by ${overflowPx}px (add min-width: 0 or overflow container)`,
+                    });
+                    highlightBoxes.push({ label: "OVERFLOW", ...boxOf(childRect) });
+                }
+            }
+        }
+
+        // unlabeled-input: form controls missing accessible label
+        for (const control of allElements) {
+            if (!control.matches('input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]):not([type="image"]), select, textarea')) {
+                continue;
+            }
+            if (control.disabled || control.getAttribute("aria-hidden") === "true") {
+                continue;
+            }
+            const hasLabelEl = Boolean(control.labels && control.labels.length > 0);
+            const hasAriaLabel = Boolean((control.getAttribute("aria-label") || "").trim());
+            const hasLabelledBy = Boolean((control.getAttribute("aria-labelledby") || "").trim());
+            const hasTitle = Boolean((control.getAttribute("title") || "").trim());
+            if (hasLabelEl || hasAriaLabel || hasLabelledBy || hasTitle) {
+                continue;
+            }
+            const hasPlaceholder = Boolean((control.getAttribute("placeholder") || "").trim());
+            const controlRect = getRect(control);
+            if (!hasPlaceholder) {
+                findings.push({
+                    kind: "unlabeled-input",
+                    element: describeElement(control),
+                    message: `Form control ${describeElement(control)} has no label, aria-label, or placeholder`,
+                });
+                highlightBoxes.push({ label: "NO-LABEL", ...boxOf(controlRect) });
+            } else {
+                warnings.push({
+                    kind: "unlabeled-input",
+                    element: describeElement(control),
+                    message: `Form control relies on placeholder only ("${control.getAttribute("placeholder").trim().slice(0, 32)}") without a label`,
+                });
+            }
+        }
+
+        // crowded-targets: WCAG 2.2 SC 2.5.8 target spacing for controls under 24x24px
+        const isInlineExemptLink = (item) =>
+            item.element.matches("a[href]") &&
+            readNormalizedLabel(item.element).length >= 2 &&
+            item.box.width >= 20 &&
+            item.box.height >= 14 &&
+            isClearColor(getStyle(item.element).backgroundColor) &&
+            parseFloat(getStyle(item.element).borderTopWidth) === 0;
+        const targetPool = interactiveBoxes.filter((item) => !isInlineExemptLink(item));
+        const seenCrowdedPairs = new Set();
+        for (let firstIndex = 0; firstIndex < targetPool.length; firstIndex += 1) {
+            const first = targetPool[firstIndex];
+            const firstSmall = first.box.width < 24 || first.box.height < 24;
+            for (let secondIndex = firstIndex + 1; secondIndex < targetPool.length; secondIndex += 1) {
+                const second = targetPool[secondIndex];
+                const secondSmall = second.box.width < 24 || second.box.height < 24;
+                if (!firstSmall && !secondSmall) {
+                    continue;
+                }
+                if (first.floatingLayer !== second.floatingLayer) {
+                    continue;
+                }
+                if (first.element.contains(second.element) || second.element.contains(first.element)) {
+                    continue;
+                }
+                const firstCenterX = first.box.left + first.box.width / 2;
+                const firstCenterY = first.box.top + first.box.height / 2;
+                const secondCenterX = second.box.left + second.box.width / 2;
+                const secondCenterY = second.box.top + second.box.height / 2;
+                const distance = Math.hypot(firstCenterX - secondCenterX, firstCenterY - secondCenterY);
+                if (distance < 24) {
+                    const pairKey = `${describeElement(first.element)}||${describeElement(second.element)}`;
+                    if (!seenCrowdedPairs.has(pairKey)) {
+                        seenCrowdedPairs.add(pairKey);
+                        warnings.push({
+                            kind: "crowded-targets",
+                            element: `${describeElement(first.element)} & ${describeElement(second.element)}`,
+                            message: `Small targets are ${Math.round(distance)}px apart center-to-center (< 24px WCAG 2.2 minimum)`,
+                        });
+                    }
+                }
+            }
+        }
+
+        // nested-card-depth: card-in-card-in-card soup (>= 3 visual card borders/shadows/surfaces)
+        const isVisualCard = (element) => {
+            if (!element.matches("section, article, div, aside, li")) {
+                return false;
+            }
+            if (element.matches('header, nav, footer, dialog, [role="dialog"], [role="menu"], [role="listbox"]')) {
+                return false;
+            }
+            if (getFloatingLayer(element) !== null) {
+                return false;
+            }
+            const rect = getRect(element);
+            if (rect.width < 160 || rect.height < 40 || rect.height >= viewportHeight * 0.9) {
+                return false;
+            }
+            const style = getStyle(element);
+            const radius = parseFloat(style.borderTopLeftRadius) || 0;
+            const hasBorder = parseFloat(style.borderTopWidth) >= 1 && !isClearColor(style.borderTopColor);
+            if (hasBorder && radius >= 4) {
+                return true;
+            }
+            if (style.boxShadow !== "none" && radius >= 4) {
+                return true;
+            }
+            const paddingLeft = parseFloat(style.paddingLeft) || 0;
+            const paddingTop = parseFloat(style.paddingTop) || 0;
+            if (radius >= 6 && paddingLeft >= 8 && paddingTop >= 8) {
+                const ownBg = parseRgba(style.backgroundColor);
+                const parentBg = element.parentElement ? compositeEffectiveBackground(element.parentElement) : null;
+                if (
+                    ownBg &&
+                    ownBg[3] >= 0.9 &&
+                    parentBg &&
+                    Math.abs(ownBg[0] - parentBg[0]) + Math.abs(ownBg[1] - parentBg[1]) + Math.abs(ownBg[2] - parentBg[2]) >= 12
+                ) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        const visualCardCache = new WeakMap();
+        const getCardDepth = (element) => {
+            if (!element || element === document.body || element === document.documentElement) {
+                return 0;
+            }
+            if (visualCardCache.has(element)) {
+                return visualCardCache.get(element);
+            }
+            const depth = (isVisualCard(element) ? 1 : 0) + getCardDepth(element.parentElement);
+            visualCardCache.set(element, depth);
+            return depth;
+        };
+        const reportedDeepCardRoots = new Set();
+        for (const element of allElements) {
+            if (!isVisualCard(element)) {
+                continue;
+            }
+            const depth = getCardDepth(element);
+            if (depth === 3) {
+                const key = describeElement(element);
+                if (!reportedDeepCardRoots.has(key)) {
+                    reportedDeepCardRoots.add(key);
+                    warnings.push({
+                        kind: "nested-card-depth",
+                        element: key,
+                        message: `Card nested ${depth} levels deep inside bordered/elevated cards`,
+                    });
+                }
+            }
+        }
+
+        // weak-hierarchy: inverted/flat H1, unreadable micro text (< 10px), or bad prose measure
+        const firstHeading = allElements.find((element) => element.matches("h1"));
+        const bodyParagraph = allElements.find(
+            (element) => element.matches("p") && (element.innerText || element.textContent || "").trim().length >= 40
+        );
+        if (firstHeading && bodyParagraph) {
+            const headingSize = parseFloat(getStyle(firstHeading).fontSize) || 16;
+            const bodySize = parseFloat(getStyle(bodyParagraph).fontSize) || 16;
+            if (headingSize <= bodySize + 1) {
+                warnings.push({
+                    kind: "weak-hierarchy",
+                    element: describeElement(firstHeading),
+                    message: `H1 font size (${headingSize}px) is barely larger than body text (${bodySize}px)`,
+                });
+            }
+        }
+        let microTextCount = 0;
+        for (const element of allElements) {
+            if (!element.matches("p, li, td, button, input, label")) {
+                continue;
+            }
+            const directText = [...element.childNodes]
+                .filter((node) => node.nodeType === 3)
+                .map((node) => node.textContent.trim())
+                .join(" ")
+                .trim();
+            if (directText.length < 6) {
+                continue;
+            }
+            const fontSize = parseFloat(getStyle(element).fontSize) || 16;
+            if (fontSize < 10 && microTextCount < 5) {
+                microTextCount += 1;
+                warnings.push({
+                    kind: "weak-hierarchy",
+                    element: describeElement(element),
+                    message: `Very small text size (${fontSize}px < 10px minimum readability)`,
+                });
+            }
+            if (element.matches("p") && directText.length >= 140) {
+                const rect = getRect(element);
+                if (rect.width > fontSize * 65) {
+                    warnings.push({
+                        kind: "weak-hierarchy",
+                        element: describeElement(element),
+                        message: `Paragraph measure is too wide (${Math.round(rect.width)}px > ${Math.round(fontSize * 65)}px for ${Math.round(fontSize)}px font)`,
+                    });
+                } else if (rect.width < 120 && countTextLines(element) >= 4) {
+                    warnings.push({
+                        kind: "weak-hierarchy",
+                        element: describeElement(element),
+                        message: `Paragraph column is crushed narrow (${Math.round(rect.width)}px across ${countTextLines(element)} lines)`,
+                    });
+                }
+            }
+        }
+
+        // missing-alt-text: WCAG 1.1.1 loaded visible <img> missing alt attribute entirely
+        for (const image of document.querySelectorAll("img")) {
+            if (!isVisible(image) || !image.complete || image.naturalWidth <= 0) {
+                continue;
+            }
+            if (image.getAttribute("aria-hidden") === "true") {
+                continue;
+            }
+            const role = (image.getAttribute("role") || "").toLowerCase();
+            if (role === "presentation" || role === "none") {
+                continue;
+            }
+            const box = getRect(image);
+            if (box.width < 24 || box.height < 24) {
+                continue;
+            }
+            if (!image.hasAttribute("alt")) {
+                warnings.push({
+                    kind: "missing-alt-text",
+                    element: describeElement(image),
+                    message: `Visible image is missing an alt attribute (use alt="" if decorative)`,
+                });
+            }
+        }
+
+        // asymmetric-sibling-alignment: full-width peer controls in a column drifting 2..8px in left/right/width
+        const columnContainers = allElements.filter((element) => {
+            if (getFloatingLayer(element) !== null) {
+                return false;
+            }
+            if (element.matches("aside")) {
+                return true;
+            }
+            if (element.closest("aside")) {
+                return false;
+            }
+            if (element.matches("main > section")) {
+                return true;
+            }
+            const style = getStyle(element);
+            return (style.display === "flex" || style.display === "inline-flex") && style.flexDirection.startsWith("column");
+        });
+        for (const container of columnContainers) {
+            const containerRect = getRect(container);
+            if (containerRect.width < 160) {
+                continue;
+            }
+            const containerStyle = getStyle(container);
+            const paddingLeft = parseFloat(containerStyle.paddingLeft) || 0;
+            const paddingRight = parseFloat(containerStyle.paddingRight) || 0;
+            const borderLeft = parseFloat(containerStyle.borderLeftWidth) || 0;
+            const borderRight = parseFloat(containerStyle.borderRightWidth) || 0;
+            const innerWidth = containerRect.width - paddingLeft - paddingRight - borderLeft - borderRight;
+            if (innerWidth < 140) {
+                continue;
+            }
+            const fullWidthControls = [...container.querySelectorAll('button, a[href], input:not([type="hidden"])')].filter(
+                (control) => {
+                    if (!isVisible(control) || getFloatingLayer(control) !== null) {
+                        return false;
+                    }
+                    if (control.closest('dialog, [role="dialog"], [role="menu"], [role="listbox"], [popover], table')) {
+                        return false;
+                    }
+                    const rect = getRect(control);
+                    return rect.width >= innerWidth * 0.8 && rect.width <= containerRect.width + 2 && rect.height <= 96;
+                }
+            );
+            if (fullWidthControls.length < 2) {
+                continue;
+            }
+            let reported = false;
+            for (let firstIndex = 0; firstIndex < fullWidthControls.length && !reported; firstIndex += 1) {
+                const first = fullWidthControls[firstIndex];
+                const firstRect = getRect(first);
+                const firstMidY = firstRect.top + firstRect.height / 2;
+                for (let secondIndex = firstIndex + 1; secondIndex < fullWidthControls.length; secondIndex += 1) {
+                    const second = fullWidthControls[secondIndex];
+                    if (first.contains(second) || second.contains(first)) {
+                        continue;
+                    }
+                    const secondRect = getRect(second);
+                    const secondMidY = secondRect.top + secondRect.height / 2;
+                    if (Math.abs(firstMidY - secondMidY) <= 6) {
+                        continue;
+                    }
+                    const leftDiff = Math.abs(Math.round(firstRect.left) - Math.round(secondRect.left));
+                    const rightDiff = Math.abs(Math.round(firstRect.right) - Math.round(secondRect.right));
+                    const widthDiff = Math.abs(Math.round(firstRect.width) - Math.round(secondRect.width));
+                    const maxDiff = Math.max(leftDiff, rightDiff, widthDiff);
+                    if (maxDiff >= 2 && maxDiff <= 8) {
+                        reported = true;
+                        const detail = `Full-width sibling controls drift inside ${describeElement(container)}: ${describeElement(first)} (${Math.round(firstRect.width)}px, left=${Math.round(firstRect.left)}, right=${Math.round(firstRect.right)}) vs ${describeElement(second)} (${Math.round(secondRect.width)}px, left=${Math.round(secondRect.left)}, right=${Math.round(secondRect.right)})`;
+                        if (container.matches("aside") && widthDiff >= 2 && widthDiff <= 8) {
+                            findings.push({
+                                kind: "asymmetric-sibling-alignment",
+                                element: describeElement(container),
+                                message: detail,
+                            });
+                            highlightBoxes.push({ label: "ALIGN", ...boxOf(firstRect) });
+                            highlightBoxes.push({ label: "ALIGN", ...boxOf(secondRect) });
+                        } else {
+                            warnings.push({
+                                kind: "asymmetric-sibling-alignment",
+                                element: describeElement(container),
+                                message: detail,
+                            });
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+
         return {
             interactiveCount: interactive.length,
             findings: findings.slice(0, 30),

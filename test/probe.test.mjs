@@ -689,7 +689,7 @@ test("warns on duplicate search inputs and redundant back controls without false
     <body>
       <header>
         <button type="button">Back</button>
-        <input type="search" placeholder="Search settings">
+        <input type="search" placeholder="Search settings" aria-label="Search settings">
       </header>
       <main><p>Single search and single back button.</p></main>
     </body></html>`;
@@ -1128,6 +1128,186 @@ test("detects anti-ai-slop defects (text-collision, bad-control-wrap, contrast-c
       </main>
     </body></html>`;
     await withFixture(cleanHtml, async (filePath) => {
+        const result = await runWithSharedBrowser({
+            file: filePath,
+            viewports: [VIEWPORT_PRESETS.desktop],
+            crawl: false,
+            noScreenshots: true,
+            strictWarnings: true,
+        });
+        assert.equal(result.passed, true, formatSummary(result));
+    });
+});
+
+test("detects round-2 UI/UX and AI frontend failure detectors with clean negative baseline", async () => {
+    const html = `<!doctype html>
+    <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <style>
+      * { box-sizing: border-box; }
+      body { margin: 0; padding: 16px; font-family: system-ui, sans-serif; color: #18181b; background: #f4f4f5; }
+      h1 { font-size: 14px; margin: 0 0 8px; }
+      p.body-lead { font-size: 14px; width: 1120px; max-width: 100%; }
+      p.micro { font-size: 9px; margin: 4px 0; }
+      .grid-card { display: grid; width: 280px; border: 1px solid #d4d4d8; padding: 12px; background: #fff; }
+      .grid-card pre { margin: 0; width: 420px; background: #18181b; color: #f4f4f5; padding: 8px; }
+      .card-lvl { border: 1px solid #d4d4d8; border-radius: 10px; padding: 12px; background: #fff; margin-top: 12px; }
+      .tiny-cluster { display: flex; gap: 2px; margin-top: 10px; }
+      .tiny-cluster button { width: 18px; height: 18px; padding: 0; }
+      .stretched { width: 180px; height: 180px; object-fit: fill; display: block; margin-top: 10px; }
+      .no-alt { width: 64px; height: 64px; display: block; margin-top: 10px; }
+    </style></head>
+    <body>
+      <h1>Weak Heading Same Size As Body</h1>
+      <p class="body-lead">This is a very long body paragraph intended to exceed sixty five characters worth of line width on desktop screens so readers lose their place while scanning horizontally across the page from left edge to right edge.</p>
+      <p class="micro">Tiny unreadable caption text below ten pixels.</p>
+      <p>Total revenue: [object Object] | Updated: Invalid Date</p>
+      <div class="grid-card"><pre>const veryLongCommand = "blows-out-grid";</pre></div>
+      <div style="margin-top:12px;display:flex;gap:8px;">
+        <input type="text" />
+        <input type="email" placeholder="Enter your email" />
+      </div>
+      <div class="tiny-cluster">
+        <button type="button" aria-label="Pin">•</button>
+        <button type="button" aria-label="Star">★</button>
+      </div>
+      <div class="card-lvl"><div class="card-lvl"><div class="card-lvl"><p style="margin:0;">Three levels deep.</p></div></div></div>
+      <img id="raster-stretch" class="stretched" alt="Stretched chart" />
+      <img id="raster-no-alt" class="no-alt" />
+      <script>
+        const canvas = document.createElement("canvas");
+        canvas.width = 400;
+        canvas.height = 100;
+        const ctx = canvas.getContext("2d");
+        ctx.fillStyle = "#3b82f6";
+        ctx.fillRect(0, 0, 400, 100);
+        const dataUrl = canvas.toDataURL("image/png");
+        document.getElementById("raster-stretch").src = dataUrl;
+        document.getElementById("raster-no-alt").src = dataUrl;
+      </script>
+    </body></html>`;
+    await withFixture(html, async (filePath) => {
+        const result = await runWithSharedBrowser({
+            file: filePath,
+            viewports: [VIEWPORT_PRESETS.desktop],
+            crawl: false,
+            noScreenshots: true,
+            waitMilliseconds: 100,
+        });
+        assert.equal(result.passed, false);
+        const findingKinds = new Set(result.viewports[0].base.findings.map((finding) => finding.kind));
+        const warningKinds = new Set(result.viewports[0].base.warnings.map((warning) => warning.kind));
+        assert.ok(findingKinds.has("placeholder-copy"), formatSummary(result));
+        assert.ok(findingKinds.has("distorted-image"), formatSummary(result));
+        assert.ok(findingKinds.has("grid-blowout"), formatSummary(result));
+        assert.ok(findingKinds.has("unlabeled-input"), formatSummary(result));
+        assert.ok(warningKinds.has("unlabeled-input"), formatSummary(result));
+        assert.ok(warningKinds.has("crowded-targets"), formatSummary(result));
+        assert.ok(warningKinds.has("nested-card-depth"), formatSummary(result));
+        assert.ok(warningKinds.has("weak-hierarchy"), formatSummary(result));
+        assert.ok(warningKinds.has("missing-alt-text"), formatSummary(result));
+    });
+
+    const cleanHtml = `<!doctype html>
+    <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <style>
+      body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; color: #18181b; background: #fff; }
+      h1 { font-size: 28px; margin: 0 0 8px; }
+      p { font-size: 16px; max-width: 60ch; }
+      .grid-safe { display: grid; width: 280px; border: 1px solid #d4d4d8; padding: 12px; overflow-x: auto; }
+      .grid-safe pre { margin: 0; width: 420px; }
+      .img-cover { width: 120px; height: 120px; object-fit: cover; display: block; margin-top: 12px; }
+    </style></head>
+    <body>
+      <h1>Clean Form & Typography</h1>
+      <p>Readable body text inside a comfortable column width. Code examples mention <code>undefined</code> and <code>NaN</code> safely.</p>
+      <label for="email-field">Email</label>
+      <input id="email-field" type="email" />
+      <div class="grid-safe"><pre>safe scrollable code block</pre></div>
+      <img id="cover-img" class="img-cover" alt="" />
+      <script>
+        const canvas = document.createElement("canvas");
+        canvas.width = 400;
+        canvas.height = 100;
+        const ctx = canvas.getContext("2d");
+        ctx.fillStyle = "#18181b";
+        ctx.fillRect(0, 0, 400, 100);
+        document.getElementById("cover-img").src = canvas.toDataURL("image/png");
+      </script>
+    </body></html>`;
+    await withFixture(cleanHtml, async (filePath) => {
+        const result = await runWithSharedBrowser({
+            file: filePath,
+            viewports: [VIEWPORT_PRESETS.desktop],
+            crawl: false,
+            noScreenshots: true,
+            strictWarnings: true,
+            waitMilliseconds: 100,
+        });
+        assert.equal(result.passed, true, formatSummary(result));
+    });
+});
+
+test("detects asymmetric-sibling-alignment in sidebar columns and ignores uniform or indented trees", async () => {
+    const driftHtml = `<!doctype html>
+    <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <style>
+      * { box-sizing: border-box; }
+      body { margin: 0; font-family: system-ui, sans-serif; display: flex; }
+      aside { width: 272px; height: 100vh; display: flex; flex-direction: column; padding: 12px; border-right: 1px solid #e4e4e7; }
+      .scroll-wrap { flex: 1; padding-right: 2px; }
+      aside button { width: 100%; height: 34px; text-align: left; border: 1px solid #d4d4d8; background: #fff; border-radius: 6px; padding: 0 10px; }
+      .footer { margin-top: auto; }
+    </style></head>
+    <body>
+      <aside>
+        <div class="scroll-wrap"><button type="button">+ New thread</button></div>
+        <div class="footer"><button type="button">Settings</button></div>
+      </aside>
+      <main style="padding:20px;"><h1>Main</h1></main>
+    </body></html>`;
+    await withFixture(driftHtml, async (filePath) => {
+        const result = await runWithSharedBrowser({
+            file: filePath,
+            viewports: [VIEWPORT_PRESETS.desktop],
+            crawl: false,
+            noScreenshots: true,
+        });
+        assert.equal(result.passed, false);
+        assert.ok(
+            result.viewports[0].base.findings.some((finding) => finding.kind === "asymmetric-sibling-alignment"),
+            formatSummary(result)
+        );
+    });
+
+    const uniformHtml = driftHtml.replace("padding-right: 2px;", "padding-right: 0;");
+    await withFixture(uniformHtml, async (filePath) => {
+        const result = await runWithSharedBrowser({
+            file: filePath,
+            viewports: [VIEWPORT_PRESETS.desktop],
+            crawl: false,
+            noScreenshots: true,
+            strictWarnings: true,
+        });
+        assert.equal(result.passed, true, formatSummary(result));
+    });
+
+    const indentedTreeHtml = `<!doctype html>
+    <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <style>
+      * { box-sizing: border-box; }
+      body { margin: 0; font-family: system-ui, sans-serif; display: flex; }
+      aside { width: 272px; height: 100vh; display: flex; flex-direction: column; padding: 12px; gap: 6px; border-right: 1px solid #e4e4e7; }
+      aside button { width: 100%; height: 34px; text-align: left; border: 1px solid #d4d4d8; background: #fff; border-radius: 6px; padding: 0 10px; }
+      .nested { padding-left: 16px; }
+    </style></head>
+    <body>
+      <aside>
+        <button type="button">Workspace</button>
+        <div class="nested"><button type="button">Nested item</button></div>
+      </aside>
+      <main style="padding:20px;"><h1>Main</h1></main>
+    </body></html>`;
+    await withFixture(indentedTreeHtml, async (filePath) => {
         const result = await runWithSharedBrowser({
             file: filePath,
             viewports: [VIEWPORT_PRESETS.desktop],
