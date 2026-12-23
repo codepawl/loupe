@@ -362,6 +362,58 @@ const count = Number.isNaN(value) ? 0 : value;</code></pre>
           </script>
         </body></html>`,
     },
+    {
+        name: "full-bleed-hero-xl",
+        viewports: ["desktop-xl"],
+        crawl: false,
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          * { box-sizing: border-box; }
+          body { margin: 0; font-family: system-ui, sans-serif; color: #111114; background: #fff; }
+          .hero-backdrop { position: fixed; inset: 0 0 auto 0; height: 420px; background: linear-gradient(135deg, #f3ece2 0%, #e7eef8 100%); pointer-events: none; z-index: 0; }
+          main { position: relative; z-index: 1; max-width: 960px; margin: 0 auto; padding: 96px 24px; }
+          h1 { font-size: 40px; margin: 0 0 12px; }
+          p { font-size: 16px; line-height: 1.6; max-width: 60ch; }
+        </style></head>
+        <body>
+          <div class="hero-backdrop" aria-hidden="true"></div>
+          <main>
+            <h1>Edge-to-edge canvas</h1>
+            <p>Full-bleed backdrop spans the entire 1920px viewport without empty side gaps.</p>
+          </main>
+        </body></html>`,
+    },
+    {
+        name: "spacious-install-card",
+        viewports: ["desktop"],
+        crawl: false,
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          * { box-sizing: border-box; }
+          body { margin: 0; padding: 40px; font-family: system-ui, sans-serif; color: #111114; background: #fafafa; }
+          .card { max-width: 640px; padding: 28px 30px; border: 1px solid #d4d4d8; border-radius: 12px; background: #fff; display: flex; flex-direction: column; gap: 18px; }
+          .head { display: flex; align-items: center; justify-content: space-between; gap: 24px; }
+          h2 { margin: 0; font-size: 20px; }
+          .switcher { display: inline-flex; gap: 4px; padding: 4px; border-radius: 999px; background: #f4f4f5; }
+          .switcher button { border: 0; background: transparent; padding: 8px 14px; border-radius: 999px; font-size: 13px; color: #3f3f46; }
+          .switcher button[aria-pressed="true"] { background: #111114; color: #fff; }
+          pre { margin: 0; padding: 16px 18px; border-radius: 10px; background: #111114; color: #fafafa; font-size: 13px; }
+        </style></head>
+        <body>
+          <section class="card">
+            <div class="head">
+              <h2>Install package</h2>
+              <div class="switcher">
+                <button type="button" aria-pressed="true">npm</button>
+                <button type="button" aria-pressed="false">pnpm</button>
+              </div>
+            </div>
+            <pre><code>npm install @codepawlhq/loupe</code></pre>
+          </section>
+        </body></html>`,
+    },
 ];
 
 export const BROKEN_FIXTURES = [
@@ -709,6 +761,42 @@ export const BROKEN_FIXTURES = [
         </style></head>
         <body>
           <div class="fixed-box">Too wide for 320px reflow viewport.</div>
+        </body></html>`,
+    },
+    {
+        name: "capped-backdrop-gap-xl",
+        viewports: ["desktop-xl"],
+        crawl: false,
+        expectedFindings: ["backdrop-gap"],
+        expectedWarnings: [],
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          body { margin: 0; font-family: system-ui, sans-serif; color: #111114; background: #fff; }
+          .cp-hero-backdrop { position: fixed; top: 0; left: 50%; transform: translateX(-50%); width: 1280px; height: 480px; background: linear-gradient(135deg, #d6e4ff 0%, #f9e1d2 100%); pointer-events: none; }
+          main { position: relative; z-index: 1; max-width: 720px; margin: 0 auto; padding: 96px 24px; }
+        </style></head>
+        <body>
+          <div class="cp-hero-backdrop" aria-hidden="true"></div>
+          <main><h1>Capped backdrop</h1><p>Leaves blank side bands on 1920px desktop-xl.</p></main>
+        </body></html>`,
+    },
+    {
+        name: "cramped-bordered-card",
+        viewports: ["desktop"],
+        crawl: false,
+        expectedFindings: ["cramped-spacing"],
+        expectedWarnings: [],
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          * { box-sizing: border-box; }
+          body { margin: 0; padding: 32px; font-family: system-ui, sans-serif; color: #111114; background: #fff; }
+          .tight-card { width: 320px; border: 1px solid #d4d4d8; border-radius: 10px; padding: 4px; background: #fff; }
+          .tight-card p { margin: 0; font-size: 14px; line-height: 1.4; }
+        </style></head>
+        <body>
+          <div class="tight-card"><p>Text pressed too tightly against the card border on all sides.</p></div>
         </body></html>`,
     },
 ];

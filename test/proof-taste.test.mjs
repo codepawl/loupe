@@ -8,6 +8,8 @@ import {
     addTasteEntry,
     buildVariantReviewHtml,
     createMcpHandler,
+    formatAgentSummary,
+    formatSummary,
     initTasteBank,
     listTasteBank,
     parseArguments,
@@ -582,4 +584,64 @@ test("proof pack real rendered pixelContrast catches white text over bright pict
     } finally {
         fs.rmSync(tempDir, { recursive: true, force: true });
     }
+});
+
+test("formatSummary and formatAgentSummary surface pixelDiff stats and pixelContrast warnings", () => {
+    const baseResult = {
+        url: "https://example.test",
+        durationMs: 1200,
+        totalFindings: 0,
+        totalWarnings: 0,
+        passed: true,
+        viewports: [],
+        proof: {
+            files: {
+                proofSheet: "proof/proof-sheet.png",
+                reviewHtml: "proof/review.html",
+                diffPair: "proof/diff-pair.png",
+            },
+            pixelDiff: {
+                changedPixels: 420,
+                totalPixels: 10000,
+                changedPercent: 4.2,
+                maxDelta: 255,
+                identical: false,
+            },
+            pixelContrast: {
+                desktopLight: [
+                    { role: "h1", text: "Hello", contrast: 15.2, threshold: 3, passed: true, bgHex: "#ffffff", fgHex: "#111114" },
+                ],
+                desktopDark: [
+                    { role: "h1", text: "Dark Hero", contrast: 1.12, threshold: 3, passed: false, bgHex: "#f5f5f5", fgHex: "#ffffff" },
+                    { role: "cta", text: "Start now", contrast: 2.35, threshold: 4.5, passed: false, bgHex: "#777777", fgHex: "#aaaaaa" },
+                ],
+            },
+        },
+    };
+
+    const textOut = formatSummary(baseResult);
+    assert.match(textOut, /diff: proof\/diff-pair\.png \(4\.2% changed\)/);
+    assert.match(textOut, /warning \[pixel-contrast\]: 2 low-contrast target\(s\) in rendered proof/);
+    assert.match(textOut, /desktopDark h1 "Dark Hero" 1\.12:1 < 3:1/);
+    assert.match(textOut, /desktopDark cta "Start now" 2\.35:1 < 4\.5:1/);
+
+    const agentOut = formatAgentSummary(baseResult);
+    assert.match(agentOut, /diff: proof\/diff-pair\.png \(4\.2% changed\)/);
+    assert.match(agentOut, /warning \[pixel-contrast\]: 2 low-contrast target\(s\) in rendered proof/);
+
+    const cleanResult = {
+        ...baseResult,
+        proof: {
+            files: { diffPair: "proof/diff-pair.png" },
+            pixelDiff: { changedPixels: 0, totalPixels: 10000, changedPercent: 0, maxDelta: 0, identical: true },
+            pixelContrast: {
+                desktopLight: [
+                    { role: "h1", text: "Hello", contrast: 15.2, threshold: 3, passed: true, bgHex: "#ffffff", fgHex: "#111114" },
+                ],
+            },
+        },
+    };
+    const cleanOut = formatSummary(cleanResult);
+    assert.match(cleanOut, /diff: proof\/diff-pair\.png \(identical\)/);
+    assert.doesNotMatch(cleanOut, /pixel-contrast/);
 });

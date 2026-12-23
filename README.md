@@ -53,18 +53,18 @@ Options:
 - `--file <html-path>`: Local HTML file to serve and probe (repeatable).
 - `--config <path>`: Explicit path to `.louperc.json`.
 - `--no-config`: Skip loading `.louperc.json`.
-- `--preset <name>`: Preset defaults (`default`, `responsive`, `app`, `landing`, `strict`). `--preset responsive` covers `desktop-lg` (`1440x900`), `tablet` (`768x1024`, touch), `mobile` (`390x844`, touch), and `reflow` (`320x568`, touch).
-- `--viewports <list>`: Comma-separated `WxH` sizes or presets (`desktop-lg`, `desktop`, `tablet`, `tablet-landscape`, `narrow`, `mobile`, `reflow`/`reflow-320`). Defaults to `1280x720,390x844`. Touch emulation (`hasTouch`, triggering `@media (pointer: coarse)` and `(hover: none)` without Chromium `isMobile` overflow auto-zoom) turns on automatically for tablet, mobile, and reflow viewports.
+- `--preset <name>`: Preset defaults (`default`, `responsive`, `app`, `landing`, `strict`). `--preset responsive` covers `desktop-lg` (`1440x900`), `desktop-xl` (`1920x1080`), `tablet` (`768x1024`, touch), `mobile` (`390x844`, touch), and `reflow` (`320x568`, touch).
+- `--viewports <list>`: Comma-separated `WxH` sizes or presets (`desktop-xl`, `desktop-lg`, `desktop`, `tablet`, `tablet-landscape`, `narrow`, `mobile`, `reflow`/`reflow-320`). Defaults to `1280x720,390x844`. Touch emulation (`hasTouch`, triggering `@media (pointer: coarse)` and `(hover: none)` without Chromium `isMobile` overflow auto-zoom) turns on automatically for tablet, mobile, and reflow viewports.
 - `--no-crawl`: Inspect only the initial paint. Skip clicking safe tabs, switches, and disclosures.
 - `--max-states <n>`: Maximum interactive controls to click per viewport. Defaults to `8`.
 - `--ready <js-expr>`: JavaScript expression to wait for before inspecting.
 - `--wait <ms>`: Extra settle delay after Smart Settle in milliseconds. Defaults to `0`.
 - `--screenshots <dir>`: Output folder for numbered overview PNGs plus localized `-crop.png` images.
 - `--no-screenshots`: Skip writing failure screenshots.
-- `--proof <dir>`: Capture a clean HiDPI Proof Pack (`desktop-light.png`, `desktop-dark.png`, `mobile-light.png`, `crop-hero.png`, `crop-controls.png`, `states-strip.png`, `desktop-light-grid.png`, `proof-sheet.png`, `review.html`, and `manifest.json`) even when deterministic checks pass.
+- `--proof <dir>`: Capture a clean HiDPI Proof Pack in parallel (`desktop-light.png`, `desktop-dark.png`, `tablet-light.png`, `mobile-dark.png`, `mobile-full.png`, `crop-hero.png`, `crop-controls.png`, `states-strip.png`, `desktop-light-grid.png`, `proof-sheet.png`, `review.html`, and `manifest.json`) even when deterministic checks pass. Measures real rendered `pixelContrast` samples (surfaces failing AA thresholds print a CLI warning) and writes `pixelDiff` when `--before` is set.
 - `--themes <list>`: Comma-separated themes for `--proof` (`light`, `dark`, or `light,dark`). Defaults to `light,dark`.
 - `--dpr <1-3>`: Device pixel ratio for browser contexts (`--proof` defaults to `2`).
-- `--before <path>`: Previous screenshot PNG or proof folder to stitch `diff-pair.png` (`BEFORE | AFTER`).
+- `--before <path>`: Previous screenshot PNG or proof folder to stitch a 3-panel `diff-pair.png` (`BEFORE | AFTER | DIFF (x% changed)`) with quantitative `pixelDiff` stats.
 - `--strict-warnings`: Return exit code `1` on warnings as well as findings.
 - `--slop-copy`: Warn on generic AI marketing clichés in visible headings and paragraphs (auto-enabled in `--preset landing`).
 - `--no-slop-copy`: Disable `slop-copy` warnings (overrides `--preset landing`).
@@ -143,6 +143,8 @@ When running against a local dev server (React, Vue, Svelte, or Astro), `loupe` 
 Findings fail the run:
 
 - `horizontal-overflow`: Document scroll width exceeds the viewport width.
+- `backdrop-gap`: A wide decorative backdrop or `object-fit: contain` media stops short of the viewport edges, leaving unintended blank side bands on wide screens.
+- `cramped-spacing`: Text or controls sit too tightly against borders inside bordered/surface cards, styled pills, or squeezed heading rows.
 - `overlap`: Two visible interactive controls in the same layer overlap at their shared center.
 - `surface-overlap`: An interactive control overlaps chrome such as a header, nav bar, or sticky surface (top header straddle checks run at `scrollY <= 2`).
 - `text-occluded`: A fixed top bar covers a heading or paragraph at the top of the page (`scrollY <= 2`).
@@ -197,7 +199,7 @@ pnpm test
 pnpm run bench
 ```
 
-`test/cli.test.mjs` covers argument parsing, `.louperc.json` validation, presets, ignore filters, and summary formatting. `test/probe.test.mjs` runs real headless browser checks against temporary HTML fixtures across layout, overlay dismissal, state diffing, and peer control sizing rules. `bench/run-bench.mjs` runs the `loupe-bench` quality gate across 14 clean and 14 broken fixtures (fails when Precision `< 95%` or Recall `< 100%`).
+`test/cli.test.mjs` covers argument parsing, `.louperc.json` validation, presets, ignore filters, and summary formatting. `test/probe.test.mjs` runs real headless browser checks against temporary HTML fixtures across layout, overlay dismissal, state diffing, and peer control sizing rules. `bench/run-bench.mjs` runs the `loupe-bench` quality gate across 16 clean and 16 broken fixtures (fails when Precision `< 95%` or Recall `< 100%`).
 
 ## License
 

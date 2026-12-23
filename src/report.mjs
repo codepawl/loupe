@@ -157,18 +157,53 @@ export function formatSummary(result) {
             lines.push(warningsOverflow);
         }
     }
-    if (result.proof && result.proof.files) {
-        if (result.proof.files.proofSheet) {
-            lines.push(`  proof: ${result.proof.files.proofSheet}`);
+    lines.push(...formatProofLines(result.proof, "  "));
+    return lines.join("\n") + "\n";
+}
+
+function formatProofLines(proof, indent = "") {
+    if (!proof) {
+        return [];
+    }
+    const lines = [];
+    if (proof.files) {
+        if (proof.files.proofSheet) {
+            lines.push(`${indent}proof: ${proof.files.proofSheet}`);
         }
-        if (result.proof.files.reviewHtml) {
-            lines.push(`  review: ${result.proof.files.reviewHtml}`);
+        if (proof.files.reviewHtml) {
+            lines.push(`${indent}review: ${proof.files.reviewHtml}`);
         }
-        if (result.proof.files.diffPair) {
-            lines.push(`  diff: ${result.proof.files.diffPair}`);
+        if (proof.files.diffPair) {
+            const diffSuffix = proof.pixelDiff
+                ? proof.pixelDiff.identical
+                    ? " (identical)"
+                    : ` (${proof.pixelDiff.changedPercent}% changed)`
+                : "";
+            lines.push(`${indent}diff: ${proof.files.diffPair}${diffSuffix}`);
         }
     }
-    return lines.join("\n") + "\n";
+    if (proof.pixelContrast && typeof proof.pixelContrast === "object") {
+        const failures = [];
+        for (const [themeKey, samples] of Object.entries(proof.pixelContrast)) {
+            if (!Array.isArray(samples)) {
+                continue;
+            }
+            for (const sample of samples) {
+                if (sample && sample.passed === false) {
+                    const label = sample.text ? `"${sample.text.slice(0, 32)}"` : sample.role || "text";
+                    failures.push(`${themeKey} ${sample.role || "target"} ${label} ${sample.contrast}:1 < ${sample.threshold}:1`);
+                }
+            }
+        }
+        if (failures.length > 0) {
+            const shown = failures.slice(0, 4);
+            const overflow = failures.length > shown.length ? `, +${failures.length - shown.length} more` : "";
+            lines.push(
+                `${indent}warning [pixel-contrast]: ${failures.length} low-contrast target(s) in rendered proof (${shown.join(", ")}${overflow})`
+            );
+        }
+    }
+    return lines;
 }
 
 function formatLocationLine(item) {
@@ -342,17 +377,7 @@ export function formatAgentSummary(result) {
             lines.push(`  (+${baseWarningsTotal - shownWarnings.length} more warnings; pass --format json for full payload)`);
         }
     }
-    if (result.proof && result.proof.files) {
-        if (result.proof.files.proofSheet) {
-            lines.push(`proof: ${result.proof.files.proofSheet}`);
-        }
-        if (result.proof.files.reviewHtml) {
-            lines.push(`review: ${result.proof.files.reviewHtml}`);
-        }
-        if (result.proof.files.diffPair) {
-            lines.push(`diff: ${result.proof.files.diffPair}`);
-        }
-    }
+    lines.push(...formatProofLines(result.proof, ""));
     return lines.join("\n") + "\n";
 }
 

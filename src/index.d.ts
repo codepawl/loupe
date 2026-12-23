@@ -243,6 +243,24 @@ export interface ProofManifestFiles {
     manifest?: string;
 }
 
+export interface PixelDiffStats {
+    changedPixels: number;
+    totalPixels: number;
+    changedPercent: number;
+    maxDelta: number;
+    identical: boolean;
+}
+
+export interface PixelContrastSample {
+    role: string;
+    text: string;
+    contrast: number;
+    threshold: number;
+    passed: boolean;
+    bgHex: string;
+    fgHex: string;
+}
+
 export interface ProofManifest {
     url: string;
     generatedAt: string;
@@ -250,6 +268,8 @@ export interface ProofManifest {
     themes: Array<"light" | "dark">;
     directory: string;
     viewports: { desktop: ViewportSpec; tablet: ViewportSpec; mobile: ViewportSpec };
+    pixelDiff?: PixelDiffStats;
+    pixelContrast?: Record<string, PixelContrastSample[]>;
     files: ProofManifestFiles;
 }
 
