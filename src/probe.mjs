@@ -248,6 +248,7 @@ async function probeViewport(browser, targetUrl, viewport, options, screenshotsD
     const context = await browser.newContext({
         viewport: { width: viewport.width, height: viewport.height },
         deviceScaleFactor: options.dpr || 1,
+        hasTouch: Boolean(viewport.touch),
     });
     try {
         const page = await context.newPage();

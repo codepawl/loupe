@@ -1,13 +1,29 @@
 export const VIEWPORT_PRESETS = Object.freeze({
-    desktop: { name: "desktop-1280x720", width: 1280, height: 720 },
-    narrow: { name: "narrow-720x720", width: 720, height: 720 },
-    mobile: { name: "mobile-390x844", width: 390, height: 844 },
-    reflow: { name: "reflow-320x568", width: 320, height: 568 },
+    // Keep isMobile false across presets: Chromium mobile mode auto-expands window.innerWidth on overflow,
+    // hiding real horizontal-overflow bugs. hasTouch alone triggers (pointer: coarse) and (hover: none).
+    "desktop-lg": { name: "desktop-1440x900", width: 1440, height: 900, touch: false, isMobile: false },
+    desktop: { name: "desktop-1280x720", width: 1280, height: 720, touch: false, isMobile: false },
+    tablet: { name: "tablet-768x1024", width: 768, height: 1024, touch: true, isMobile: false },
+    "tablet-landscape": { name: "tablet-1024x768", width: 1024, height: 768, touch: true, isMobile: false },
+    narrow: { name: "narrow-720x720", width: 720, height: 720, touch: false, isMobile: false },
+    mobile: { name: "mobile-390x844", width: 390, height: 844, touch: true, isMobile: false },
+    reflow: { name: "reflow-320x568", width: 320, height: 568, touch: true, isMobile: false },
 });
 
 export const PROBE_PRESETS = Object.freeze({
     default: Object.freeze({
         viewports: [VIEWPORT_PRESETS.desktop, VIEWPORT_PRESETS.mobile],
+        crawl: true,
+        maxStates: 8,
+        strictWarnings: false,
+    }),
+    responsive: Object.freeze({
+        viewports: [
+            VIEWPORT_PRESETS["desktop-lg"],
+            VIEWPORT_PRESETS.tablet,
+            VIEWPORT_PRESETS.mobile,
+            VIEWPORT_PRESETS.reflow,
+        ],
         crawl: true,
         maxStates: 8,
         strictWarnings: false,
@@ -72,7 +88,13 @@ export function parseViewportToken(token) {
     if (width <= 0 || height <= 0) {
         throw new Error(`Invalid viewport "${token}". Width and height must be positive integers.`);
     }
-    return { name: `${width}x${height}`, width, height };
+    return {
+        name: `${width}x${height}`,
+        width,
+        height,
+        touch: width <= 820,
+        isMobile: false,
+    };
 }
 
 function normalizeViewportEntry(entry) {
@@ -91,6 +113,8 @@ function normalizeViewportEntry(entry) {
         name: typeof entry.name === "string" && entry.name.trim() ? entry.name.trim() : `${width}x${height}`,
         width,
         height,
+        touch: entry.touch !== undefined ? Boolean(entry.touch) : width <= 820,
+        isMobile: false,
     };
 }
 

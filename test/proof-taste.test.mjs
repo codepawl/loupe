@@ -121,7 +121,10 @@ test("runProbe captures clean HiDPI Proof Pack and before/after diff pair even w
         const expectedFiles = [
             "desktop-light.png",
             "desktop-dark.png",
+            "tablet-light.png",
             "mobile-light.png",
+            "mobile-dark.png",
+            "mobile-full.png",
             "crop-hero.png",
             "crop-controls.png",
             "states-strip.png",
@@ -213,6 +216,51 @@ test("taste bank API, CLI, and variant review harness round-trip cleanly with PO
         });
         assert.equal(cliList.status, 0, cliList.stderr);
         assert.equal(JSON.parse(cliList.stdout).total, 2);
+    } finally {
+        fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+});
+
+test("responsive preset enables touch emulation on tablet/mobile/reflow and triggers pointer: coarse", async () => {
+    const parsed = parseArguments(["--url", "http://127.0.0.1:5173", "--preset", "responsive"]);
+    assert.equal(parsed.viewports.length, 4);
+    assert.equal(parsed.viewports[0].width, 1440);
+    assert.equal(parsed.viewports[0].touch, false);
+    assert.equal(parsed.viewports[1].width, 768);
+    assert.equal(parsed.viewports[1].touch, true);
+    assert.equal(parsed.viewports[1].isMobile, false);
+    assert.equal(parsed.viewports[2].width, 390);
+    assert.equal(parsed.viewports[2].touch, true);
+    assert.equal(parsed.viewports[2].isMobile, false);
+    assert.equal(parsed.viewports[3].width, 320);
+    assert.equal(parsed.viewports[3].touch, true);
+    assert.equal(parsed.viewports[3].isMobile, false);
+
+    const tempDir = makeTempDir("loupe-touch-test-");
+    try {
+        const htmlPath = path.join(tempDir, "coarse.html");
+        fs.writeFileSync(
+            htmlPath,
+            `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+  button { width: 16px; height: 16px; border: 0; background: #111; color: #fff; font-size: 10px; }
+  @media (pointer: coarse) { button { width: 44px; height: 44px; font-size: 14px; } }
+</style></head><body><button type="button">OK</button></body></html>`,
+            "utf8"
+        );
+        const result = await runProbe({
+            file: htmlPath,
+            crawl: false,
+            viewports: ["desktop", "mobile"],
+        });
+        const desktopReport = result.viewports.find((item) => item.viewport.startsWith("desktop"));
+        const mobileReport = result.viewports.find((item) => item.viewport.startsWith("mobile"));
+        assert.ok(desktopReport.base.warnings.some((warning) => warning.kind === "tiny-target"));
+        assert.equal(
+            mobileReport.base.warnings.some((warning) => warning.kind === "tiny-target"),
+            false,
+            "mobile @media (pointer: coarse) should bump button to 44x44 and clear tiny-target"
+        );
     } finally {
         fs.rmSync(tempDir, { recursive: true, force: true });
     }

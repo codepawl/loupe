@@ -4,10 +4,12 @@ export interface ViewportSpec {
     name: string;
     width: number;
     height: number;
+    touch?: boolean;
+    isMobile?: boolean;
 }
 
-export type ViewportPresetName = "desktop" | "narrow" | "mobile" | "reflow";
-export type ProbePresetName = "default" | "app" | "landing" | "strict";
+export type ViewportPresetName = "desktop-lg" | "desktop" | "tablet" | "tablet-landscape" | "narrow" | "mobile" | "reflow";
+export type ProbePresetName = "default" | "responsive" | "app" | "landing" | "strict";
 export type OutputFormat = "text" | "agent" | "json";
 
 export interface ProbeTarget {
@@ -222,7 +224,10 @@ export interface ViewportReport {
 export interface ProofManifestFiles {
     desktopLight?: string;
     desktopDark?: string;
+    tabletLight?: string;
     mobileLight?: string;
+    mobileDark?: string;
+    mobileFull?: string;
     cropHero?: string;
     cropControls?: string;
     statesStrip?: string;
@@ -240,7 +245,7 @@ export interface ProofManifest {
     dpr: number;
     themes: Array<"light" | "dark">;
     directory: string;
-    viewports: { desktop: ViewportSpec; mobile: ViewportSpec };
+    viewports: { desktop: ViewportSpec; tablet: ViewportSpec; mobile: ViewportSpec };
     files: ProofManifestFiles;
 }
 

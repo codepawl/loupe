@@ -23,11 +23,11 @@ const PROBE_UI_SCHEMA = {
     properties: {
         url: { type: "string", description: "Target HTTP(S) URL to probe." },
         file: { type: "string", description: "Local HTML file path to serve and probe." },
-        preset: { type: "string", enum: ["default", "app", "landing", "strict"], description: "Optional preset." },
+        preset: { type: "string", enum: ["default", "responsive", "app", "landing", "strict"], description: "Optional preset." },
         viewports: {
             type: "array",
             items: { type: "string" },
-            description: "Viewport presets (desktop, narrow, mobile, reflow) or WxH strings.",
+            description: "Viewport presets (desktop-lg, desktop, tablet, tablet-landscape, narrow, mobile, reflow) or WxH strings.",
         },
         crawl: { type: "boolean", description: "Click safe interactive controls to inspect state transitions." },
         maxStates: { type: "integer", minimum: 0, description: "Max interactive controls clicked per viewport." },
@@ -61,7 +61,7 @@ const DIFF_BASELINE_SCHEMA = {
         viewports: {
             type: "array",
             items: { type: "string" },
-            description: "Viewport presets (desktop, narrow, mobile, reflow) or WxH strings.",
+            description: "Viewport presets (desktop-lg, desktop, tablet, tablet-landscape, narrow, mobile, reflow) or WxH strings.",
         },
         crawl: { type: "boolean", description: "Click safe interactive controls to inspect state transitions." },
         maxStates: { type: "integer", minimum: 0 },

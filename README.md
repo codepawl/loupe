@@ -53,8 +53,8 @@ Options:
 - `--file <html-path>`: Local HTML file to serve and probe (repeatable).
 - `--config <path>`: Explicit path to `.louperc.json`.
 - `--no-config`: Skip loading `.louperc.json`.
-- `--preset <name>`: Preset defaults (`default`, `app`, `landing`, `strict`).
-- `--viewports <list>`: Comma-separated `WxH` sizes or presets (`desktop`, `narrow`, `mobile`, `reflow`/`reflow-320`). Defaults to `1280x720,390x844`.
+- `--preset <name>`: Preset defaults (`default`, `responsive`, `app`, `landing`, `strict`). `--preset responsive` covers `desktop-lg` (`1440x900`), `tablet` (`768x1024`, touch), `mobile` (`390x844`, touch), and `reflow` (`320x568`, touch).
+- `--viewports <list>`: Comma-separated `WxH` sizes or presets (`desktop-lg`, `desktop`, `tablet`, `tablet-landscape`, `narrow`, `mobile`, `reflow`/`reflow-320`). Defaults to `1280x720,390x844`. Touch emulation (`hasTouch`, triggering `@media (pointer: coarse)` and `(hover: none)` without Chromium `isMobile` overflow auto-zoom) turns on automatically for tablet, mobile, and reflow viewports.
 - `--no-crawl`: Inspect only the initial paint. Skip clicking safe tabs, switches, and disclosures.
 - `--max-states <n>`: Maximum interactive controls to click per viewport. Defaults to `8`.
 - `--ready <js-expr>`: JavaScript expression to wait for before inspecting.

@@ -1,8 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 
-const DEFAULT_DESKTOP_VIEWPORT = { name: "desktop-1440x900", width: 1440, height: 900 };
-const DEFAULT_MOBILE_VIEWPORT = { name: "mobile-390x844", width: 390, height: 844 };
+const DEFAULT_DESKTOP_VIEWPORT = { name: "desktop-1440x900", width: 1440, height: 900, touch: false, isMobile: false };
+const DEFAULT_TABLET_VIEWPORT = { name: "tablet-768x1024", width: 768, height: 1024, touch: true, isMobile: false };
+const DEFAULT_MOBILE_VIEWPORT = { name: "mobile-390x844", width: 390, height: 844, touch: true, isMobile: true };
 
 function clampDeviceScaleFactor(value) {
     if (value === null || value === undefined) {
@@ -18,9 +19,11 @@ function clampDeviceScaleFactor(value) {
 function resolveProofViewports(viewports) {
     const list = Array.isArray(viewports) ? viewports : [];
     const desktopCandidate = list.find((viewport) => viewport.width >= 1024);
+    const tabletCandidate = list.find((viewport) => viewport.width >= 600 && viewport.width < 1024);
     const mobileCandidate = list.find((viewport) => viewport.width <= 480);
     return {
         desktop: desktopCandidate || DEFAULT_DESKTOP_VIEWPORT,
+        tablet: tabletCandidate || DEFAULT_TABLET_VIEWPORT,
         mobile: mobileCandidate || DEFAULT_MOBILE_VIEWPORT,
     };
 }
@@ -477,23 +480,32 @@ function buildReviewHtml(targetUrl, relativeFiles, dpr) {
     if (relativeFiles.desktopDark) {
         entries.push({ key: "D", id: "desktop-dark", label: "Desktop Dark", file: relativeFiles.desktopDark });
     }
+    if (relativeFiles.tabletLight) {
+        entries.push({ key: "2", id: "tablet-light", label: "Tablet", file: relativeFiles.tabletLight });
+    }
     if (relativeFiles.mobileLight) {
-        entries.push({ key: "2", id: "mobile-light", label: "Mobile", file: relativeFiles.mobileLight });
+        entries.push({ key: "3", id: "mobile-light", label: "Mobile Light", file: relativeFiles.mobileLight });
+    }
+    if (relativeFiles.mobileDark) {
+        entries.push({ key: "M", id: "mobile-dark", label: "Mobile Dark", file: relativeFiles.mobileDark });
+    }
+    if (relativeFiles.mobileFull) {
+        entries.push({ key: "F", id: "mobile-full", label: "Mobile Full", file: relativeFiles.mobileFull });
     }
     if (relativeFiles.cropHero) {
-        entries.push({ key: "3", id: "crop-hero", label: "Hero 1:1", file: relativeFiles.cropHero });
+        entries.push({ key: "4", id: "crop-hero", label: "Hero 1:1", file: relativeFiles.cropHero });
     }
     if (relativeFiles.cropControls) {
-        entries.push({ key: "4", id: "crop-controls", label: "Controls 1:1", file: relativeFiles.cropControls });
+        entries.push({ key: "5", id: "crop-controls", label: "Controls 1:1", file: relativeFiles.cropControls });
     }
     if (relativeFiles.statesStrip) {
-        entries.push({ key: "5", id: "states-strip", label: "States", file: relativeFiles.statesStrip });
+        entries.push({ key: "6", id: "states-strip", label: "States", file: relativeFiles.statesStrip });
     }
     if (relativeFiles.before) {
         entries.push({ key: "B", id: "before", label: "Before", file: relativeFiles.before });
     }
     if (relativeFiles.diffPair) {
-        entries.push({ key: "6", id: "diff-pair", label: "Diff Pair", file: relativeFiles.diffPair });
+        entries.push({ key: "7", id: "diff-pair", label: "Diff Pair", file: relativeFiles.diffPair });
     }
 
     const serialized = JSON.stringify(entries).replaceAll("</script", "<\\/script");
@@ -523,7 +535,7 @@ function buildReviewHtml(targetUrl, relativeFiles, dpr) {
 <div class="stage">
   <div class="meta">
     <div><strong id="view-label">Proof</strong> <span>${escapeHtml(targetUrl)} (${dpr}x DPR)</span></div>
-    <div>Keys: L/D Light/Dark, B/A Before/After, 1-5 Views, Z Fit/1:1</div>
+    <div>Keys: L/D Light/Dark, M Mobile Dark, F Mobile Full, B/A Before/After, 1-7 Views, Z Fit/1:1</div>
   </div>
   <div id="frame" class="frame"><img id="preview" alt="Proof view" /></div>
 </div>
@@ -582,6 +594,8 @@ window.addEventListener("keydown", (event) => {
   const key = event.key.toLowerCase();
   if (key === "l" || key === "a") selectById("desktop-light");
   else if (key === "d") selectById("desktop-dark");
+  else if (key === "m") selectById("mobile-dark");
+  else if (key === "f") selectById("mobile-full");
   else if (key === "b") selectById("before");
   else if (key === "z") zoomButton.click();
   else if (key === "arrowright") selectView(activeIndex + 1);
@@ -621,7 +635,7 @@ export async function captureProofPack(browser, targetUrl, options = {}) {
 
     const dpr = clampDeviceScaleFactor(options.dpr);
     const themes = Array.isArray(options.themes) && options.themes.length > 0 ? options.themes : ["light", "dark"];
-    const { desktop, mobile } = resolveProofViewports(options.viewports);
+    const { desktop, tablet, mobile } = resolveProofViewports(options.viewports);
 
     const absoluteFiles = {};
     const relativeFiles = {};
@@ -711,9 +725,26 @@ export async function captureProofPack(browser, targetUrl, options = {}) {
         }
     }
 
+    const tabletContext = await browser.newContext({
+        viewport: { width: tablet.width, height: tablet.height },
+        deviceScaleFactor: dpr,
+        hasTouch: true,
+        isMobile: false,
+    });
+    try {
+        const tabletPage = await tabletContext.newPage();
+        await tabletPage.goto(targetUrl, { waitUntil: "domcontentloaded", timeout: 30000 });
+        await waitForPageSettled(tabletPage, options);
+        await applyTheme(tabletPage, primaryTheme);
+        await tabletPage.screenshot({ path: registerFile("tabletLight", "tablet-light.png") });
+    } finally {
+        await tabletContext.close();
+    }
+
     const mobileContext = await browser.newContext({
         viewport: { width: mobile.width, height: mobile.height },
         deviceScaleFactor: dpr,
+        hasTouch: true,
     });
     try {
         const mobilePage = await mobileContext.newPage();
@@ -721,6 +752,26 @@ export async function captureProofPack(browser, targetUrl, options = {}) {
         await waitForPageSettled(mobilePage, options);
         await applyTheme(mobilePage, primaryTheme);
         await mobilePage.screenshot({ path: registerFile("mobileLight", "mobile-light.png") });
+
+        const scrollHeight = await mobilePage.evaluate(() => Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight || 0));
+        const cappedHeight = Math.min(Math.max(scrollHeight, mobile.height), 6000);
+        if (cappedHeight > mobile.height + 80) {
+            await mobilePage.screenshot({
+                path: registerFile("mobileFull", "mobile-full.png"),
+                fullPage: true,
+                clip: { x: 0, y: 0, width: mobile.width, height: cappedHeight },
+            });
+        } else {
+            await mobilePage.screenshot({
+                path: registerFile("mobileFull", "mobile-full.png"),
+                fullPage: true,
+            });
+        }
+
+        if (hasDarkTheme && primaryTheme !== "dark") {
+            await applyTheme(mobilePage, "dark");
+            await mobilePage.screenshot({ path: registerFile("mobileDark", "mobile-dark.png") });
+        }
     } finally {
         await mobileContext.close();
     }
@@ -750,8 +801,14 @@ export async function captureProofPack(browser, targetUrl, options = {}) {
     if (absoluteFiles.desktopDark) {
         sheetTiles.push({ label: `DESKTOP DARK (${desktop.width}x${desktop.height} @${dpr}x)`, filePath: absoluteFiles.desktopDark, colSpan: 1 });
     }
+    if (absoluteFiles.tabletLight) {
+        sheetTiles.push({ label: `TABLET (${tablet.width}x${tablet.height} @${dpr}x touch)`, filePath: absoluteFiles.tabletLight, colSpan: 1 });
+    }
     if (absoluteFiles.mobileLight) {
-        sheetTiles.push({ label: `MOBILE (${mobile.width}x${mobile.height} @${dpr}x)`, filePath: absoluteFiles.mobileLight, colSpan: 1 });
+        sheetTiles.push({ label: `MOBILE (${mobile.width}x${mobile.height} @${dpr}x touch)`, filePath: absoluteFiles.mobileLight, colSpan: 1 });
+    }
+    if (absoluteFiles.mobileDark) {
+        sheetTiles.push({ label: `MOBILE DARK (${mobile.width}x${mobile.height} @${dpr}x touch)`, filePath: absoluteFiles.mobileDark, colSpan: 1 });
     }
     if (absoluteFiles.cropHero) {
         sheetTiles.push({ label: "HERO 1:1 CROP", filePath: absoluteFiles.cropHero, colSpan: 1 });
@@ -779,7 +836,7 @@ export async function captureProofPack(browser, targetUrl, options = {}) {
         generatedAt: new Date().toISOString(),
         dpr,
         themes,
-        viewports: { desktop, mobile },
+        viewports: { desktop, tablet, mobile },
         files: relativeFiles,
     };
     const manifestPath = registerFile("manifest", "manifest.json");

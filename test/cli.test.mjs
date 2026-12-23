@@ -46,7 +46,7 @@ test("parseArguments parses presets, custom sizes, and flags", () => {
     assert.equal(options.file, "index.html");
     assert.deepEqual(options.viewports, [
         VIEWPORT_PRESETS.narrow,
-        { name: "1024x640", width: 1024, height: 640 },
+        { name: "1024x640", width: 1024, height: 640, touch: false, isMobile: false },
     ]);
     assert.equal(options.crawl, false);
     assert.equal(options.maxStates, 3);
