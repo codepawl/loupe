@@ -92,3 +92,11 @@ export function formatSummary(result) {
     }
     return lines.join("\n") + "\n";
 }
+
+export function formatBatchSummary(batchResult) {
+    const durationText =
+        typeof batchResult.durationMs === "number" ? ` in ${(batchResult.durationMs / 1000).toFixed(1)}s` : "";
+    const header = `loupe ${batchResult.passed ? "PASS" : "FAIL"} (${batchResult.targets.length} targets, ${batchResult.totalFindings} findings, ${batchResult.totalWarnings} warnings)${durationText}`;
+    const body = batchResult.targets.map((targetResult) => formatSummary(targetResult).trimEnd());
+    return [header, ...body].join("\n") + "\n";
+}

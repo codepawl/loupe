@@ -41,10 +41,19 @@ loupe path/to/index.html
 node bin/loupe.mjs --file path/to/index.html
 ```
 
+Check multiple URLs or files in one run (shares one browser instance):
+
+```bash
+loupe http://127.0.0.1:5173 http://127.0.0.1:5173/settings
+```
+
 Options:
 
-- `--url <url>`: Target HTTP(S) URL to probe.
-- `--file <html-path>`: Local HTML file to serve and probe.
+- `--url <url>`: Target HTTP(S) URL to probe (repeatable).
+- `--file <html-path>`: Local HTML file to serve and probe (repeatable).
+- `--config <path>`: Explicit path to `.louperc.json`.
+- `--no-config`: Skip loading `.louperc.json`.
+- `--preset <name>`: Preset defaults (`default`, `app`, `landing`, `strict`).
 - `--viewports <list>`: Comma-separated `WxH` sizes or presets (`desktop`, `narrow`, `mobile`). Defaults to `1280x720,390x844`.
 - `--no-crawl`: Inspect only the initial paint. Skip clicking safe tabs, switches, and disclosures.
 - `--max-states <n>`: Maximum interactive controls to click per viewport. Defaults to `8`.
@@ -53,9 +62,26 @@ Options:
 - `--screenshots <dir>`: Output folder for annotated failure PNGs.
 - `--no-screenshots`: Skip writing failure screenshots.
 - `--strict-warnings`: Return exit code `1` on warnings as well as findings.
+- `--ignore-rule <list>`: Comma-separated rule IDs to ignore (repeatable).
+- `--ignore-url <list>`: Comma-separated URL substrings or `*` wildcards to ignore for runtime errors (repeatable).
 - `--json`: Print the full JSON report.
 - `-v, --version`: Print the package version.
 - `-h, --help`: Show usage help.
+
+### Configuration (`.louperc.json`)
+
+`loupe` walks up from the current directory to find `.louperc.json`. Precedence is: explicit CLI flags > `.louperc.json` > preset > defaults.
+
+```json
+{
+  "preset": "app",
+  "targets": ["http://127.0.0.1:5173", "http://127.0.0.1:5173/settings"],
+  "ignore": {
+    "rules": ["orphan-wrap"],
+    "urls": ["analytics.example.com/*"]
+  }
+}
+```
 
 Both `--flag value` and `--flag=value` forms are supported. Exit codes: `0` when checks pass, `1` when findings fail, and `2` on invalid input or launch errors.
 
@@ -68,7 +94,7 @@ const result = await runProbe({ url: "http://127.0.0.1:5173" });
 console.log(formatSummary(result));
 ```
 
-You can also pass an existing Playwright `browser` instance via `runProbe({ url, browser })` to reuse it across multiple runs. TypeScript declarations are bundled in `src/index.d.ts`.
+You can also probe multiple targets on one shared browser instance with `runProbeBatch([{ url }, { file }], options)`, or pass an existing Playwright `browser` instance via `runProbe({ url, browser })`. TypeScript declarations are bundled in `src/index.d.ts`.
 
 ## Checks
 
@@ -118,13 +144,14 @@ Warnings are reported without failing unless `--strict-warnings` is set:
 
 When a dialog is open (`dialog[open]`, `[role="dialog"]`, `[role="alertdialog"]`, or `[aria-modal="true"]`), checks scope inside that dialog and ignore full-screen backdrops. Failure screenshots capture the page before dismissing open or stuck overlays.
 
-## Tests
+## Tests & Benchmark
 
 ```bash
 pnpm test
+pnpm run bench
 ```
 
-`test/cli.test.mjs` covers argument parsing, validation, and summary formatting. `test/probe.test.mjs` runs real headless browser checks against temporary HTML fixtures across layout, overlay dismissal, state diffing, and peer control sizing rules.
+`test/cli.test.mjs` covers argument parsing, `.louperc.json` validation, presets, ignore filters, and summary formatting. `test/probe.test.mjs` runs real headless browser checks against temporary HTML fixtures across layout, overlay dismissal, state diffing, and peer control sizing rules. `bench/run-bench.mjs` runs the `loupe-bench` quality gate across 10 clean and 10 broken fixtures (fails when Precision `< 95%` or Recall `< 100%`).
 
 ## License
 

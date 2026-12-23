@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test, { after, before } from "node:test";
 import { launchBrowser, loadPlaywright, collectSearchRoots } from "../src/browser.mjs";
-import { VIEWPORT_PRESETS, formatSummary, runProbe } from "../src/index.mjs";
+import { VIEWPORT_PRESETS, formatSummary, runProbe, runProbeBatch } from "../src/index.mjs";
 
 let sharedBrowser = null;
 
@@ -1317,4 +1317,57 @@ test("detects asymmetric-sibling-alignment in sidebar columns and ignores unifor
         });
         assert.equal(result.passed, true, formatSummary(result));
     });
+});
+
+test("applies ignoreRules and ignoreUrls filters and runs batches on one shared browser", async () => {
+    const brokenHtml = `<!doctype html>
+    <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <style>
+      body { margin: 0; font-family: sans-serif; }
+      button { width: 32px; height: 32px; }
+    </style></head>
+    <body>
+      <button type="button"></button>
+      <img src="/ignored-asset.png" alt="Missing asset" />
+    </body></html>`;
+    const cleanHtml = `<!doctype html>
+    <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <style>body { margin: 0; padding: 16px; font-family: sans-serif; }</style></head>
+    <body><h1>Clean</h1><p>No defects here.</p></body></html>`;
+
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "loupe-batch-"));
+    const brokenFile = path.join(directory, "broken.html");
+    const cleanFile = path.join(directory, "clean.html");
+    fs.writeFileSync(brokenFile, brokenHtml, "utf8");
+    fs.writeFileSync(cleanFile, cleanHtml, "utf8");
+    try {
+        const filteredResult = await runWithSharedBrowser({
+            file: brokenFile,
+            viewports: [VIEWPORT_PRESETS.desktop],
+            crawl: false,
+            noScreenshots: true,
+            waitMilliseconds: 80,
+            ignoreRules: ["unlabeled-control", "broken-image"],
+            ignoreUrls: ["ignored-asset.png"],
+        });
+        assert.equal(filteredResult.passed, true, formatSummary(filteredResult));
+        assert.equal(filteredResult.totalFindings, 0);
+
+        const batchResult = await runProbeBatch(
+            [{ file: cleanFile }, { file: brokenFile }],
+            {
+                browser: sharedBrowser,
+                viewports: [VIEWPORT_PRESETS.desktop],
+                crawl: false,
+                noScreenshots: true,
+            }
+        );
+        assert.equal(batchResult.targets.length, 2);
+        assert.equal(batchResult.targets[0].passed, true);
+        assert.equal(batchResult.targets[1].passed, false);
+        assert.equal(batchResult.passed, false);
+        assert.ok(batchResult.totalFindings >= 1);
+    } finally {
+        fs.rmSync(directory, { recursive: true, force: true });
+    }
 });

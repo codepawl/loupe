@@ -4,6 +4,33 @@ export const VIEWPORT_PRESETS = Object.freeze({
     mobile: { name: "mobile-390x844", width: 390, height: 844 },
 });
 
+export const PROBE_PRESETS = Object.freeze({
+    default: Object.freeze({
+        viewports: [VIEWPORT_PRESETS.desktop, VIEWPORT_PRESETS.mobile],
+        crawl: true,
+        maxStates: 8,
+        strictWarnings: false,
+    }),
+    app: Object.freeze({
+        viewports: [VIEWPORT_PRESETS.desktop, VIEWPORT_PRESETS.narrow, VIEWPORT_PRESETS.mobile],
+        crawl: true,
+        maxStates: 10,
+        strictWarnings: false,
+    }),
+    landing: Object.freeze({
+        viewports: [VIEWPORT_PRESETS.desktop, VIEWPORT_PRESETS.mobile],
+        crawl: true,
+        maxStates: 6,
+        strictWarnings: false,
+    }),
+    strict: Object.freeze({
+        viewports: [VIEWPORT_PRESETS.desktop, VIEWPORT_PRESETS.mobile],
+        crawl: true,
+        maxStates: 8,
+        strictWarnings: true,
+    }),
+});
+
 export const MIME_TYPES = Object.freeze({
     ".html": "text/html; charset=utf-8",
     ".htm": "text/html; charset=utf-8",
@@ -63,10 +90,36 @@ function normalizeViewportEntry(entry) {
     };
 }
 
+function normalizeStringList(input, fieldName) {
+    if (input === undefined || input === null) {
+        return [];
+    }
+    if (!Array.isArray(input)) {
+        throw new Error(`Invalid ${fieldName}. Expected an array of strings.`);
+    }
+    const seen = new Set();
+    const cleaned = [];
+    for (const item of input) {
+        if (typeof item !== "string") {
+            throw new Error(`Invalid entry in ${fieldName}: "${item}". Expected a string.`);
+        }
+        const trimmed = item.trim();
+        if (trimmed && !seen.has(trimmed)) {
+            seen.add(trimmed);
+            cleaned.push(trimmed);
+        }
+    }
+    return cleaned;
+}
+
 export function createDefaultOptions() {
     return {
         url: "",
         file: "",
+        targets: [],
+        preset: "",
+        configPath: "",
+        noConfig: false,
         viewports: [{ ...VIEWPORT_PRESETS.desktop }, { ...VIEWPORT_PRESETS.mobile }],
         crawl: true,
         maxStates: 8,
@@ -75,6 +128,8 @@ export function createDefaultOptions() {
         screenshotsDirectory: "",
         noScreenshots: false,
         strictWarnings: false,
+        ignoreRules: [],
+        ignoreUrls: [],
         asJson: false,
         help: false,
         version: false,
@@ -84,13 +139,34 @@ export function createDefaultOptions() {
 
 export function normalizeProbeOptions(rawOptions = {}) {
     const defaults = createDefaultOptions();
-    const viewportsInput = rawOptions.viewports === undefined ? defaults.viewports : rawOptions.viewports;
+    const presetName = typeof rawOptions.preset === "string" ? rawOptions.preset.trim().toLowerCase() : "";
+    let presetValues = {};
+    if (presetName) {
+        if (!PROBE_PRESETS[presetName]) {
+            throw new Error(
+                `Invalid preset "${rawOptions.preset}". Valid presets: ${Object.keys(PROBE_PRESETS).join(", ")}.`
+            );
+        }
+        presetValues = PROBE_PRESETS[presetName];
+    }
+
+    const viewportsInput =
+        rawOptions.viewports !== undefined
+            ? rawOptions.viewports
+            : presetValues.viewports !== undefined
+              ? presetValues.viewports
+              : defaults.viewports;
     if (!Array.isArray(viewportsInput) || viewportsInput.length === 0) {
         throw new Error("At least one viewport is required. Use WxH (for example 1280x720) or preset (desktop, narrow, mobile).");
     }
     const viewports = viewportsInput.map(normalizeViewportEntry);
 
-    const maxStates = rawOptions.maxStates === undefined ? defaults.maxStates : rawOptions.maxStates;
+    const maxStates =
+        rawOptions.maxStates !== undefined
+            ? rawOptions.maxStates
+            : presetValues.maxStates !== undefined
+              ? presetValues.maxStates
+              : defaults.maxStates;
     if (typeof maxStates !== "number" || !Number.isInteger(maxStates) || maxStates < 0) {
         throw new Error(`Invalid maxStates "${maxStates}". Expected a non-negative integer.`);
     }
@@ -100,17 +176,36 @@ export function normalizeProbeOptions(rawOptions = {}) {
         throw new Error(`Invalid waitMilliseconds "${waitMilliseconds}". Expected a non-negative number.`);
     }
 
+    const crawl =
+        rawOptions.crawl !== undefined
+            ? Boolean(rawOptions.crawl)
+            : presetValues.crawl !== undefined
+              ? Boolean(presetValues.crawl)
+              : defaults.crawl;
+    const strictWarnings =
+        rawOptions.strictWarnings !== undefined
+            ? Boolean(rawOptions.strictWarnings)
+            : presetValues.strictWarnings !== undefined
+              ? Boolean(presetValues.strictWarnings)
+              : defaults.strictWarnings;
+
     return {
         url: rawOptions.url === undefined ? defaults.url : String(rawOptions.url),
         file: rawOptions.file === undefined ? defaults.file : String(rawOptions.file),
+        targets: Array.isArray(rawOptions.targets) ? rawOptions.targets : [],
+        preset: presetName,
+        configPath: rawOptions.configPath === undefined ? defaults.configPath : String(rawOptions.configPath),
+        noConfig: rawOptions.noConfig === undefined ? defaults.noConfig : Boolean(rawOptions.noConfig),
         viewports,
-        crawl: rawOptions.crawl === undefined ? defaults.crawl : Boolean(rawOptions.crawl),
+        crawl,
         maxStates,
         readyExpression: rawOptions.readyExpression === undefined ? defaults.readyExpression : String(rawOptions.readyExpression),
         waitMilliseconds,
         screenshotsDirectory: rawOptions.screenshotsDirectory === undefined ? defaults.screenshotsDirectory : String(rawOptions.screenshotsDirectory),
         noScreenshots: rawOptions.noScreenshots === undefined ? defaults.noScreenshots : Boolean(rawOptions.noScreenshots),
-        strictWarnings: rawOptions.strictWarnings === undefined ? defaults.strictWarnings : Boolean(rawOptions.strictWarnings),
+        strictWarnings,
+        ignoreRules: normalizeStringList(rawOptions.ignoreRules, "ignoreRules"),
+        ignoreUrls: normalizeStringList(rawOptions.ignoreUrls, "ignoreUrls"),
         asJson: rawOptions.asJson === undefined ? defaults.asJson : Boolean(rawOptions.asJson),
         help: rawOptions.help === undefined ? defaults.help : Boolean(rawOptions.help),
         version: rawOptions.version === undefined ? defaults.version : Boolean(rawOptions.version),

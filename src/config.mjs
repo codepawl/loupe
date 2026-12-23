@@ -1,0 +1,213 @@
+import fs from "node:fs";
+import path from "node:path";
+import { PROBE_PRESETS, createDefaultOptions } from "./constants.mjs";
+
+const CONFIG_FILENAME = ".louperc.json";
+
+const ALLOWED_CONFIG_KEYS = new Set([
+    "preset",
+    "targets",
+    "viewports",
+    "crawl",
+    "maxStates",
+    "readyExpression",
+    "waitMilliseconds",
+    "screenshotsDirectory",
+    "noScreenshots",
+    "strictWarnings",
+    "ignore",
+    "ignoreRules",
+    "ignoreUrls",
+]);
+
+function normalizeTargetItem(entry, baseDirectory) {
+    if (typeof entry === "string") {
+        const trimmed = entry.trim();
+        if (!trimmed) {
+            throw new Error(`Invalid empty target in ${CONFIG_FILENAME}.`);
+        }
+        if (/^https?:\/\//i.test(trimmed)) {
+            return { url: trimmed };
+        }
+        return { file: path.resolve(baseDirectory, trimmed) };
+    }
+    if (entry && typeof entry === "object") {
+        if (typeof entry.url === "string" && entry.url.trim()) {
+            return { url: entry.url.trim() };
+        }
+        if (typeof entry.file === "string" && entry.file.trim()) {
+            return { file: path.resolve(baseDirectory, entry.file.trim()) };
+        }
+    }
+    throw new Error(`Invalid target entry in ${CONFIG_FILENAME}: ${JSON.stringify(entry)}.`);
+}
+
+function dedupeStrings(lists) {
+    const seen = new Set();
+    const result = [];
+    for (const list of lists) {
+        if (!Array.isArray(list)) {
+            continue;
+        }
+        for (const item of list) {
+            if (typeof item !== "string") {
+                throw new Error(`Invalid ignore entry "${item}". Expected a string.`);
+            }
+            const trimmed = item.trim();
+            if (trimmed && !seen.has(trimmed)) {
+                seen.add(trimmed);
+                result.push(trimmed);
+            }
+        }
+    }
+    return result;
+}
+
+export function findConfigFile(startDirectory) {
+    let current = path.resolve(startDirectory);
+    for (let depth = 0; depth < 6; depth += 1) {
+        const candidate = path.join(current, CONFIG_FILENAME);
+        if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+            return candidate;
+        }
+        const parent = path.dirname(current);
+        if (parent === current) {
+            break;
+        }
+        current = parent;
+    }
+    return null;
+}
+
+export function loadConfigFile(configPath) {
+    const resolvedPath = path.resolve(configPath);
+    if (!fs.existsSync(resolvedPath)) {
+        throw new Error(`Config file not found: ${resolvedPath}`);
+    }
+    let parsed;
+    try {
+        parsed = JSON.parse(fs.readFileSync(resolvedPath, "utf8"));
+    } catch (error) {
+        throw new Error(`Invalid JSON in ${resolvedPath}: ${error.message}`);
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        throw new Error(`Invalid config in ${resolvedPath}: expected a JSON object.`);
+    }
+    for (const key of Object.keys(parsed)) {
+        if (!ALLOWED_CONFIG_KEYS.has(key)) {
+            throw new Error(`Unknown config key "${key}" in ${resolvedPath}.`);
+        }
+    }
+    if (parsed.preset !== undefined) {
+        const presetKey = String(parsed.preset).trim().toLowerCase();
+        if (!PROBE_PRESETS[presetKey]) {
+            throw new Error(
+                `Invalid preset "${parsed.preset}" in ${resolvedPath}. Valid presets: ${Object.keys(PROBE_PRESETS).join(", ")}.`
+            );
+        }
+    }
+    const baseDirectory = path.dirname(resolvedPath);
+    const ignoreObject = parsed.ignore && typeof parsed.ignore === "object" && !Array.isArray(parsed.ignore)
+        ? parsed.ignore
+        : null;
+    if (parsed.ignore !== undefined && !ignoreObject) {
+        throw new Error(`Invalid "ignore" in ${resolvedPath}: expected an object with optional "rules" and "urls" arrays.`);
+    }
+    if (ignoreObject) {
+        for (const ignoreKey of Object.keys(ignoreObject)) {
+            if (ignoreKey !== "rules" && ignoreKey !== "urls") {
+                throw new Error(`Unknown ignore key "${ignoreKey}" in ${resolvedPath}. Expected "rules" or "urls".`);
+            }
+        }
+    }
+    const normalized = { configPath: resolvedPath };
+    if (parsed.preset !== undefined) {
+        normalized.preset = String(parsed.preset).trim().toLowerCase();
+    }
+    if (parsed.targets !== undefined) {
+        if (!Array.isArray(parsed.targets)) {
+            throw new Error(`Invalid "targets" in ${resolvedPath}: expected an array.`);
+        }
+        normalized.targets = parsed.targets.map((entry) => normalizeTargetItem(entry, baseDirectory));
+    }
+    if (parsed.viewports !== undefined) {
+        normalized.viewports = parsed.viewports;
+    }
+    if (parsed.crawl !== undefined) {
+        normalized.crawl = Boolean(parsed.crawl);
+    }
+    if (parsed.maxStates !== undefined) {
+        normalized.maxStates = parsed.maxStates;
+    }
+    if (parsed.readyExpression !== undefined) {
+        normalized.readyExpression = String(parsed.readyExpression);
+    }
+    if (parsed.waitMilliseconds !== undefined) {
+        normalized.waitMilliseconds = parsed.waitMilliseconds;
+    }
+    if (parsed.screenshotsDirectory !== undefined) {
+        normalized.screenshotsDirectory = parsed.screenshotsDirectory
+            ? path.resolve(baseDirectory, String(parsed.screenshotsDirectory))
+            : "";
+    }
+    if (parsed.noScreenshots !== undefined) {
+        normalized.noScreenshots = Boolean(parsed.noScreenshots);
+    }
+    if (parsed.strictWarnings !== undefined) {
+        normalized.strictWarnings = Boolean(parsed.strictWarnings);
+    }
+    normalized.ignoreRules = dedupeStrings([parsed.ignoreRules, ignoreObject?.rules]);
+    normalized.ignoreUrls = dedupeStrings([parsed.ignoreUrls, ignoreObject?.urls]);
+    return normalized;
+}
+
+export function mergeConfigWithCli(configOptions, cliOptions, providedFlags = new Set()) {
+    const defaults = createDefaultOptions();
+    delete defaults.browser;
+    const presetName = providedFlags.has("preset")
+        ? cliOptions.preset
+        : configOptions.preset || "";
+    const presetValues = presetName && PROBE_PRESETS[presetName] ? PROBE_PRESETS[presetName] : {};
+
+    const pick = (key) => {
+        if (providedFlags.has(key)) {
+            return cliOptions[key];
+        }
+        if (configOptions[key] !== undefined) {
+            return configOptions[key];
+        }
+        if (presetValues[key] !== undefined) {
+            return presetValues[key];
+        }
+        return defaults[key];
+    };
+
+    const targets = providedFlags.has("targets")
+        ? cliOptions.targets
+        : configOptions.targets || [];
+    const firstUrlTarget = targets.find((target) => target.url);
+    const firstFileTarget = targets.find((target) => target.file);
+
+    return {
+        ...defaults,
+        configPath: configOptions.configPath || "",
+        noConfig: cliOptions.noConfig,
+        preset: presetName,
+        targets,
+        url: firstUrlTarget ? firstUrlTarget.url : "",
+        file: firstFileTarget ? firstFileTarget.file : "",
+        viewports: pick("viewports"),
+        crawl: pick("crawl"),
+        maxStates: pick("maxStates"),
+        readyExpression: pick("readyExpression"),
+        waitMilliseconds: pick("waitMilliseconds"),
+        screenshotsDirectory: pick("screenshotsDirectory"),
+        noScreenshots: pick("noScreenshots"),
+        strictWarnings: pick("strictWarnings"),
+        ignoreRules: dedupeStrings([configOptions.ignoreRules, cliOptions.ignoreRules]),
+        ignoreUrls: dedupeStrings([configOptions.ignoreUrls, cliOptions.ignoreUrls]),
+        asJson: cliOptions.asJson,
+        help: cliOptions.help,
+        version: cliOptions.version,
+    };
+}

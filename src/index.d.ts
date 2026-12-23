@@ -7,12 +7,30 @@ export interface ViewportSpec {
 }
 
 export type ViewportPresetName = "desktop" | "narrow" | "mobile";
+export type ProbePresetName = "default" | "app" | "landing" | "strict";
+
+export interface ProbeTarget {
+    url?: string;
+    file?: string;
+}
+
+export interface ProbePresetSpec {
+    readonly viewports: readonly ViewportSpec[];
+    readonly crawl: boolean;
+    readonly maxStates: number;
+    readonly strictWarnings: boolean;
+}
 
 export const VIEWPORT_PRESETS: Readonly<Record<ViewportPresetName, ViewportSpec>>;
+export const PROBE_PRESETS: Readonly<Record<ProbePresetName, ProbePresetSpec>>;
 
 export interface ProbeOptions {
     url?: string;
     file?: string;
+    targets?: ProbeTarget[];
+    preset?: ProbePresetName | "";
+    configPath?: string;
+    noConfig?: boolean;
     viewports?: Array<ViewportSpec | ViewportPresetName | string>;
     crawl?: boolean;
     maxStates?: number;
@@ -21,6 +39,8 @@ export interface ProbeOptions {
     screenshotsDirectory?: string;
     noScreenshots?: boolean;
     strictWarnings?: boolean;
+    ignoreRules?: string[];
+    ignoreUrls?: string[];
     asJson?: boolean;
     help?: boolean;
     version?: boolean;
@@ -31,6 +51,10 @@ export interface ProbeOptions {
 export interface ParsedArguments extends Omit<ProbeOptions, "browser" | "onProgress"> {
     url: string;
     file: string;
+    targets: ProbeTarget[];
+    preset: ProbePresetName | "";
+    configPath: string;
+    noConfig: boolean;
     viewports: ViewportSpec[];
     crawl: boolean;
     maxStates: number;
@@ -39,9 +63,27 @@ export interface ParsedArguments extends Omit<ProbeOptions, "browser" | "onProgr
     screenshotsDirectory: string;
     noScreenshots: boolean;
     strictWarnings: boolean;
+    ignoreRules: string[];
+    ignoreUrls: string[];
     asJson: boolean;
     help: boolean;
     version: boolean;
+}
+
+export interface LoadedConfigFile {
+    configPath: string;
+    preset?: ProbePresetName;
+    targets?: ProbeTarget[];
+    viewports?: Array<ViewportSpec | ViewportPresetName | string>;
+    crawl?: boolean;
+    maxStates?: number;
+    readyExpression?: string;
+    waitMilliseconds?: number;
+    screenshotsDirectory?: string;
+    noScreenshots?: boolean;
+    strictWarnings?: boolean;
+    ignoreRules: string[];
+    ignoreUrls: string[];
 }
 
 export interface ProbeFinding {
@@ -107,8 +149,26 @@ export interface ProbeResult {
     viewports: ViewportReport[];
 }
 
+export interface BatchProbeResult {
+    passed: boolean;
+    durationMs: number;
+    totalFindings: number;
+    totalWarnings: number;
+    targets: ProbeResult[];
+}
+
+export function findConfigFile(startDirectory: string): string | null;
+export function loadConfigFile(configPath: string): LoadedConfigFile;
+export function mergeConfigWithCli(
+    configOptions: Partial<LoadedConfigFile>,
+    cliOptions: ParsedArguments,
+    providedFlags?: Set<string>
+): ParsedArguments;
 export function parseArguments(argv: string[]): ParsedArguments;
+export function resolveCliOptions(argv: string[], cwd?: string): ParsedArguments;
 export function runCli(argv: string[]): Promise<void>;
 export function runProbe(options: ProbeOptions): Promise<ProbeResult>;
+export function runProbeBatch(targets: ProbeTarget[], options?: ProbeOptions): Promise<BatchProbeResult>;
 export function formatFindingDetail(finding: ProbeFinding): string;
 export function formatSummary(result: ProbeResult): string;
+export function formatBatchSummary(batchResult: BatchProbeResult): string;

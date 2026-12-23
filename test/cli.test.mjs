@@ -1,6 +1,18 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
-import { VIEWPORT_PRESETS, formatFindingDetail, formatSummary, parseArguments } from "../src/index.mjs";
+import {
+    PROBE_PRESETS,
+    VIEWPORT_PRESETS,
+    formatBatchSummary,
+    formatFindingDetail,
+    formatSummary,
+    loadConfigFile,
+    parseArguments,
+    resolveCliOptions,
+} from "../src/index.mjs";
 
 test("parseArguments applies default options", () => {
     const options = parseArguments(["--url", "http://127.0.0.1:4173"]);
@@ -195,15 +207,119 @@ test("parseArguments supports positional targets, inline values, and new flags",
     assert.equal(fileOptions.version, true);
 });
 
-test("parseArguments rejects bad numeric values, empty viewports, flag-as-value, and extra targets", () => {
+test("parseArguments rejects bad numeric values, empty viewports, flag-as-value, and invalid presets", () => {
     assert.throws(() => parseArguments(["--max-states", "abc"]), /Invalid value/);
     assert.throws(() => parseArguments(["--max-states", "-1"]), /Invalid value/);
     assert.throws(() => parseArguments(["--wait", "nope"]), /Invalid value/);
     assert.throws(() => parseArguments(["--viewports", ""]), /Missing value|Provide at least one/);
     assert.throws(() => parseArguments(["--viewports", " , "]), /Provide at least one viewport/);
     assert.throws(() => parseArguments(["--url", "--json"]), /Missing value for --url/);
-    assert.throws(() => parseArguments(["https://a.test", "https://b.test"]), /extra target/);
-    assert.throws(() => parseArguments(["--url", "https://a.test", "--file", "index.html"]), /Target already set/);
+    assert.throws(() => parseArguments(["--preset", "unknown"]), /Invalid preset/);
+});
+
+test("parseArguments supports multiple targets, presets, and ignore filters", () => {
+    const options = parseArguments([
+        "https://a.test",
+        "./page.html",
+        "--url",
+        "https://b.test",
+        "--preset",
+        "app",
+        "--ignore-rule",
+        "orphan-wrap,tiny-target",
+        "--ignore-rule=badge-pill-sprawl",
+        "--ignore-url",
+        "analytics.example/*",
+    ]);
+    assert.deepEqual(options.targets, [
+        { url: "https://a.test" },
+        { file: "./page.html" },
+        { url: "https://b.test" },
+    ]);
+    assert.equal(options.url, "https://a.test");
+    assert.equal(options.file, "./page.html");
+    assert.equal(options.preset, "app");
+    assert.deepEqual(options.viewports, PROBE_PRESETS.app.viewports);
+    assert.equal(options.maxStates, PROBE_PRESETS.app.maxStates);
+    assert.deepEqual(options.ignoreRules, ["orphan-wrap", "tiny-target", "badge-pill-sprawl"]);
+    assert.deepEqual(options.ignoreUrls, ["analytics.example/*"]);
+});
+
+test("loadConfigFile and resolveCliOptions validate .louperc.json and apply CLI precedence", () => {
+    const tempDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "loupe-cfg-"));
+    try {
+        const configPath = path.join(tempDirectory, ".louperc.json");
+        fs.writeFileSync(
+            configPath,
+            JSON.stringify({
+                preset: "strict",
+                targets: ["https://site.test", "local.html"],
+                maxStates: 4,
+                ignore: {
+                    rules: ["orphan-wrap"],
+                    urls: ["cdn.example/*"],
+                },
+            }),
+            "utf8"
+        );
+        const loaded = loadConfigFile(configPath);
+        assert.equal(loaded.preset, "strict");
+        assert.equal(loaded.maxStates, 4);
+        assert.equal(loaded.targets[1].file, path.join(tempDirectory, "local.html"));
+        assert.deepEqual(loaded.ignoreRules, ["orphan-wrap"]);
+        assert.deepEqual(loaded.ignoreUrls, ["cdn.example/*"]);
+
+        const resolved = resolveCliOptions(
+            ["--max-states", "9", "--ignore-rule", "tiny-target"],
+            tempDirectory
+        );
+        assert.equal(resolved.preset, "strict");
+        assert.equal(resolved.strictWarnings, true);
+        assert.equal(resolved.maxStates, 9);
+        assert.deepEqual(resolved.ignoreRules, ["orphan-wrap", "tiny-target"]);
+        assert.deepEqual(resolved.ignoreUrls, ["cdn.example/*"]);
+        assert.equal(resolved.targets.length, 2);
+
+        const bypassed = resolveCliOptions(["--no-config", "https://solo.test"], tempDirectory);
+        assert.equal(bypassed.configPath, "");
+        assert.equal(bypassed.targets.length, 1);
+
+        const badConfigPath = path.join(tempDirectory, "bad.json");
+        fs.writeFileSync(badConfigPath, JSON.stringify({ typoKey: true }), "utf8");
+        assert.throws(() => loadConfigFile(badConfigPath), /Unknown config key "typoKey"/);
+    } finally {
+        fs.rmSync(tempDirectory, { recursive: true, force: true });
+    }
+});
+
+test("formatBatchSummary aggregates multiple targets cleanly", () => {
+    const output = formatBatchSummary({
+        passed: false,
+        durationMs: 1450,
+        totalFindings: 1,
+        totalWarnings: 0,
+        targets: [
+            {
+                url: "https://clean.test",
+                durationMs: 500,
+                totalFindings: 0,
+                totalWarnings: 0,
+                passed: true,
+                viewports: [],
+            },
+            {
+                url: "https://broken.test",
+                durationMs: 950,
+                totalFindings: 1,
+                totalWarnings: 0,
+                passed: false,
+                viewports: [],
+            },
+        ],
+    });
+    assert.match(output, /loupe FAIL \(2 targets, 1 findings, 0 warnings\) in 1\.4s/);
+    assert.match(output, /https:\/\/clean\.test/);
+    assert.match(output, /https:\/\/broken\.test/);
 });
 
 test("formatSummary includes duration and truncation counts", () => {

@@ -16,6 +16,32 @@ import { startStaticFileServer } from "./server.mjs";
 
 const MAX_CONCURRENT_VIEWPORTS = 4;
 
+function matchesIgnorePattern(urlString, pattern) {
+    if (!urlString || !pattern) {
+        return false;
+    }
+    if (pattern.includes("*")) {
+        const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*");
+        return new RegExp(escaped, "i").test(urlString);
+    }
+    return urlString.toLowerCase().includes(pattern.toLowerCase());
+}
+
+function shouldIgnoreRuntimeError(runtimeError, ignoreUrls) {
+    if (!ignoreUrls || ignoreUrls.length === 0) {
+        return false;
+    }
+    const candidate = runtimeError.url || runtimeError.message || "";
+    return ignoreUrls.some((pattern) => matchesIgnorePattern(candidate, pattern));
+}
+
+function filterFindingsByRules(items, ignoreRuleSet) {
+    if (!ignoreRuleSet || ignoreRuleSet.size === 0) {
+        return items;
+    }
+    return items.filter((item) => !ignoreRuleSet.has(item.kind));
+}
+
 function findingSignature(finding) {
     if (finding.kind === "overlap" || finding.kind === "surface-overlap" || finding.kind === "text-occluded") {
         return `${finding.kind}|${finding.first || ""}|${finding.second || ""}`;
@@ -99,9 +125,10 @@ async function waitForPageReady(page, options) {
     }
 }
 
-async function crawlInteractiveStates(page, options, baseResult, runtimeErrors, viewport, screenshotsDirectory) {
+async function crawlInteractiveStates(page, options, baseResult, runtimeErrors, viewport, screenshotsDirectory, ignoreRuleSet) {
     const stateResults = [];
     const deadControls = [];
+    const ignoreDeadControls = ignoreRuleSet.has("dead-control") || ignoreRuleSet.has("dead-controls");
     const baseFindingKeys = new Set(baseResult.findings.map(findingSignature));
     const candidates = await collectCrawlCandidates(page, options.maxStates);
 
@@ -120,13 +147,17 @@ async function crawlInteractiveStates(page, options, baseResult, runtimeErrors, 
 
             const postSnapshot = await capturePostClickSnapshot(page, candidate.probeId, preSnapshot.siblingOffsets);
             const stateInspection = await inspectPageState(page);
-            const newFindings = stateInspection.findings.filter((finding) => !baseFindingKeys.has(findingSignature(finding)));
+            const rawNewFindings = stateInspection.findings.filter((finding) => !baseFindingKeys.has(findingSignature(finding)));
             for (const message of postSnapshot.shiftIssues) {
-                newFindings.push({ kind: "disclosure-sibling-shift", message });
+                rawNewFindings.push({ kind: "disclosure-sibling-shift", message });
             }
+            const newFindings = filterFindingsByRules(rawNewFindings, ignoreRuleSet);
+            const filteredWarnings = filterFindingsByRules(stateInspection.warnings, ignoreRuleSet);
 
-            const newErrors = runtimeErrors.slice(errorsBefore);
-            if (!fingerprintsDiffer(preSnapshot.fingerprint, postSnapshot.fingerprint) && newErrors.length === 0) {
+            const newErrors = runtimeErrors
+                .slice(errorsBefore)
+                .filter((runtimeError) => !shouldIgnoreRuntimeError(runtimeError, options.ignoreUrls));
+            if (!ignoreDeadControls && !fingerprintsDiffer(preSnapshot.fingerprint, postSnapshot.fingerprint) && newErrors.length === 0) {
                 deadControls.push(candidate.label);
             }
 
@@ -153,7 +184,7 @@ async function crawlInteractiveStates(page, options, baseResult, runtimeErrors, 
                 beforeOverlayState,
                 afterOverlayState
             );
-            if (dismissResult.issues.length > 0) {
+            if (dismissResult.issues.length > 0 && !ignoreRuleSet.has("undismissible-popover")) {
                 for (const message of dismissResult.issues) {
                     newFindings.push({ kind: "undismissible-popover", message });
                 }
@@ -172,7 +203,7 @@ async function crawlInteractiveStates(page, options, baseResult, runtimeErrors, 
                     state: candidate.label,
                     findings: newFindings,
                     findingsTotal: newFindings.length,
-                    warningsTotal: stateInspection.warningsTotal,
+                    warningsTotal: filteredWarnings.length,
                     newErrors,
                     screenshot: stateScreenshot,
                 });
@@ -188,6 +219,7 @@ async function crawlInteractiveStates(page, options, baseResult, runtimeErrors, 
 }
 
 async function probeViewport(browser, targetUrl, viewport, options, screenshotsDirectory) {
+    const ignoreRuleSet = new Set(options.ignoreRules || []);
     const context = await browser.newContext({ viewport: { width: viewport.width, height: viewport.height } });
     try {
         const page = await context.newPage();
@@ -195,7 +227,8 @@ async function probeViewport(browser, targetUrl, viewport, options, screenshotsD
         page.on("pageerror", (error) => runtimeErrors.push({ kind: "page-error", message: error.message }));
         page.on("console", (message) => {
             if (message.type() === "error") {
-                runtimeErrors.push({ kind: "console-error", message: message.text() });
+                const locationUrl = message.location?.()?.url || "";
+                runtimeErrors.push({ kind: "console-error", message: message.text(), url: locationUrl });
             }
         });
         page.on("response", (response) => {
@@ -207,7 +240,16 @@ async function probeViewport(browser, targetUrl, viewport, options, screenshotsD
         await page.goto(targetUrl, { waitUntil: "domcontentloaded", timeout: 30000 });
         await waitForPageReady(page, options);
 
-        const baseResult = await inspectPageState(page);
+        const rawBaseResult = await inspectPageState(page);
+        const filteredBaseFindings = filterFindingsByRules(rawBaseResult.findings, ignoreRuleSet);
+        const filteredBaseWarnings = filterFindingsByRules(rawBaseResult.warnings, ignoreRuleSet);
+        const baseResult = {
+            ...rawBaseResult,
+            findings: filteredBaseFindings,
+            findingsTotal: filteredBaseFindings.length,
+            warnings: filteredBaseWarnings,
+            warningsTotal: filteredBaseWarnings.length,
+        };
         let baseScreenshot = null;
         if (!options.noScreenshots && baseResult.findingsTotal > 0) {
             baseScreenshot = path.join(screenshotsDirectory, `${viewport.name}-initial.png`);
@@ -215,12 +257,16 @@ async function probeViewport(browser, targetUrl, viewport, options, screenshotsD
         }
 
         const crawlResult = options.crawl
-            ? await crawlInteractiveStates(page, options, baseResult, runtimeErrors, viewport, screenshotsDirectory)
+            ? await crawlInteractiveStates(page, options, rawBaseResult, runtimeErrors, viewport, screenshotsDirectory, ignoreRuleSet)
             : { stateResults: [], deadControls: [] };
+
+        const filteredRuntimeErrors = runtimeErrors.filter(
+            (runtimeError) => !shouldIgnoreRuntimeError(runtimeError, options.ignoreUrls)
+        );
 
         return {
             viewport: viewport.name,
-            runtimeErrors,
+            runtimeErrors: filteredRuntimeErrors,
             base: {
                 interactiveCount: baseResult.interactiveCount,
                 findingsTotal: baseResult.findingsTotal,
@@ -318,5 +364,57 @@ export async function runProbe(rawOptions) {
         totalWarnings,
         passed: totalFindings === 0 && (!options.strictWarnings || totalWarnings === 0),
         viewports: viewportReports,
+    };
+}
+
+export async function runProbeBatch(targets, rawOptions = {}) {
+    if (!Array.isArray(targets) || targets.length === 0) {
+        throw new Error("Pass at least one target to runProbeBatch.");
+    }
+    const baseOptions = normalizeProbeOptions(rawOptions);
+    const startedAt = Date.now();
+    let ownsBrowser = false;
+    let browser = baseOptions.browser;
+    const results = [];
+
+    try {
+        if (!browser) {
+            baseOptions.onProgress?.("Launching browser...");
+            const firstFile = targets.find((target) => target.file)?.file;
+            const searchRoots = collectSearchRoots(firstFile ? path.dirname(path.resolve(firstFile)) : process.cwd());
+            const playwright = loadPlaywright(searchRoots);
+            browser = await launchBrowser(playwright);
+            ownsBrowser = true;
+        }
+        const sharedRootShots = baseOptions.screenshotsDirectory || "";
+        for (let index = 0; index < targets.length; index += 1) {
+            const target = targets[index];
+            const label = target.url || target.file;
+            baseOptions.onProgress?.(`Probing target ${index + 1}/${targets.length}: ${label}`);
+            const targetShotsDir = sharedRootShots ? path.join(sharedRootShots, `target-${index + 1}`) : "";
+            const result = await runProbe({
+                ...baseOptions,
+                url: target.url || "",
+                file: target.file || "",
+                screenshotsDirectory: targetShotsDir,
+                browser,
+                onProgress: null,
+            });
+            results.push(result);
+        }
+    } finally {
+        if (ownsBrowser && browser) {
+            await browser.close();
+        }
+    }
+
+    const totalFindings = results.reduce((sum, item) => sum + item.totalFindings, 0);
+    const totalWarnings = results.reduce((sum, item) => sum + item.totalWarnings, 0);
+    return {
+        passed: results.every((item) => item.passed),
+        durationMs: Date.now() - startedAt,
+        totalFindings,
+        totalWarnings,
+        targets: results,
     };
 }

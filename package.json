@@ -31,7 +31,8 @@
   "scripts": {
     "start": "node bin/loupe.mjs",
     "test": "node --test test/cli.test.mjs test/probe.test.mjs",
-    "test:unit": "node --test test/cli.test.mjs"
+    "test:unit": "node --test test/cli.test.mjs",
+    "bench": "node bench/run-bench.mjs"
   },
   "dependencies": {
     "playwright-core": "^1.52.0"

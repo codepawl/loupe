@@ -1,4 +1,5 @@
-export { parseArguments, runCli } from "./cli.mjs";
-export { VIEWPORT_PRESETS } from "./constants.mjs";
-export { runProbe } from "./probe.mjs";
-export { formatFindingDetail, formatSummary } from "./report.mjs";
+export { parseArguments, resolveCliOptions, runCli } from "./cli.mjs";
+export { findConfigFile, loadConfigFile, mergeConfigWithCli } from "./config.mjs";
+export { PROBE_PRESETS, VIEWPORT_PRESETS } from "./constants.mjs";
+export { runProbe, runProbeBatch } from "./probe.mjs";
+export { formatBatchSummary, formatFindingDetail, formatSummary } from "./report.mjs";
