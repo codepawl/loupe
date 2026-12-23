@@ -2,6 +2,7 @@ export const VIEWPORT_PRESETS = Object.freeze({
     desktop: { name: "desktop-1280x720", width: 1280, height: 720 },
     narrow: { name: "narrow-720x720", width: 720, height: 720 },
     mobile: { name: "mobile-390x844", width: 390, height: 844 },
+    reflow: { name: "reflow-320x568", width: 320, height: 568 },
 });
 
 export const PROBE_PRESETS = Object.freeze({
@@ -53,15 +54,18 @@ export const DANGEROUS_LABEL_PATTERN =
 
 export function parseViewportToken(token) {
     if (typeof token !== "string") {
-        throw new Error(`Invalid viewport "${token}". Use WxH (for example 1280x720) or preset (desktop, narrow, mobile).`);
+        throw new Error(`Invalid viewport "${token}". Use WxH (for example 1280x720) or preset (desktop, narrow, mobile, reflow).`);
     }
     const cleaned = token.trim().toLowerCase();
+    if (cleaned === "reflow-320") {
+        return { ...VIEWPORT_PRESETS.reflow };
+    }
     if (VIEWPORT_PRESETS[cleaned]) {
         return { ...VIEWPORT_PRESETS[cleaned] };
     }
     const match = /^(\d+)x(\d+)$/.exec(cleaned);
     if (!match) {
-        throw new Error(`Invalid viewport "${token}". Use WxH (for example 1280x720) or preset (desktop, narrow, mobile).`);
+        throw new Error(`Invalid viewport "${token}". Use WxH (for example 1280x720) or preset (desktop, narrow, mobile, reflow).`);
     }
     const width = Number(match[1]);
     const height = Number(match[2]);
@@ -128,6 +132,9 @@ export function createDefaultOptions() {
         screenshotsDirectory: "",
         noScreenshots: false,
         strictWarnings: false,
+        stress: false,
+        baselinePath: "",
+        saveBaselinePath: "",
         ignoreRules: [],
         ignoreUrls: [],
         format: "text",
@@ -159,7 +166,7 @@ export function normalizeProbeOptions(rawOptions = {}) {
               ? presetValues.viewports
               : defaults.viewports;
     if (!Array.isArray(viewportsInput) || viewportsInput.length === 0) {
-        throw new Error("At least one viewport is required. Use WxH (for example 1280x720) or preset (desktop, narrow, mobile).");
+        throw new Error("At least one viewport is required. Use WxH (for example 1280x720) or preset (desktop, narrow, mobile, reflow).");
     }
     const viewports = viewportsInput.map(normalizeViewportEntry);
 
@@ -206,6 +213,9 @@ export function normalizeProbeOptions(rawOptions = {}) {
         screenshotsDirectory: rawOptions.screenshotsDirectory === undefined ? defaults.screenshotsDirectory : String(rawOptions.screenshotsDirectory),
         noScreenshots: rawOptions.noScreenshots === undefined ? defaults.noScreenshots : Boolean(rawOptions.noScreenshots),
         strictWarnings,
+        stress: rawOptions.stress === undefined ? defaults.stress : Boolean(rawOptions.stress),
+        baselinePath: rawOptions.baselinePath === undefined ? defaults.baselinePath : String(rawOptions.baselinePath),
+        saveBaselinePath: rawOptions.saveBaselinePath === undefined ? defaults.saveBaselinePath : String(rawOptions.saveBaselinePath),
         ignoreRules: normalizeStringList(rawOptions.ignoreRules, "ignoreRules"),
         ignoreUrls: normalizeStringList(rawOptions.ignoreUrls, "ignoreUrls"),
         format: rawOptions.format || (rawOptions.asJson ? "json" : defaults.format),

@@ -43,6 +43,7 @@ async function runFixture(browser, tempRoot, fixture) {
         browser,
         viewports: fixture.viewports,
         crawl: fixture.crawl,
+        stress: Boolean(fixture.stress),
         waitMilliseconds: fixture.name === "broken-media-and-copy" ? 80 : 0,
         noScreenshots: true,
     });
@@ -61,7 +62,7 @@ async function main() {
     const failures = [];
 
     try {
-        console.log("=== loupe-bench (10 clean + 10 broken) ===");
+        console.log(`=== loupe-bench (${CLEAN_FIXTURES.length} clean + ${BROKEN_FIXTURES.length} broken) ===`);
         for (const fixture of CLEAN_FIXTURES) {
             const result = await runFixture(browser, tempRoot, fixture);
             durations.push(result.durationMs);
@@ -88,7 +89,7 @@ async function main() {
             const fixtureMatched = fixtureExpected - missingF.length - missingW.length;
             totalExpected += fixtureExpected;
             matchedExpected += fixtureMatched;
-            if (expectedF.length > 0 && missingF.length < expectedF.length) {
+            if ((expectedF.length > 0 && missingF.length < expectedF.length) || (expectedF.length === 0 && expectedW.length > 0 && missingW.length === 0)) {
                 truePositiveFixtures += 1;
             }
             if (missingF.length > 0 || missingW.length > 0) {

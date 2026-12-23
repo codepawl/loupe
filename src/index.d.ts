@@ -6,7 +6,7 @@ export interface ViewportSpec {
     height: number;
 }
 
-export type ViewportPresetName = "desktop" | "narrow" | "mobile";
+export type ViewportPresetName = "desktop" | "narrow" | "mobile" | "reflow";
 export type ProbePresetName = "default" | "app" | "landing" | "strict";
 export type OutputFormat = "text" | "agent" | "json";
 
@@ -40,6 +40,9 @@ export interface ProbeOptions {
     screenshotsDirectory?: string;
     noScreenshots?: boolean;
     strictWarnings?: boolean;
+    stress?: boolean;
+    baselinePath?: string;
+    saveBaselinePath?: string;
     ignoreRules?: string[];
     ignoreUrls?: string[];
     format?: OutputFormat;
@@ -66,6 +69,9 @@ export interface ParsedArguments extends Omit<ProbeOptions, "browser" | "onProgr
     screenshotsDirectory: string;
     noScreenshots: boolean;
     strictWarnings: boolean;
+    stress: boolean;
+    baselinePath: string;
+    saveBaselinePath: string;
     ignoreRules: string[];
     ignoreUrls: string[];
     format: OutputFormat;
@@ -87,6 +93,9 @@ export interface LoadedConfigFile {
     screenshotsDirectory?: string;
     noScreenshots?: boolean;
     strictWarnings?: boolean;
+    stress?: boolean;
+    baselinePath?: string;
+    saveBaselinePath?: string;
     ignoreRules: string[];
     ignoreUrls: string[];
     format?: OutputFormat;
@@ -133,11 +142,55 @@ export interface StateIssueReport {
     clickError?: string;
 }
 
+export interface ProbeMetrics {
+    interactiveCount: number;
+    buttonCount: number;
+    linkCount: number;
+    pillCount: number;
+    chromeHeightPx: number;
+    chromeRatio: number;
+    domElements: number;
+    textWords: number;
+}
+
+export interface BaselineBloatItem {
+    kind: "baseline-bloat";
+    viewport: string;
+    metric: "chromeHeightPx" | "buttonCount" | "pillCount";
+    before: number;
+    after: number;
+    delta: number;
+    message: string;
+}
+
+export interface BaselineViewportDiff {
+    viewport: string;
+    matched: boolean;
+    newFindings: Array<ProbeFinding & { state?: string; source?: string }>;
+    resolvedFindingsCount: number;
+    unchangedFindingsCount: number;
+    newWarnings: ProbeWarning[];
+    bloat: BaselineBloatItem[];
+    metricsDelta: Record<string, { before: number; after: number; delta: number }> | null;
+}
+
+export interface BaselineDiffSummary {
+    baselinePath: string;
+    regressed: boolean;
+    newFindingsCount: number;
+    resolvedFindingsCount: number;
+    unchangedFindingsCount: number;
+    newWarningsCount: number;
+    bloatCount: number;
+    viewports?: BaselineViewportDiff[];
+}
+
 export interface ViewportReport {
     viewport: string;
     runtimeErrors: RuntimeError[];
     base: {
         interactiveCount: number;
+        metrics?: ProbeMetrics;
         findingsTotal: number;
         warningsTotal: number;
         findings: ProbeFinding[];
@@ -152,18 +205,22 @@ export interface ViewportReport {
 export interface ProbeResult {
     url: string;
     durationMs: number;
+    stress?: boolean;
     totalFindings: number;
     totalWarnings: number;
     passed: boolean;
     viewports: ViewportReport[];
+    baseline?: BaselineDiffSummary;
 }
 
 export interface BatchProbeResult {
     passed: boolean;
     durationMs: number;
+    stress?: boolean;
     totalFindings: number;
     totalWarnings: number;
     targets: ProbeResult[];
+    baseline?: BaselineDiffSummary;
 }
 
 export function findConfigFile(startDirectory: string): string | null;
@@ -193,6 +250,29 @@ export function getDaemonStatus(): Promise<DaemonStatus>;
 export function startDaemon(): Promise<DaemonStatus>;
 export function stopDaemon(): Promise<{ stopped: boolean; pid?: number; stale?: boolean; reason?: string }>;
 export function runViaDaemon(payload: Record<string, unknown>, endpoint?: "/probe" | "/batch"): Promise<unknown>;
+export const BASELINE_BLOAT_THRESHOLDS: Readonly<{
+    chromeHeightDeltaPx: number;
+    chromeHeightRatio: number;
+    buttonDelta: number;
+    buttonRatio: number;
+    pillDelta: number;
+    minPillsAfter: number;
+}>;
+export function findingSignature(finding: ProbeFinding): string;
+export function warningSignature(warning: ProbeWarning): string;
+export function runtimeErrorSignature(runtimeError: RuntimeError): string;
+export function loadBaselineFile(baselinePath: string): ProbeResult | BatchProbeResult;
+export function saveBaselineFile(outputPath: string, result: ProbeResult | BatchProbeResult): string;
+export function compareProbeWithBaseline(
+    currentResult: ProbeResult,
+    baselineResult: ProbeResult,
+    options?: { baselinePath?: string; strictWarnings?: boolean }
+): BaselineDiffSummary;
+export function compareBatchWithBaseline(
+    currentBatch: BatchProbeResult,
+    baselineBatch: BatchProbeResult,
+    options?: { baselinePath?: string; strictWarnings?: boolean }
+): BaselineDiffSummary;
 export function formatFindingDetail(finding: ProbeFinding): string;
 export function formatSummary(result: ProbeResult): string;
 export function formatAgentSummary(result: ProbeResult): string;

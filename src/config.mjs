@@ -15,6 +15,9 @@ const ALLOWED_CONFIG_KEYS = new Set([
     "screenshotsDirectory",
     "noScreenshots",
     "strictWarnings",
+    "stress",
+    "baseline",
+    "saveBaseline",
     "ignore",
     "ignoreRules",
     "ignoreUrls",
@@ -158,6 +161,19 @@ export function loadConfigFile(configPath) {
     if (parsed.strictWarnings !== undefined) {
         normalized.strictWarnings = Boolean(parsed.strictWarnings);
     }
+    if (parsed.stress !== undefined) {
+        normalized.stress = Boolean(parsed.stress);
+    }
+    if (parsed.baseline !== undefined) {
+        normalized.baselinePath = parsed.baseline
+            ? path.resolve(baseDirectory, String(parsed.baseline))
+            : "";
+    }
+    if (parsed.saveBaseline !== undefined) {
+        normalized.saveBaselinePath = parsed.saveBaseline
+            ? path.resolve(baseDirectory, String(parsed.saveBaseline))
+            : "";
+    }
     if (parsed.format !== undefined) {
         const formatKey = String(parsed.format).trim().toLowerCase();
         if (formatKey !== "text" && formatKey !== "agent" && formatKey !== "json") {
@@ -216,6 +232,9 @@ export function mergeConfigWithCli(configOptions, cliOptions, providedFlags = ne
         screenshotsDirectory: pick("screenshotsDirectory"),
         noScreenshots: pick("noScreenshots"),
         strictWarnings: pick("strictWarnings"),
+        stress: pick("stress"),
+        baselinePath: pick("baselinePath"),
+        saveBaselinePath: pick("saveBaselinePath"),
         ignoreRules: dedupeStrings([configOptions.ignoreRules, cliOptions.ignoreRules]),
         ignoreUrls: dedupeStrings([configOptions.ignoreUrls, cliOptions.ignoreUrls]),
         format: providedFlags.has("format")

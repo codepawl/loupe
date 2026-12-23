@@ -8,11 +8,21 @@ import {
     checkOverlayDismissal,
     cleanupStuckOverlay,
     collectCrawlCandidates,
+    detectStaticCanvases,
     fingerprintsDiffer,
 } from "./crawl.mjs";
+import {
+    compareBatchWithBaseline,
+    compareProbeWithBaseline,
+    findingSignature,
+    loadBaselineFile,
+    saveBaselineFile,
+} from "./diff.mjs";
+import { checkFocusVisibility } from "./focus.mjs";
 import { inspectPageState } from "./inspect.mjs";
 import { saveAnnotatedScreenshot } from "./screenshot.mjs";
 import { startStaticFileServer } from "./server.mjs";
+import { applyContentStress } from "./stress.mjs";
 
 const MAX_CONCURRENT_VIEWPORTS = 4;
 
@@ -40,13 +50,6 @@ function filterFindingsByRules(items, ignoreRuleSet) {
         return items;
     }
     return items.filter((item) => !ignoreRuleSet.has(item.kind));
-}
-
-function findingSignature(finding) {
-    if (finding.kind === "overlap" || finding.kind === "surface-overlap" || finding.kind === "text-occluded") {
-        return `${finding.kind}|${finding.first || ""}|${finding.second || ""}`;
-    }
-    return `${finding.kind}|${finding.element || ""}|${finding.message || finding.src || (finding.sides || []).join(",")}`;
 }
 
 function buildStateScreenshotPath(screenshotsDirectory, viewportName, label, stateIndex) {
@@ -131,6 +134,7 @@ async function crawlInteractiveStates(page, options, baseResult, runtimeErrors, 
     const ignoreDeadControls = ignoreRuleSet.has("dead-control") || ignoreRuleSet.has("dead-controls");
     const baseFindingKeys = new Set(baseResult.findings.map(findingSignature));
     const candidates = await collectCrawlCandidates(page, options.maxStates);
+    const staticCanvasIndices = candidates.length > 0 ? await detectStaticCanvases(page) : [];
 
     for (let stateIndex = 0; stateIndex < candidates.length; stateIndex += 1) {
         const candidate = candidates[stateIndex];
@@ -140,12 +144,17 @@ async function crawlInteractiveStates(page, options, baseResult, runtimeErrors, 
             if ((await targetLocator.count()) === 0 || !(await targetLocator.isVisible().catch(() => false))) {
                 continue;
             }
-            const preSnapshot = await capturePreClickSnapshot(page, candidate.probeId);
+            const preSnapshot = await capturePreClickSnapshot(page, candidate.probeId, staticCanvasIndices);
             await targetLocator.scrollIntoViewIfNeeded({ timeout: 2000 });
             await targetLocator.click({ timeout: 2000 });
             await waitForDomSettle(page, { quietMs: 80, maxWaitMs: 280, waitForFonts: false });
 
-            const postSnapshot = await capturePostClickSnapshot(page, candidate.probeId, preSnapshot.siblingOffsets);
+            const postSnapshot = await capturePostClickSnapshot(
+                page,
+                candidate.probeId,
+                preSnapshot.siblingOffsets,
+                staticCanvasIndices
+            );
             const stateInspection = await inspectPageState(page);
             const rawNewFindings = stateInspection.findings.filter((finding) => !baseFindingKeys.has(findingSignature(finding)));
             for (const message of postSnapshot.shiftIssues) {
@@ -187,17 +196,26 @@ async function crawlInteractiveStates(page, options, baseResult, runtimeErrors, 
                 beforeOverlayState,
                 afterOverlayState
             );
-            if (dismissResult.issues.length > 0 && !ignoreRuleSet.has("undismissible-popover")) {
-                for (const message of dismissResult.issues) {
+            const overlayHighlightBoxes = [];
+            if (dismissResult.focusTrapFindings.length > 0 && !ignoreRuleSet.has("focus-trap")) {
+                for (const finding of dismissResult.focusTrapFindings) {
+                    newFindings.push(finding);
+                }
+                overlayHighlightBoxes.push(...dismissResult.focusTrapBoxes);
+            }
+            const dismissIssues = dismissResult.dismissIssues || dismissResult.issues || [];
+            if (dismissIssues.length > 0 && !ignoreRuleSet.has("undismissible-popover")) {
+                for (const message of dismissIssues) {
                     newFindings.push({ kind: "undismissible-popover", message });
                 }
-                if (!stateScreenshot && !options.noScreenshots) {
-                    const combinedBoxes = [...dismissResult.stuckBoxes, ...stateInspection.highlightBoxes].slice(0, 20);
-                    const shotPath = buildStateScreenshotPath(screenshotsDirectory, viewport.name, candidate.label, stateIndex);
-                    const saved = await saveAnnotatedScreenshot(page, combinedBoxes, shotPath);
-                    stateScreenshot = saved.overview;
-                    stateScreenshotCrop = saved.crop;
-                }
+                overlayHighlightBoxes.push(...dismissResult.stuckBoxes);
+            }
+            if (overlayHighlightBoxes.length > 0 && !stateScreenshot && !options.noScreenshots) {
+                const combinedBoxes = [...overlayHighlightBoxes, ...stateInspection.highlightBoxes].slice(0, 20);
+                const shotPath = buildStateScreenshotPath(screenshotsDirectory, viewport.name, candidate.label, stateIndex);
+                const saved = await saveAnnotatedScreenshot(page, combinedBoxes, shotPath);
+                stateScreenshot = saved.overview;
+                stateScreenshotCrop = saved.crop;
             }
             if (dismissResult.cleanupMode !== "none") {
                 await cleanupStuckOverlay(page, candidate.probeId, dismissResult.cleanupMode);
@@ -245,6 +263,9 @@ async function probeViewport(browser, targetUrl, viewport, options, screenshotsD
 
         await page.goto(targetUrl, { waitUntil: "domcontentloaded", timeout: 30000 });
         await waitForPageReady(page, options);
+        if (options.stress) {
+            await applyContentStress(page, 1.5);
+        }
 
         const rawBaseResult = await inspectPageState(page);
         const filteredBaseFindings = filterFindingsByRules(rawBaseResult.findings, ignoreRuleSet);
@@ -265,6 +286,14 @@ async function probeViewport(browser, targetUrl, viewport, options, screenshotsD
             baseScreenshotCrop = saved.crop;
         }
 
+        if (!ignoreRuleSet.has("focus-visible")) {
+            const focusWarnings = await checkFocusVisibility(page);
+            if (focusWarnings.length > 0) {
+                baseResult.warnings = [...baseResult.warnings, ...focusWarnings];
+                baseResult.warningsTotal += focusWarnings.length;
+            }
+        }
+
         const crawlResult = options.crawl
             ? await crawlInteractiveStates(page, options, rawBaseResult, runtimeErrors, viewport, screenshotsDirectory, ignoreRuleSet)
             : { stateResults: [], deadControls: [] };
@@ -278,6 +307,7 @@ async function probeViewport(browser, targetUrl, viewport, options, screenshotsD
             runtimeErrors: filteredRuntimeErrors,
             base: {
                 interactiveCount: baseResult.interactiveCount,
+                metrics: baseResult.metrics,
                 findingsTotal: baseResult.findingsTotal,
                 warningsTotal: baseResult.warningsTotal,
                 findings: baseResult.findings,
@@ -367,14 +397,30 @@ export async function runProbe(rawOptions) {
         0
     );
 
-    return {
+    const result = {
         url: targetUrl,
         durationMs: Date.now() - startedAt,
+        stress: Boolean(options.stress),
         totalFindings,
         totalWarnings,
         passed: totalFindings === 0 && (!options.strictWarnings || totalWarnings === 0),
         viewports: viewportReports,
     };
+
+    if (options.saveBaselinePath) {
+        saveBaselineFile(options.saveBaselinePath, result);
+    }
+    if (options.baselinePath) {
+        const baselineData = loadBaselineFile(options.baselinePath);
+        const diff = compareProbeWithBaseline(result, baselineData, {
+            baselinePath: options.baselinePath,
+            strictWarnings: options.strictWarnings,
+        });
+        result.baseline = diff;
+        result.passed = !diff.regressed;
+    }
+
+    return result;
 }
 
 export async function runProbeBatch(targets, rawOptions = {}) {
@@ -407,6 +453,8 @@ export async function runProbeBatch(targets, rawOptions = {}) {
                 url: target.url || "",
                 file: target.file || "",
                 screenshotsDirectory: targetShotsDir,
+                baselinePath: "",
+                saveBaselinePath: "",
                 browser,
                 onProgress: null,
             });
@@ -420,11 +468,27 @@ export async function runProbeBatch(targets, rawOptions = {}) {
 
     const totalFindings = results.reduce((sum, item) => sum + item.totalFindings, 0);
     const totalWarnings = results.reduce((sum, item) => sum + item.totalWarnings, 0);
-    return {
+    const batchResult = {
         passed: results.every((item) => item.passed),
         durationMs: Date.now() - startedAt,
+        stress: Boolean(baseOptions.stress),
         totalFindings,
         totalWarnings,
         targets: results,
     };
+
+    if (baseOptions.saveBaselinePath) {
+        saveBaselineFile(baseOptions.saveBaselinePath, batchResult);
+    }
+    if (baseOptions.baselinePath) {
+        const baselineData = loadBaselineFile(baseOptions.baselinePath);
+        const diff = compareBatchWithBaseline(batchResult, baselineData, {
+            baselinePath: baseOptions.baselinePath,
+            strictWarnings: baseOptions.strictWarnings,
+        });
+        batchResult.baseline = diff;
+        batchResult.passed = !diff.regressed;
+    }
+
+    return batchResult;
 }

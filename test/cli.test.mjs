@@ -6,6 +6,7 @@ import test from "node:test";
 import {
     PROBE_PRESETS,
     VIEWPORT_PRESETS,
+    compareProbeWithBaseline,
     formatAgentBatchSummary,
     formatAgentSummary,
     formatBatchSummary,
@@ -445,4 +446,125 @@ test("formatSummary includes duration and truncation counts", () => {
     assert.match(summary, /\.\.\. and 1 more runtime errors/);
     assert.match(summary, /\.\.\. and 2 more findings/);
     assert.match(summary, /\.\.\. and 2 more warnings/);
+});
+
+test("parseArguments supports --stress, --baseline, --save-baseline, and reflow/reflow-320 preset", () => {
+    const options = parseArguments([
+        "https://example.com",
+        "--viewports",
+        "desktop,reflow-320",
+        "--stress",
+        "--baseline",
+        "base.json",
+        "--save-baseline=next.json",
+    ]);
+    assert.deepEqual(options.viewports, [VIEWPORT_PRESETS.desktop, VIEWPORT_PRESETS.reflow]);
+    assert.equal(options.stress, true);
+    assert.equal(options.baselinePath, "base.json");
+    assert.equal(options.saveBaselinePath, "next.json");
+
+    const aliasOptions = parseArguments(["https://example.com", "--viewports=reflow"]);
+    assert.deepEqual(aliasOptions.viewports, [VIEWPORT_PRESETS.reflow]);
+});
+
+test("resolveCliOptions resolves relative baseline paths and reads config stress/baseline keys", () => {
+    const tempDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "loupe-p2-cfg-"));
+    try {
+        const configPath = path.join(tempDirectory, ".louperc.json");
+        fs.writeFileSync(
+            configPath,
+            JSON.stringify({
+                stress: true,
+                baseline: "baselines/base.json",
+                saveBaseline: "baselines/out.json",
+            }),
+            "utf8"
+        );
+        const fromConfig = resolveCliOptions(["https://site.test"], tempDirectory);
+        assert.equal(fromConfig.stress, true);
+        assert.equal(fromConfig.baselinePath, path.join(tempDirectory, "baselines", "base.json"));
+        assert.equal(fromConfig.saveBaselinePath, path.join(tempDirectory, "baselines", "out.json"));
+
+        const fromCli = resolveCliOptions(
+            ["--no-config", "--baseline", "rel.json", "--save-baseline", "saved.json", "https://site.test"],
+            tempDirectory
+        );
+        assert.equal(fromCli.baselinePath, path.join(tempDirectory, "rel.json"));
+        assert.equal(fromCli.saveBaselinePath, path.join(tempDirectory, "saved.json"));
+    } finally {
+        fs.rmSync(tempDirectory, { recursive: true, force: true });
+    }
+});
+
+test("compareProbeWithBaseline detects new/resolved findings and chrome/button/pill bloat", () => {
+    const baseline = {
+        url: "http://127.0.0.1:4173/",
+        durationMs: 200,
+        totalFindings: 1,
+        totalWarnings: 0,
+        passed: false,
+        viewports: [
+            {
+                viewport: "desktop-1280x720",
+                runtimeErrors: [],
+                base: {
+                    interactiveCount: 4,
+                    metrics: {
+                        interactiveCount: 4,
+                        buttonCount: 3,
+                        pillCount: 1,
+                        chromeHeightPx: 48,
+                        chromeRatio: 0.06,
+                        domElements: 40,
+                        textWords: 50,
+                    },
+                    findingsTotal: 1,
+                    warningsTotal: 0,
+                    findings: [{ kind: "unlabeled-control", element: "button.old" }],
+                    warnings: [],
+                    screenshot: null,
+                    screenshotCrop: null,
+                },
+                deadControls: [],
+                statesWithNewIssues: [],
+            },
+        ],
+    };
+
+    const unchanged = structuredClone(baseline);
+    const sameDiff = compareProbeWithBaseline(unchanged, baseline);
+    assert.equal(sameDiff.regressed, false);
+    assert.equal(sameDiff.newFindingsCount, 0);
+    assert.equal(sameDiff.unchangedFindingsCount, 1);
+    assert.equal(sameDiff.bloatCount, 0);
+
+    const bloated = structuredClone(baseline);
+    bloated.viewports[0].base.findings = [{ kind: "horizontal-overflow", message: "Overflow 40px" }];
+    bloated.viewports[0].base.metrics = {
+        interactiveCount: 12,
+        buttonCount: 9,
+        pillCount: 6,
+        chromeHeightPx: 96,
+        chromeRatio: 0.13,
+        domElements: 80,
+        textWords: 60,
+    };
+    const bloatDiff = compareProbeWithBaseline(bloated, baseline, { baselinePath: "base.json" });
+    assert.equal(bloatDiff.regressed, true);
+    assert.equal(bloatDiff.newFindingsCount, 1);
+    assert.equal(bloatDiff.resolvedFindingsCount, 1);
+    assert.equal(bloatDiff.bloatCount, 3);
+
+    const agentOut = formatAgentSummary({ ...bloated, stress: true, baseline: bloatDiff });
+    assert.match(agentOut, /stress=1\.5x/);
+    assert.match(agentOut, /baseline: REGRESSED/);
+    assert.match(agentOut, /BLOAT chromeHeightPx/);
+    assert.match(agentOut, /BLOAT buttonCount/);
+    assert.match(agentOut, /BLOAT pillCount/);
+    assert.match(agentOut, /NEW horizontal-overflow/);
+
+    const textOut = formatSummary({ ...bloated, stress: true, baseline: bloatDiff });
+    assert.match(textOut, /\[stress 1\.5x\]/);
+    assert.match(textOut, /baseline: REGRESSED/);
+    assert.match(textOut, /\[baseline-bloat\]/);
 });

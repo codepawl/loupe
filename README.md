@@ -54,7 +54,7 @@ Options:
 - `--config <path>`: Explicit path to `.louperc.json`.
 - `--no-config`: Skip loading `.louperc.json`.
 - `--preset <name>`: Preset defaults (`default`, `app`, `landing`, `strict`).
-- `--viewports <list>`: Comma-separated `WxH` sizes or presets (`desktop`, `narrow`, `mobile`). Defaults to `1280x720,390x844`.
+- `--viewports <list>`: Comma-separated `WxH` sizes or presets (`desktop`, `narrow`, `mobile`, `reflow`/`reflow-320`). Defaults to `1280x720,390x844`.
 - `--no-crawl`: Inspect only the initial paint. Skip clicking safe tabs, switches, and disclosures.
 - `--max-states <n>`: Maximum interactive controls to click per viewport. Defaults to `8`.
 - `--ready <js-expr>`: JavaScript expression to wait for before inspecting.
@@ -62,6 +62,9 @@ Options:
 - `--screenshots <dir>`: Output folder for numbered overview PNGs plus localized `-crop.png` images.
 - `--no-screenshots`: Skip writing failure screenshots.
 - `--strict-warnings`: Return exit code `1` on warnings as well as findings.
+- `--stress`: Expand visible UI text by `1.5x` using each node's own words to stress wrapping and overflow.
+- `--baseline <path>`: Compare against a saved loupe JSON baseline and fail on new findings or bloat (`chromeHeightPx`, `buttonCount`, `pillCount`).
+- `--save-baseline <path>`: Save the current JSON result as a baseline file.
 - `--ignore-rule <list>`: Comma-separated rule IDs to ignore (repeatable).
 - `--ignore-url <list>`: Comma-separated URL substrings or `*` wildcards to ignore for runtime errors (repeatable).
 - `--format <mode>`: Output format (`text`, `agent`, `json`). `--format agent` keeps CSS selectors, 1-line fix hints, crop + overview paths, and collapses clean viewports.
@@ -124,6 +127,8 @@ Findings fail the run:
 - `nested-scroll`: A floating overlay contains both an outer and inner vertically scrollable element.
 - `all-disabled-menu`: A visible floating menu has 2 or more items and every item is disabled.
 - `undismissible-popover`: Opening a popover or dialog during crawl fails to close on outside click or `Escape`.
+- `focus-trap`: Pressing `Tab` inside an open modal (`aria-modal="true"` or dialog with backdrop) escapes focus to the background page.
+- `baseline-bloat`: Persistent chrome height, button count, or badge pill count grew past threshold relative to `--baseline`.
 - Runtime errors: `pageerror`, `console.error`, and HTTP responses with status `400` or higher (except `/favicon.ico`).
 
 Warnings are reported without failing unless `--strict-warnings` is set:
@@ -139,6 +144,7 @@ Warnings are reported without failing unless `--strict-warnings` is set:
 - `nested-card-depth`: Bordered or elevated cards nest `3` or more levels deep.
 - `weak-hierarchy`: Flat/inverted `h1` size, micro text under `10px`, overly wide prose measure (`> 65x` font size), or crushed narrow text columns.
 - `missing-alt-text`: A visible loaded `<img>` has no `alt` attribute (use `alt=""` for decorative images).
+- `focus-visible`: Tabbing to a focusable control shows no outline and no visual style change across the control, its pseudos, parent, or first child.
 - `silent-truncation`: Text overflows a clipped box with no `title` tooltip.
 - `tiny-target`: An interactive control is smaller than `20x20px` (standard inline text links are exempt).
 - `duplicate-control`: Simultaneous visible search inputs, redundant back controls when the top bar has one, or duplicate sibling button labels.
@@ -153,7 +159,7 @@ pnpm test
 pnpm run bench
 ```
 
-`test/cli.test.mjs` covers argument parsing, `.louperc.json` validation, presets, ignore filters, and summary formatting. `test/probe.test.mjs` runs real headless browser checks against temporary HTML fixtures across layout, overlay dismissal, state diffing, and peer control sizing rules. `bench/run-bench.mjs` runs the `loupe-bench` quality gate across 10 clean and 10 broken fixtures (fails when Precision `< 95%` or Recall `< 100%`).
+`test/cli.test.mjs` covers argument parsing, `.louperc.json` validation, presets, ignore filters, and summary formatting. `test/probe.test.mjs` runs real headless browser checks against temporary HTML fixtures across layout, overlay dismissal, state diffing, and peer control sizing rules. `bench/run-bench.mjs` runs the `loupe-bench` quality gate across 14 clean and 14 broken fixtures (fails when Precision `< 95%` or Recall `< 100%`).
 
 ## License
 

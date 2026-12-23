@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import path from "node:path";
 import { findConfigFile, loadConfigFile, mergeConfigWithCli } from "./config.mjs";
 import { PROBE_PRESETS, createDefaultOptions, parseViewportToken } from "./constants.mjs";
 import { getDaemonStatus, runViaDaemon, serveDaemon, startDaemon, stopDaemon } from "./daemon.mjs";
@@ -34,6 +35,9 @@ const KNOWN_FLAGS = new Set([
     "--screenshots",
     "--no-screenshots",
     "--strict-warnings",
+    "--stress",
+    "--baseline",
+    "--save-baseline",
     "--ignore-rule",
     "--ignore-url",
     "--format",
@@ -60,7 +64,7 @@ export function printUsage() {
         "  --no-config             Skip loading .louperc.json",
         "  --preset <name>         Preset: default, app, landing, strict",
         "  --viewports <list>      Comma-separated WxH sizes or presets (default: desktop,mobile)",
-        "                          Presets: desktop (1280x720), narrow (720x720), mobile (390x844)",
+        "                          Presets: desktop (1280x720), narrow (720x720), mobile (390x844), reflow (320x568)",
         "  --no-crawl              Inspect initial paint only; skip clicking interactive controls",
         "  --max-states <n>        Max interactive controls to click per viewport (default: 8)",
         "  --ready <js-expr>       JS expression to wait for before inspecting",
@@ -68,6 +72,9 @@ export function printUsage() {
         "  --screenshots <dir>     Output folder for annotated failure PNGs (+ cropped PNGs)",
         "  --no-screenshots        Skip writing failure screenshots",
         "  --strict-warnings       Exit with code 1 on warnings as well as findings",
+        "  --stress                Expand visible UI text by 1.5x to stress wrapping and overflow",
+        "  --baseline <path>       Compare against a saved loupe JSON baseline (fails on new/bloat)",
+        "  --save-baseline <path>  Save current JSON result as a baseline file",
         "  --ignore-rule <list>    Comma-separated rule IDs to ignore (repeatable)",
         "  --ignore-url <list>     Comma-separated URL substrings/wildcards to ignore (repeatable)",
         "  --format <mode>         Output format: text, agent, json (default: text)",
@@ -228,6 +235,19 @@ function parseArgumentsInternal(argv) {
         } else if (flag === "--strict-warnings") {
             options.strictWarnings = true;
             providedFlags.add("strictWarnings");
+        } else if (flag === "--stress") {
+            options.stress = true;
+            providedFlags.add("stress");
+        } else if (flag === "--baseline") {
+            const parsed = readOptionValue(argv, index, flag, inlineValue);
+            options.baselinePath = parsed.value;
+            providedFlags.add("baselinePath");
+            index = parsed.nextIndex;
+        } else if (flag === "--save-baseline") {
+            const parsed = readOptionValue(argv, index, flag, inlineValue);
+            options.saveBaselinePath = parsed.value;
+            providedFlags.add("saveBaselinePath");
+            index = parsed.nextIndex;
         } else if (flag === "--ignore-rule") {
             const parsed = readOptionValue(argv, index, flag, inlineValue);
             pushListTokens(options.ignoreRules, parsed.value);
@@ -267,12 +287,20 @@ export function parseArguments(argv) {
 
 export function resolveCliOptions(argv, cwd = process.cwd()) {
     const { options, providedFlags } = parseArgumentsInternal(argv);
-    if (options.help || options.version || options.noConfig) {
-        return mergeConfigWithCli({}, options, providedFlags);
+    const configOptions = options.help || options.version || options.noConfig
+        ? {}
+        : (() => {
+              const configPath = options.configPath || findConfigFile(cwd);
+              return configPath ? loadConfigFile(configPath) : {};
+          })();
+    const merged = mergeConfigWithCli(configOptions, options, providedFlags);
+    if (providedFlags.has("baselinePath") && merged.baselinePath) {
+        merged.baselinePath = path.resolve(cwd, merged.baselinePath);
     }
-    const configPath = options.configPath || findConfigFile(cwd);
-    const configOptions = configPath ? loadConfigFile(configPath) : {};
-    return mergeConfigWithCli(configOptions, options, providedFlags);
+    if (providedFlags.has("saveBaselinePath") && merged.saveBaselinePath) {
+        merged.saveBaselinePath = path.resolve(cwd, merged.saveBaselinePath);
+    }
+    return merged;
 }
 
 async function handleDaemonCommand(subcommand) {

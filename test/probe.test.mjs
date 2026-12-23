@@ -143,7 +143,8 @@ test("scopes modal backdrop checks and dismisses with Escape before continuing c
       header { padding: 8px 0; }
       .backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.45); display: flex; align-items: center; justify-content: center; }
       .backdrop[hidden] { display: none; }
-      .dialog { background: #fff; padding: 20px; width: 280px; }
+      dialog { background: #fff; padding: 20px; width: 280px; border: 1px solid #d4d4d8; }
+      dialog::backdrop { background: rgba(0,0,0,0.45); }
       button { min-height: 36px; margin-right: 8px; }
     </style></head>
     <body>
@@ -152,24 +153,19 @@ test("scopes modal backdrop checks and dismisses with Escape before continuing c
         <p>Background text that sits behind the modal backdrop.</p>
         <button type="button" aria-pressed="false" onclick="this.setAttribute('aria-pressed', 'true')">After Modal</button>
       </main>
-      <div class="backdrop" id="modal" hidden>
-        <div role="dialog" aria-modal="true" class="dialog">
-          <input type="text" aria-label="Search input">
-          <button type="button">Result One</button>
-        </div>
-      </div>
+      <dialog id="modal">
+        <input type="text" aria-label="Search input">
+        <button type="button">Result One</button>
+      </dialog>
       <script>
         const trigger = document.getElementById("open-search");
         const modal = document.getElementById("modal");
         trigger.addEventListener("click", () => {
-          modal.hidden = false;
+          modal.showModal();
           trigger.setAttribute("aria-expanded", "true");
         });
-        document.addEventListener("keydown", (event) => {
-          if (event.key === "Escape") {
-            modal.hidden = true;
-            trigger.setAttribute("aria-expanded", "false");
-          }
+        modal.addEventListener("close", () => {
+          trigger.setAttribute("aria-expanded", "false");
         });
       </script>
     </body></html>`;
@@ -1440,6 +1436,308 @@ test("daemon starts, probes a fixture cleanly, reports status, and stops without
             assert.equal(stopped.stopped, true);
             assert.equal(fs.existsSync(getDaemonStatePath()), false);
         });
+    } finally {
+        await stopDaemon().catch(() => {});
+        if (previousStatePath === undefined) {
+            delete process.env.LOUPE_DAEMON_STATE_PATH;
+        } else {
+            process.env.LOUPE_DAEMON_STATE_PATH = previousStatePath;
+        }
+        fs.rmSync(tempDirectory, { recursive: true, force: true });
+    }
+});
+
+test("focus-trap detects escaped Tab on aria-modal div, passes native dialog, and ignores non-modal banner", async () => {
+    const escapedHtml = `<!doctype html>
+    <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <style>
+      body { margin: 0; padding: 20px; font-family: sans-serif; }
+      button { height: 34px; padding: 0 12px; }
+      .backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.4); display: flex; align-items: center; justify-content: center; }
+      .backdrop[hidden] { display: none; }
+      .dialog { background: #fff; padding: 20px; width: 260px; }
+    </style></head>
+    <body>
+      <button type="button" id="open" aria-expanded="false">Open</button>
+      <a href="#bg">Outside</a>
+      <div class="backdrop" id="modal" hidden>
+        <div role="dialog" aria-modal="true" class="dialog">
+          <button type="button" id="close">Close</button>
+        </div>
+      </div>
+      <script>
+        const open = document.getElementById("open");
+        const modal = document.getElementById("modal");
+        const close = document.getElementById("close");
+        open.addEventListener("click", () => { modal.hidden = false; open.setAttribute("aria-expanded", "true"); close.focus(); });
+        close.addEventListener("click", () => { modal.hidden = true; open.setAttribute("aria-expanded", "false"); });
+        document.addEventListener("keydown", (event) => {
+          if (event.key === "Escape") { modal.hidden = true; open.setAttribute("aria-expanded", "false"); }
+        });
+      </script>
+    </body></html>`;
+    await withFixture(escapedHtml, async (filePath) => {
+        const result = await runWithSharedBrowser({
+            file: filePath,
+            viewports: [VIEWPORT_PRESETS.desktop],
+            crawl: true,
+            maxStates: 2,
+            noScreenshots: true,
+        });
+        assert.equal(result.passed, false);
+        const stateFindings = result.viewports[0].statesWithNewIssues.flatMap((state) => state.findings || []);
+        assert.ok(stateFindings.some((finding) => finding.kind === "focus-trap"), formatSummary(result));
+    });
+
+    const nativeHtml = `<!doctype html>
+    <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <style>body { margin: 0; padding: 20px; font-family: sans-serif; } button { height: 34px; padding: 0 12px; }</style></head>
+    <body>
+      <button type="button" id="open" aria-expanded="false">Open</button>
+      <a href="#bg">Outside</a>
+      <dialog id="modal"><button type="button" id="close">Close</button></dialog>
+      <script>
+        const open = document.getElementById("open");
+        const modal = document.getElementById("modal");
+        open.addEventListener("click", () => { modal.showModal(); open.setAttribute("aria-expanded", "true"); });
+        document.getElementById("close").addEventListener("click", () => modal.close());
+        modal.addEventListener("close", () => open.setAttribute("aria-expanded", "false"));
+      </script>
+    </body></html>`;
+    await withFixture(nativeHtml, async (filePath) => {
+        const result = await runWithSharedBrowser({
+            file: filePath,
+            viewports: [VIEWPORT_PRESETS.desktop],
+            crawl: true,
+            maxStates: 2,
+            noScreenshots: true,
+        });
+        assert.equal(result.passed, true, formatSummary(result));
+    });
+
+    const bannerHtml = `<!doctype html>
+    <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <style>body { margin: 0; padding: 20px; font-family: sans-serif; } .banner { margin-top: 12px; border: 1px solid #ddd; padding: 12px; }</style></head>
+    <body>
+      <button type="button" id="open" aria-expanded="false">Notice</button>
+      <a href="#bg">Outside</a>
+      <div class="banner" id="banner" role="dialog" hidden><button type="button" id="close">Ok</button></div>
+      <script>
+        const open = document.getElementById("open");
+        const banner = document.getElementById("banner");
+        open.addEventListener("click", () => { banner.hidden = false; open.setAttribute("aria-expanded", "true"); });
+        document.getElementById("close").addEventListener("click", () => { banner.hidden = true; open.setAttribute("aria-expanded", "false"); });
+        document.addEventListener("keydown", (event) => {
+          if (event.key === "Escape") { banner.hidden = true; open.setAttribute("aria-expanded", "false"); }
+        });
+      </script>
+    </body></html>`;
+    await withFixture(bannerHtml, async (filePath) => {
+        const result = await runWithSharedBrowser({
+            file: filePath,
+            viewports: [VIEWPORT_PRESETS.desktop],
+            crawl: true,
+            maxStates: 2,
+            noScreenshots: true,
+        });
+        assert.equal(result.passed, true, formatSummary(result));
+    });
+});
+
+test("focus-visible warns on suppressed outline and allows default, box-shadow ring, and focus-within", async () => {
+    const suppressedHtml = `<!doctype html>
+    <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <style>
+      body { margin: 0; padding: 20px; font-family: sans-serif; }
+      *:focus, *:focus-visible { outline: none; box-shadow: none; }
+      button { height: 34px; padding: 0 12px; }
+    </style></head>
+    <body><h1>Test</h1><button type="button">Silent</button></body></html>`;
+    await withFixture(suppressedHtml, async (filePath) => {
+        const result = await runWithSharedBrowser({
+            file: filePath,
+            viewports: [VIEWPORT_PRESETS.desktop],
+            crawl: false,
+            noScreenshots: true,
+        });
+        assert.ok(
+            result.viewports[0].base.warnings.some((warning) => warning.kind === "focus-visible"),
+            formatSummary(result)
+        );
+    });
+
+    const ringHtml = `<!doctype html>
+    <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <style>
+      body { margin: 0; padding: 20px; font-family: sans-serif; }
+      button { height: 34px; padding: 0 12px; }
+      button:focus-visible { outline: none; box-shadow: 0 0 0 3px #2563eb; }
+      .wrap { display: inline-block; padding: 4px; border: 1px solid transparent; }
+      .wrap:focus-within { border-color: #2563eb; }
+      .wrap a { outline: none; }
+    </style></head>
+    <body>
+      <h1>Rings</h1>
+      <button type="button">Shadow ring</button>
+      <div class="wrap"><a href="#x">Focus within</a></div>
+    </body></html>`;
+    await withFixture(ringHtml, async (filePath) => {
+        const result = await runWithSharedBrowser({
+            file: filePath,
+            viewports: [VIEWPORT_PRESETS.desktop],
+            crawl: false,
+            noScreenshots: true,
+            strictWarnings: true,
+        });
+        assert.equal(result.passed, true, formatSummary(result));
+    });
+});
+
+test("stress mode catches wrapping regressions without placeholder-copy false positives", async () => {
+    const tightHeaderHtml = `<!doctype html>
+    <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <style>
+      body { margin: 0; font-family: system-ui, sans-serif; }
+      header { display: flex; padding: 10px 16px; border-bottom: 1px solid #e4e4e7; }
+      header button { max-width: 112px; line-height: 1.2; padding: 6px 10px; }
+    </style></head>
+    <body><header><button type="button">Save Changes</button></header></body></html>`;
+    await withFixture(tightHeaderHtml, async (filePath) => {
+        const normal = await runWithSharedBrowser({
+            file: filePath,
+            viewports: [VIEWPORT_PRESETS.desktop],
+            crawl: false,
+            noScreenshots: true,
+        });
+        assert.equal(normal.passed, true, formatSummary(normal));
+
+        const stressed = await runWithSharedBrowser({
+            file: filePath,
+            viewports: [VIEWPORT_PRESETS.desktop],
+            crawl: false,
+            stress: true,
+            noScreenshots: true,
+        });
+        assert.equal(stressed.passed, false);
+        assert.equal(stressed.stress, true);
+        const kinds = new Set(stressed.viewports[0].base.findings.map((finding) => finding.kind));
+        assert.ok(kinds.has("bad-control-wrap"), formatSummary(stressed));
+        assert.equal(kinds.has("placeholder-copy"), false);
+    });
+});
+
+test("deadControls ignores class-swap tabs and static canvas updates but catches dead button beside animating canvas", async () => {
+    const html = `<!doctype html>
+    <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <style>
+      body { margin: 0; padding: 20px; font-family: sans-serif; }
+      button { height: 34px; padding: 0 12px; margin-right: 6px; }
+      .bg-on { background: #111; color: #fff; }
+      canvas { display: block; margin-top: 12px; border: 1px solid #ddd; }
+    </style></head>
+    <body>
+      <div class="tabs">
+        <button type="button" id="tab-a" class="bg-on">Alpha</button>
+        <button type="button" id="tab-b">Beta</button>
+        <button type="button" id="canvas-btn">Paint</button>
+        <button type="button" id="dead-btn">Dead</button>
+      </div>
+      <canvas id="static-canvas" width="160" height="80"></canvas>
+      <canvas id="anim-canvas" width="160" height="80"></canvas>
+      <script>
+        const tabA = document.getElementById("tab-a");
+        const tabB = document.getElementById("tab-b");
+        tabB.addEventListener("click", () => { tabA.classList.remove("bg-on"); tabB.classList.add("bg-on"); });
+        const staticCtx = document.getElementById("static-canvas").getContext("2d");
+        staticCtx.fillStyle = "#18181b";
+        staticCtx.fillRect(0, 0, 160, 80);
+        document.getElementById("canvas-btn").addEventListener("click", () => {
+          staticCtx.fillStyle = "#2563eb";
+          staticCtx.fillRect(0, 0, 160, 80);
+        });
+        const animCtx = document.getElementById("anim-canvas").getContext("2d");
+        let tick = 0;
+        const loop = () => {
+          tick = (tick + 17) % 255;
+          animCtx.fillStyle = "rgb(" + tick + ", 40, 80)";
+          animCtx.fillRect(0, 0, 160, 80);
+          requestAnimationFrame(loop);
+        };
+        requestAnimationFrame(loop);
+      </script>
+    </body></html>`;
+    await withFixture(html, async (filePath) => {
+        const result = await runWithSharedBrowser({
+            file: filePath,
+            viewports: [VIEWPORT_PRESETS.desktop],
+            crawl: true,
+            maxStates: 6,
+            noScreenshots: true,
+        });
+        const dead = result.viewports[0].deadControls;
+        assert.equal(dead.includes("Beta"), false, formatSummary(result));
+        assert.equal(dead.includes("Paint"), false, formatSummary(result));
+        assert.equal(dead.includes("Dead"), true, formatSummary(result));
+    });
+});
+
+test("saveBaselinePath and baselinePath diff regressions end-to-end and over daemon", async () => {
+    const baseHtml = `<!doctype html>
+    <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <style>
+      body { margin: 0; font-family: sans-serif; padding-top: 48px; }
+      header { position: fixed; top: 0; left: 0; right: 0; height: 48px; background: #fff; border-bottom: 1px solid #ddd; display: flex; align-items: center; padding: 0 12px; gap: 6px; }
+      button { height: 32px; padding: 0 10px; }
+    </style></head>
+    <body>
+      <header><button type="button">Home</button><button type="button" aria-label=""></button></header>
+      <main><h1>Baseline</h1></main>
+    </body></html>`;
+    const regressedHtml = baseHtml
+        .replace("height: 48px;", "height: 96px;")
+        .replace("<button type=\"button\">Home</button>", "<button type=\"button\">1</button><button type=\"button\">2</button><button type=\"button\">3</button><button type=\"button\">4</button><button type=\"button\">5</button><button type=\"button\">6</button>");
+
+    const tempDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "loupe-baseline-e2e-"));
+    const previousStatePath = process.env.LOUPE_DAEMON_STATE_PATH;
+    process.env.LOUPE_DAEMON_STATE_PATH = path.join(tempDirectory, "daemon.json");
+    const baseFile = path.join(tempDirectory, "base.html");
+    const regressedFile = path.join(tempDirectory, "regressed.html");
+    const baselineJson = path.join(tempDirectory, "baseline.json");
+    fs.writeFileSync(baseFile, baseHtml, "utf8");
+    fs.writeFileSync(regressedFile, regressedHtml, "utf8");
+
+    try {
+        const saved = await runWithSharedBrowser({
+            file: baseFile,
+            viewports: [VIEWPORT_PRESETS.desktop],
+            crawl: false,
+            noScreenshots: true,
+            saveBaselinePath: baselineJson,
+        });
+        assert.equal(saved.passed, false);
+        assert.equal(fs.existsSync(baselineJson), true);
+
+        const unchanged = await runViaDaemon({
+            file: baseFile,
+            viewports: [VIEWPORT_PRESETS.desktop],
+            crawl: false,
+            noScreenshots: true,
+            baselinePath: baselineJson,
+        });
+        assert.equal(unchanged.passed, true, formatSummary(unchanged));
+        assert.equal(unchanged.baseline.unchangedFindingsCount, 1);
+        assert.equal(unchanged.baseline.regressed, false);
+
+        const regressed = await runWithSharedBrowser({
+            file: regressedFile,
+            viewports: [VIEWPORT_PRESETS.desktop],
+            crawl: false,
+            noScreenshots: true,
+            baselinePath: baselineJson,
+        });
+        assert.equal(regressed.passed, false);
+        assert.equal(regressed.baseline.regressed, true);
+        assert.ok(regressed.baseline.bloatCount >= 2, formatSummary(regressed));
     } finally {
         await stopDaemon().catch(() => {});
         if (previousStatePath === undefined) {

@@ -29,6 +29,9 @@ const FIX_HINTS = Object.freeze({
     "nested-scroll": "Keep one vertical scroll container inside floating overlays.",
     "all-disabled-menu": "Hide or explain empty/disabled menus instead of opening a dead popover.",
     "undismissible-popover": "Close popovers/dialogs on outside click and Escape key.",
+    "focus-trap": "Use native <dialog>.showModal() or trap Tab/Shift+Tab inside the modal container.",
+    "focus-visible": "Keep a visible :focus-visible outline or ring (for example outline or box-shadow).",
+    "baseline-bloat": "Remove unnecessary controls, badges, or persistent chrome introduced since baseline.",
     "disclosure-sibling-shift": "Render disclosure content outside the horizontal row or align items-start.",
     "page-error": "Fix the uncaught runtime JavaScript exception.",
     "console-error": "Resolve the error logged to the browser console.",
@@ -58,9 +61,24 @@ function formatTruncationLine(totalCount, shownCount, label, indent) {
 
 export function formatSummary(result) {
     const durationText = typeof result.durationMs === "number" ? ` in ${(result.durationMs / 1000).toFixed(1)}s` : "";
+    const stressText = result.stress ? " [stress 1.5x]" : "";
     const lines = [
-        `loupe ${result.passed ? "PASS" : "FAIL"} (${result.totalFindings} findings, ${result.totalWarnings} warnings)${durationText} -> ${result.url}`,
+        `loupe ${result.passed ? "PASS" : "FAIL"}${stressText} (${result.totalFindings} findings, ${result.totalWarnings} warnings)${durationText} -> ${result.url}`,
     ];
+    if (result.baseline) {
+        const diff = result.baseline;
+        lines.push(
+            `  baseline: ${diff.regressed ? "REGRESSED" : "OK"} (new=${diff.newFindingsCount}, resolved=${diff.resolvedFindingsCount}, unchanged=${diff.unchangedFindingsCount}, bloat=${diff.bloatCount}, newWarnings=${diff.newWarningsCount})`
+        );
+        for (const viewportDiff of diff.viewports || []) {
+            for (const item of viewportDiff.bloat || []) {
+                lines.push(`    - [baseline-bloat] [${viewportDiff.viewport}] ${item.message}`);
+            }
+            for (const item of (viewportDiff.newFindings || []).slice(0, 6)) {
+                lines.push(`    - [new:${item.kind}] [${viewportDiff.viewport}] ${formatFindingDetail(item)}`);
+            }
+        }
+    }
     for (const report of result.viewports) {
         lines.push(
             `  [${report.viewport}] interactive=${report.base.interactiveCount} findings=${report.base.findingsTotal} runtimeErrors=${report.runtimeErrors.length} warnings=${report.base.warningsTotal} deadControls=${report.deadControls.length}`
@@ -159,9 +177,54 @@ function formatShotsLine(overviewPath, cropPath) {
 
 export function formatAgentSummary(result) {
     const durationText = typeof result.durationMs === "number" ? ` | ${(result.durationMs / 1000).toFixed(1)}s` : "";
+    const stressText = result.stress ? " | stress=1.5x" : "";
     const lines = [
-        `loupe ${result.passed ? "PASS" : "FAIL"} | ${result.url} | ${result.totalFindings} findings, ${result.totalWarnings} warnings${durationText}`,
+        `loupe ${result.passed ? "PASS" : "FAIL"} | ${result.url} | ${result.totalFindings} findings, ${result.totalWarnings} warnings${stressText}${durationText}`,
     ];
+    if (result.baseline) {
+        const diff = result.baseline;
+        lines.push(
+            `baseline: ${diff.regressed ? "REGRESSED" : "OK"} | new=${diff.newFindingsCount} resolved=${diff.resolvedFindingsCount} unchanged=${diff.unchangedFindingsCount} bloat=${diff.bloatCount} newWarnings=${diff.newWarningsCount}`
+        );
+        for (const viewportDiff of diff.viewports || []) {
+            for (const item of viewportDiff.bloat || []) {
+                lines.push(`[${viewportDiff.viewport}] BLOAT ${item.metric}`);
+                lines.push(`  issue: ${item.message}`);
+                lines.push(`  fix: ${FIX_HINTS["baseline-bloat"]}`);
+            }
+            for (const item of (viewportDiff.newFindings || []).slice(0, 10)) {
+                const statePrefix = item.state ? `STATE("${item.state}") ` : "";
+                lines.push(`[${viewportDiff.viewport}] ${statePrefix}NEW ${item.kind}`);
+                const where = formatLocationLine(item);
+                if (where) {
+                    lines.push(`  where: ${where}`);
+                }
+                lines.push(`  issue: ${formatFindingDetail(item)}`);
+                if (FIX_HINTS[item.kind]) {
+                    lines.push(`  fix: ${FIX_HINTS[item.kind]}`);
+                }
+            }
+            for (const warning of (viewportDiff.newWarnings || []).slice(0, 6)) {
+                const detail =
+                    warning.message ||
+                    warning.size ||
+                    (warning.scrollWidth != null ? `${warning.scrollWidth}px > ${warning.clientWidth}px` : "");
+                lines.push(`[${viewportDiff.viewport}] NEW WARNING ${warning.kind}`);
+                const where = formatLocationLine(warning);
+                if (where) {
+                    lines.push(`  where: ${where}`);
+                }
+                lines.push(`  issue: ${warning.element}${detail ? ` (${detail})` : ""}`);
+                if (FIX_HINTS[warning.kind]) {
+                    lines.push(`  fix: ${FIX_HINTS[warning.kind]}`);
+                }
+            }
+            if (viewportDiff.unchangedFindingsCount > 0 && viewportDiff.newFindings.length === 0 && viewportDiff.bloat.length === 0) {
+                lines.push(`ok: ${viewportDiff.viewport} (${viewportDiff.unchangedFindingsCount} unchanged baseline findings)`);
+            }
+        }
+        return lines.join("\n") + "\n";
+    }
     for (const report of result.viewports) {
         const hasIssues =
             report.base.findingsTotal > 0 ||
@@ -264,15 +327,23 @@ export function formatAgentSummary(result) {
 export function formatBatchSummary(batchResult) {
     const durationText =
         typeof batchResult.durationMs === "number" ? ` in ${(batchResult.durationMs / 1000).toFixed(1)}s` : "";
-    const header = `loupe ${batchResult.passed ? "PASS" : "FAIL"} (${batchResult.targets.length} targets, ${batchResult.totalFindings} findings, ${batchResult.totalWarnings} warnings)${durationText}`;
+    const stressText = batchResult.stress ? " [stress 1.5x]" : "";
+    const header = `loupe ${batchResult.passed ? "PASS" : "FAIL"}${stressText} (${batchResult.targets.length} targets, ${batchResult.totalFindings} findings, ${batchResult.totalWarnings} warnings)${durationText}`;
+    const baselineLine = batchResult.baseline
+        ? [`  baseline: ${batchResult.baseline.regressed ? "REGRESSED" : "OK"} (new=${batchResult.baseline.newFindingsCount}, resolved=${batchResult.baseline.resolvedFindingsCount}, unchanged=${batchResult.baseline.unchangedFindingsCount}, bloat=${batchResult.baseline.bloatCount}, newWarnings=${batchResult.baseline.newWarningsCount})`]
+        : [];
     const body = batchResult.targets.map((targetResult) => formatSummary(targetResult).trimEnd());
-    return [header, ...body].join("\n") + "\n";
+    return [header, ...baselineLine, ...body].join("\n") + "\n";
 }
 
 export function formatAgentBatchSummary(batchResult) {
     const durationText =
         typeof batchResult.durationMs === "number" ? ` | ${(batchResult.durationMs / 1000).toFixed(1)}s` : "";
-    const header = `loupe ${batchResult.passed ? "PASS" : "FAIL"} | ${batchResult.targets.length} targets | ${batchResult.totalFindings} findings, ${batchResult.totalWarnings} warnings${durationText}`;
+    const stressText = batchResult.stress ? " | stress=1.5x" : "";
+    const header = `loupe ${batchResult.passed ? "PASS" : "FAIL"} | ${batchResult.targets.length} targets | ${batchResult.totalFindings} findings, ${batchResult.totalWarnings} warnings${stressText}${durationText}`;
+    const baselineLine = batchResult.baseline
+        ? [`baseline: ${batchResult.baseline.regressed ? "REGRESSED" : "OK"} | new=${batchResult.baseline.newFindingsCount} resolved=${batchResult.baseline.resolvedFindingsCount} unchanged=${batchResult.baseline.unchangedFindingsCount} bloat=${batchResult.baseline.bloatCount} newWarnings=${batchResult.baseline.newWarningsCount}`]
+        : [];
     const body = batchResult.targets.map((targetResult) => formatAgentSummary(targetResult).trimEnd());
-    return [header, ...body].join("\n") + "\n";
+    return [header, ...baselineLine, ...body].join("\n") + "\n";
 }

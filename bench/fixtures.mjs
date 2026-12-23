@@ -126,9 +126,8 @@ const count = Number.isNaN(value) ? 0 : value;</code></pre>
           body { margin: 0; padding: 20px; font-family: system-ui, sans-serif; }
           .tabs { display: flex; gap: 8px; margin-bottom: 12px; }
           button { height: 34px; padding: 0 12px; }
-          .backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.4); display: flex; align-items: center; justify-content: center; }
-          .backdrop[hidden] { display: none; }
-          .dialog { background: #fff; padding: 20px; border-radius: 8px; width: 280px; }
+          dialog { border: 1px solid #d4d4d8; padding: 20px; border-radius: 8px; width: 280px; }
+          dialog::backdrop { background: rgba(0,0,0,0.4); }
         </style></head>
         <body>
           <div class="tabs" role="tablist">
@@ -136,21 +135,17 @@ const count = Number.isNaN(value) ? 0 : value;</code></pre>
             <button type="button" role="tab" aria-selected="false" onclick="this.setAttribute('aria-selected','true')">Security</button>
           </div>
           <button type="button" id="open" aria-expanded="false">Open dialog</button>
-          <div class="backdrop" id="modal" hidden>
-            <div role="dialog" aria-modal="true" class="dialog">
-              <p>Dialog content</p>
-              <button type="button" id="close">Close</button>
-            </div>
-          </div>
+          <dialog id="modal">
+            <p>Dialog content</p>
+            <button type="button" id="close">Close</button>
+          </dialog>
           <script>
             const open = document.getElementById("open");
             const modal = document.getElementById("modal");
             const close = document.getElementById("close");
-            open.addEventListener("click", () => { modal.hidden = false; open.setAttribute("aria-expanded", "true"); });
-            close.addEventListener("click", () => { modal.hidden = true; open.setAttribute("aria-expanded", "false"); });
-            document.addEventListener("keydown", (event) => {
-              if (event.key === "Escape") { modal.hidden = true; open.setAttribute("aria-expanded", "false"); }
-            });
+            open.addEventListener("click", () => { modal.showModal(); open.setAttribute("aria-expanded", "true"); });
+            close.addEventListener("click", () => { modal.close(); open.setAttribute("aria-expanded", "false"); });
+            modal.addEventListener("close", () => { open.setAttribute("aria-expanded", "false"); });
           </script>
         </body></html>`,
     },
@@ -263,6 +258,108 @@ const count = Number.isNaN(value) ? 0 : value;</code></pre>
             <div class="nested"><button type="button">Nested item</button></div>
           </aside>
           <main style="padding:20px;"><h1>Main</h1></main>
+        </body></html>`,
+    },
+    {
+        name: "focus-ring-tailwind-style",
+        viewports: ["desktop"],
+        crawl: false,
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; }
+          button, a { display: inline-flex; align-items: center; height: 36px; padding: 0 14px; margin-right: 8px; border: 1px solid #d4d4d8; border-radius: 8px; background: #fff; color: #18181b; text-decoration: none; }
+          button:focus-visible, a:focus-visible { outline: none; box-shadow: 0 0 0 3px #2563eb; }
+        </style></head>
+        <body>
+          <h1>Custom Focus Ring</h1>
+          <button type="button">Primary</button>
+          <a href="#docs">Docs</a>
+        </body></html>`,
+    },
+    {
+        name: "stress-responsive-320",
+        viewports: ["reflow"],
+        crawl: false,
+        stress: true,
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          * { box-sizing: border-box; }
+          body { margin: 0; padding: 16px; font-family: system-ui, sans-serif; }
+          h1 { font-size: 22px; margin: 0 0 8px; }
+          p { font-size: 14px; line-height: 1.5; max-width: 100%; }
+          .card { border: 1px solid #e4e4e7; border-radius: 10px; padding: 12px; width: 100%; }
+        </style></head>
+        <body>
+          <div class="card">
+            <h1>Responsive heading</h1>
+            <p>Reflows cleanly across narrow screens when copy grows longer in translation.</p>
+          </div>
+        </body></html>`,
+    },
+    {
+        name: "canvas-shader-tabs",
+        viewports: ["desktop"],
+        crawl: true,
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          body { margin: 0; padding: 20px; font-family: system-ui, sans-serif; }
+          .tabs { display: flex; gap: 8px; margin-bottom: 12px; }
+          button { height: 34px; padding: 0 12px; border: 1px solid #d4d4d8; background: #fff; }
+          canvas { display: block; border: 1px solid #d4d4d8; }
+        </style></head>
+        <body>
+          <div class="tabs">
+            <button type="button" id="solid">Solid</button>
+            <button type="button" id="stripe">Stripe</button>
+          </div>
+          <canvas id="stage" width="240" height="120"></canvas>
+          <script>
+            const canvas = document.getElementById("stage");
+            const context = canvas.getContext("2d");
+            context.fillStyle = "#e4e4e7";
+            context.fillRect(0, 0, 240, 120);
+            document.getElementById("solid").addEventListener("click", () => {
+              context.fillStyle = "#18181b";
+              context.fillRect(0, 0, 240, 120);
+            });
+            document.getElementById("stripe").addEventListener("click", () => {
+              context.fillStyle = "#2563eb";
+              context.fillRect(0, 0, 240, 120);
+            });
+          </script>
+        </body></html>`,
+    },
+    {
+        name: "non-modal-banner",
+        viewports: ["desktop"],
+        crawl: true,
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          body { margin: 0; padding: 20px; font-family: system-ui, sans-serif; }
+          button { height: 34px; padding: 0 12px; }
+          .banner { margin-top: 12px; padding: 12px; border: 1px solid #d4d4d8; width: 280px; }
+        </style></head>
+        <body>
+          <button type="button" id="toggle" aria-expanded="false">Info</button>
+          <a href="#outside">Outside Link</a>
+          <div class="banner" id="banner" role="dialog" hidden>
+            <p style="margin:0 0 8px;">Non-modal notice</p>
+            <button type="button" id="dismiss">Got it</button>
+          </div>
+          <script>
+            const toggle = document.getElementById("toggle");
+            const banner = document.getElementById("banner");
+            const dismiss = document.getElementById("dismiss");
+            toggle.addEventListener("click", () => { banner.hidden = false; toggle.setAttribute("aria-expanded", "true"); });
+            dismiss.addEventListener("click", () => { banner.hidden = true; toggle.setAttribute("aria-expanded", "false"); });
+            document.addEventListener("keydown", (event) => {
+              if (event.key === "Escape") { banner.hidden = true; toggle.setAttribute("aria-expanded", "false"); }
+            });
+          </script>
         </body></html>`,
     },
 ];
@@ -524,6 +621,94 @@ export const BROKEN_FIXTURES = [
             <button type="button" aria-label="Star">★</button>
           </div>
           <div class="card"><div class="card"><div class="card"><p style="margin:0;">Deeply nested card.</p></div></div></div>
+        </body></html>`,
+    },
+    {
+        name: "modal-focus-escape",
+        viewports: ["desktop"],
+        crawl: true,
+        expectedFindings: ["focus-trap"],
+        expectedWarnings: [],
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          body { margin: 0; padding: 20px; font-family: system-ui, sans-serif; }
+          button { height: 34px; padding: 0 12px; }
+          .backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.4); display: flex; align-items: center; justify-content: center; }
+          .backdrop[hidden] { display: none; }
+          .dialog { background: #fff; padding: 20px; border-radius: 8px; width: 260px; }
+        </style></head>
+        <body>
+          <button type="button" id="open" aria-expanded="false">Open dialog</button>
+          <a href="#bg">Background link</a>
+          <div class="backdrop" id="modal" hidden>
+            <div role="dialog" aria-modal="true" class="dialog">
+              <p>No focus trap here</p>
+              <button type="button" id="close">Close</button>
+            </div>
+          </div>
+          <script>
+            const open = document.getElementById("open");
+            const modal = document.getElementById("modal");
+            const close = document.getElementById("close");
+            open.addEventListener("click", () => { modal.hidden = false; open.setAttribute("aria-expanded", "true"); close.focus(); });
+            close.addEventListener("click", () => { modal.hidden = true; open.setAttribute("aria-expanded", "false"); });
+            document.addEventListener("keydown", (event) => {
+              if (event.key === "Escape") { modal.hidden = true; open.setAttribute("aria-expanded", "false"); }
+            });
+          </script>
+        </body></html>`,
+    },
+    {
+        name: "suppressed-focus-outline",
+        viewports: ["desktop"],
+        crawl: false,
+        expectedFindings: [],
+        expectedWarnings: ["focus-visible"],
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; }
+          *:focus, *:focus-visible { outline: none; box-shadow: none; }
+          button { height: 34px; padding: 0 12px; }
+        </style></head>
+        <body>
+          <h1>Invisible focus</h1>
+          <button type="button">Action</button>
+        </body></html>`,
+    },
+    {
+        name: "stress-wrap-break",
+        viewports: ["desktop"],
+        crawl: false,
+        stress: true,
+        expectedFindings: ["bad-control-wrap"],
+        expectedWarnings: [],
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          body { margin: 0; font-family: system-ui, sans-serif; }
+          header { display: flex; align-items: center; padding: 10px 16px; border-bottom: 1px solid #e4e4e7; }
+          header button { max-width: 112px; line-height: 1.2; padding: 6px 10px; }
+        </style></head>
+        <body>
+          <header><button type="button">Save Changes</button></header>
+        </body></html>`,
+    },
+    {
+        name: "reflow-320-overflow",
+        viewports: ["reflow"],
+        crawl: false,
+        expectedFindings: ["horizontal-overflow"],
+        expectedWarnings: [],
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          body { margin: 0; padding: 12px; font-family: system-ui, sans-serif; }
+          .fixed-box { width: 380px; border: 1px solid #d4d4d8; padding: 12px; }
+        </style></head>
+        <body>
+          <div class="fixed-box">Too wide for 320px reflow viewport.</div>
         </body></html>`,
     },
 ];

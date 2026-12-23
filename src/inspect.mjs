@@ -1325,7 +1325,9 @@ export async function inspectPageState(page) {
             }
             pillsByParent.get(parent).push(element);
         }
+        let pillCount = 0;
         for (const [parent, pills] of pillsByParent.entries()) {
+            pillCount += pills.length;
             if (pills.length >= 5) {
                 warnings.push({
                     kind: "badge-pill-sprawl",
@@ -1864,8 +1866,23 @@ export async function inspectPageState(page) {
         const enrichedFindings = findings.slice(0, 30).map((entry) => enrichWithLocation(entry));
         const enrichedWarnings = warnings.slice(0, 20).map((entry) => enrichWithLocation(entry));
 
+        const buttonCount = interactive.filter((element) => element.matches('button, [role="button"], [role="tab"]')).length;
+        const linkCount = interactive.filter((element) => element.matches("a[href]")).length;
+        const textWords = (document.body?.innerText || "").trim().split(/\s+/).filter(Boolean).length;
+        const metrics = {
+            interactiveCount: interactive.length,
+            buttonCount,
+            linkCount,
+            pillCount,
+            chromeHeightPx: Math.round(coveredHeight),
+            chromeRatio: Number(chromeRatio.toFixed(4)),
+            domElements: allElements.length,
+            textWords,
+        };
+
         return {
             interactiveCount: interactive.length,
+            metrics,
             findings: enrichedFindings,
             findingsTotal: findings.length,
             warnings: enrichedWarnings,

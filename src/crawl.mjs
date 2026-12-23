@@ -1,4 +1,5 @@
 import { DANGEROUS_LABEL_PATTERN } from "./constants.mjs";
+import { checkModalFocusTrap } from "./focus.mjs";
 
 export function fingerprintsDiffer(before, after) {
     return (
@@ -6,8 +7,104 @@ export function fingerprintsDiffer(before, after) {
         before.childCount !== after.childCount ||
         before.textLength !== after.textLength ||
         before.ariaStates !== after.ariaStates ||
-        before.activeClasses !== after.activeClasses
+        before.activeClasses !== after.activeClasses ||
+        before.triggerGroupSignature !== after.triggerGroupSignature ||
+        before.formValues !== after.formValues ||
+        before.canvasHash !== after.canvasHash
     );
+}
+
+export async function detectStaticCanvases(page) {
+    const initial = await page.evaluate(() => {
+        const canvases = [...document.querySelectorAll("canvas")];
+        if (canvases.length === 0) {
+            return null;
+        }
+        const entries = [];
+        canvases.forEach((canvas, index) => {
+            if (canvas.closest('[hidden], [hidden="until-found"], [aria-hidden="true"]')) {
+                return;
+            }
+            const style = getComputedStyle(canvas);
+            if (style.display === "none" || style.visibility === "hidden" || parseFloat(style.opacity) === 0) {
+                return;
+            }
+            const rect = canvas.getBoundingClientRect();
+            if (rect.width < 32 || rect.height < 32) {
+                return;
+            }
+            let hash = "";
+            try {
+                const probe = document.createElement("canvas");
+                probe.width = 16;
+                probe.height = 16;
+                const context = probe.getContext("2d");
+                if (!context) {
+                    return;
+                }
+                context.drawImage(canvas, 0, 0, 16, 16);
+                const data = context.getImageData(0, 0, 16, 16).data;
+                let value = 2166136261;
+                for (let offset = 0; offset < data.length; offset += 4) {
+                    value ^= data[offset];
+                    value = Math.imul(value, 16777619);
+                    value ^= data[offset + 1];
+                    value = Math.imul(value, 16777619);
+                    value ^= data[offset + 2];
+                    value = Math.imul(value, 16777619);
+                    value ^= data[offset + 3];
+                    value = Math.imul(value, 16777619);
+                }
+                hash = (value >>> 0).toString(16);
+            } catch {
+                return;
+            }
+            entries.push({ index, hash });
+        });
+        return entries;
+    });
+    if (!initial || initial.length === 0) {
+        return [];
+    }
+    return page.evaluate(async (beforeEntries) => {
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const canvases = [...document.querySelectorAll("canvas")];
+        const staticIndices = [];
+        for (const entry of beforeEntries) {
+            const canvas = canvases[entry.index];
+            if (!canvas) {
+                continue;
+            }
+            try {
+                const probe = document.createElement("canvas");
+                probe.width = 16;
+                probe.height = 16;
+                const context = probe.getContext("2d");
+                if (!context) {
+                    continue;
+                }
+                context.drawImage(canvas, 0, 0, 16, 16);
+                const data = context.getImageData(0, 0, 16, 16).data;
+                let value = 2166136261;
+                for (let offset = 0; offset < data.length; offset += 4) {
+                    value ^= data[offset];
+                    value = Math.imul(value, 16777619);
+                    value ^= data[offset + 1];
+                    value = Math.imul(value, 16777619);
+                    value ^= data[offset + 2];
+                    value = Math.imul(value, 16777619);
+                    value ^= data[offset + 3];
+                    value = Math.imul(value, 16777619);
+                }
+                if ((value >>> 0).toString(16) === entry.hash) {
+                    staticIndices.push(entry.index);
+                }
+            } catch {
+                // ignore tainted canvas
+            }
+        }
+        return staticIndices;
+    }, initial);
 }
 
 export async function collectCrawlCandidates(page, maxStates) {
@@ -46,6 +143,13 @@ export async function collectCrawlCandidates(page, maxStates) {
                 ) {
                     continue;
                 }
+                if (
+                    element.getAttribute("aria-checked") === "true" &&
+                    element.getAttribute("role") === "radio" &&
+                    element.parentElement?.querySelector('[role="radio"][aria-checked="false"]')
+                ) {
+                    continue;
+                }
                 seenLabels.add(label);
                 const probeId = `probe-${candidates.length}`;
                 element.setAttribute("data-loupe-id", probeId);
@@ -60,9 +164,91 @@ export async function collectCrawlCandidates(page, maxStates) {
     );
 }
 
-export async function capturePreClickSnapshot(page, probeId) {
-    return page.evaluate((id) => {
+export async function capturePreClickSnapshot(page, probeId, staticCanvasIndices = []) {
+    return page.evaluate(({ id, canvasIndices }) => {
+        const serializeElementState = (element) => {
+            if (!element) {
+                return "";
+            }
+            const attrs = [];
+            for (const attr of element.attributes) {
+                if (attr.name.startsWith("data-loupe-")) {
+                    continue;
+                }
+                if (attr.name.startsWith("data-") || attr.name.startsWith("aria-")) {
+                    attrs.push(`${attr.name}=${attr.value}`);
+                }
+            }
+            attrs.sort();
+            const classText = typeof element.className === "string"
+                ? element.className.trim().replace(/\s+/g, " ")
+                : String(element.className?.baseVal || "").trim();
+            const inlineStyle = element.style?.cssText || "";
+            return `${element.tagName}:${classText}|${attrs.join(",")}|${inlineStyle}`;
+        };
+        const buildTriggerGroupSignature = (trigger) => {
+            if (!trigger) {
+                return "";
+            }
+            const parent = trigger.parentElement;
+            if (!parent) {
+                return serializeElementState(trigger);
+            }
+            const peers = [...parent.children]
+                .filter((child) => child.matches('button, a, [role="tab"], [role="button"], [role="radio"], [role="option"], summary'))
+                .slice(0, 16);
+            if (!peers.includes(trigger)) {
+                peers.unshift(trigger);
+            }
+            return peers.map(serializeElementState).join(";;");
+        };
+        const readFormValues = () =>
+            [...document.querySelectorAll('input:not([type="hidden"]), select, textarea')]
+                .slice(0, 40)
+                .map((control) => `${control.tagName}:${control.type || ""}:${control.checked ? "1" : "0"}:${control.selectedIndex ?? ""}:${control.value || ""}`)
+                .join("|");
+        const hashStaticCanvases = (indices) => {
+            if (!Array.isArray(indices) || indices.length === 0) {
+                return "";
+            }
+            const canvases = [...document.querySelectorAll("canvas")];
+            const hashes = [];
+            for (const index of indices) {
+                const canvas = canvases[index];
+                if (!canvas) {
+                    continue;
+                }
+                try {
+                    const probe = document.createElement("canvas");
+                    probe.width = 16;
+                    probe.height = 16;
+                    const context = probe.getContext("2d");
+                    if (!context) {
+                        continue;
+                    }
+                    context.drawImage(canvas, 0, 0, 16, 16);
+                    const data = context.getImageData(0, 0, 16, 16).data;
+                    let value = 2166136261;
+                    for (let offset = 0; offset < data.length; offset += 4) {
+                        value ^= data[offset];
+                        value = Math.imul(value, 16777619);
+                        value ^= data[offset + 1];
+                        value = Math.imul(value, 16777619);
+                        value ^= data[offset + 2];
+                        value = Math.imul(value, 16777619);
+                        value ^= data[offset + 3];
+                        value = Math.imul(value, 16777619);
+                    }
+                    hashes.push(`${index}:${(value >>> 0).toString(16)}`);
+                } catch {
+                    // ignore tainted canvas
+                }
+            }
+            return hashes.join(",");
+        };
+
         const body = document.body;
+        const trigger = document.querySelector(`[data-loupe-id="${id}"]`);
         const ariaStates = [...document.querySelectorAll("[aria-selected], [aria-pressed], [aria-expanded], [open], [data-state]")]
             .slice(0, 120)
             .map((element) => `${element.tagName}:${element.getAttribute("aria-selected") || ""}:${element.getAttribute("aria-pressed") || ""}:${element.getAttribute("aria-expanded") || ""}:${element.hasAttribute("open")}:${element.getAttribute("data-state") || ""}`)
@@ -77,6 +263,9 @@ export async function capturePreClickSnapshot(page, probeId) {
             textLength: body ? (body.innerText || "").length : 0,
             ariaStates,
             activeClasses,
+            triggerGroupSignature: buildTriggerGroupSignature(trigger),
+            formValues: readFormValues(),
+            canvasHash: hashStaticCanvases(canvasIndices),
         };
 
         const viewportWidth = window.innerWidth;
@@ -114,7 +303,6 @@ export async function capturePreClickSnapshot(page, probeId) {
             }
         }
 
-        const trigger = document.querySelector(`[data-loupe-id="${id}"]`);
         const expandedBefore = trigger ? trigger.getAttribute("aria-expanded") : null;
         let siblingOffsets = null;
         if (trigger && (trigger.tagName === "SUMMARY" || trigger.hasAttribute("aria-expanded"))) {
@@ -155,12 +343,94 @@ export async function capturePreClickSnapshot(page, probeId) {
             floatingCountBefore: floatingCount,
             expandedBefore,
         };
-    }, probeId);
+    }, { id: probeId, canvasIndices: staticCanvasIndices });
 }
 
-export async function capturePostClickSnapshot(page, probeId, siblingOffsetsBefore) {
-    return page.evaluate(({ id, entries }) => {
+export async function capturePostClickSnapshot(page, probeId, siblingOffsetsBefore, staticCanvasIndices = []) {
+    return page.evaluate(({ id, entries, canvasIndices }) => {
+        const serializeElementState = (element) => {
+            if (!element) {
+                return "";
+            }
+            const attrs = [];
+            for (const attr of element.attributes) {
+                if (attr.name.startsWith("data-loupe-")) {
+                    continue;
+                }
+                if (attr.name.startsWith("data-") || attr.name.startsWith("aria-")) {
+                    attrs.push(`${attr.name}=${attr.value}`);
+                }
+            }
+            attrs.sort();
+            const classText = typeof element.className === "string"
+                ? element.className.trim().replace(/\s+/g, " ")
+                : String(element.className?.baseVal || "").trim();
+            const inlineStyle = element.style?.cssText || "";
+            return `${element.tagName}:${classText}|${attrs.join(",")}|${inlineStyle}`;
+        };
+        const buildTriggerGroupSignature = (trigger) => {
+            if (!trigger) {
+                return "";
+            }
+            const parent = trigger.parentElement;
+            if (!parent) {
+                return serializeElementState(trigger);
+            }
+            const peers = [...parent.children]
+                .filter((child) => child.matches('button, a, [role="tab"], [role="button"], [role="radio"], [role="option"], summary'))
+                .slice(0, 16);
+            if (!peers.includes(trigger)) {
+                peers.unshift(trigger);
+            }
+            return peers.map(serializeElementState).join(";;");
+        };
+        const readFormValues = () =>
+            [...document.querySelectorAll('input:not([type="hidden"]), select, textarea')]
+                .slice(0, 40)
+                .map((control) => `${control.tagName}:${control.type || ""}:${control.checked ? "1" : "0"}:${control.selectedIndex ?? ""}:${control.value || ""}`)
+                .join("|");
+        const hashStaticCanvases = (indices) => {
+            if (!Array.isArray(indices) || indices.length === 0) {
+                return "";
+            }
+            const canvases = [...document.querySelectorAll("canvas")];
+            const hashes = [];
+            for (const index of indices) {
+                const canvas = canvases[index];
+                if (!canvas) {
+                    continue;
+                }
+                try {
+                    const probe = document.createElement("canvas");
+                    probe.width = 16;
+                    probe.height = 16;
+                    const context = probe.getContext("2d");
+                    if (!context) {
+                        continue;
+                    }
+                    context.drawImage(canvas, 0, 0, 16, 16);
+                    const data = context.getImageData(0, 0, 16, 16).data;
+                    let value = 2166136261;
+                    for (let offset = 0; offset < data.length; offset += 4) {
+                        value ^= data[offset];
+                        value = Math.imul(value, 16777619);
+                        value ^= data[offset + 1];
+                        value = Math.imul(value, 16777619);
+                        value ^= data[offset + 2];
+                        value = Math.imul(value, 16777619);
+                        value ^= data[offset + 3];
+                        value = Math.imul(value, 16777619);
+                    }
+                    hashes.push(`${index}:${(value >>> 0).toString(16)}`);
+                } catch {
+                    // ignore tainted canvas
+                }
+            }
+            return hashes.join(",");
+        };
+
         const body = document.body;
+        const trigger = document.querySelector(`[data-loupe-id="${id}"]`);
         const ariaStates = [...document.querySelectorAll("[aria-selected], [aria-pressed], [aria-expanded], [open], [data-state]")]
             .slice(0, 120)
             .map((element) => `${element.tagName}:${element.getAttribute("aria-selected") || ""}:${element.getAttribute("aria-pressed") || ""}:${element.getAttribute("aria-expanded") || ""}:${element.hasAttribute("open")}:${element.getAttribute("data-state") || ""}`)
@@ -175,6 +445,9 @@ export async function capturePostClickSnapshot(page, probeId, siblingOffsetsBefo
             textLength: body ? (body.innerText || "").length : 0,
             ariaStates,
             activeClasses,
+            triggerGroupSignature: buildTriggerGroupSignature(trigger),
+            formValues: readFormValues(),
+            canvasHash: hashStaticCanvases(canvasIndices),
         };
 
         const viewportWidth = window.innerWidth;
@@ -218,7 +491,6 @@ export async function capturePostClickSnapshot(page, probeId, siblingOffsetsBefo
             }
         }
 
-        const trigger = document.querySelector(`[data-loupe-id="${id}"]`);
         const triggerAfter = trigger
             ? {
                   expanded: trigger.getAttribute("aria-expanded"),
@@ -250,7 +522,7 @@ export async function capturePostClickSnapshot(page, probeId, siblingOffsetsBefo
         }
 
         return { fingerprint, shiftIssues, hasModalNow, floatingAfter, triggerAfter };
-    }, { id: probeId, entries: siblingOffsetsBefore });
+    }, { id: probeId, entries: siblingOffsetsBefore, canvasIndices: staticCanvasIndices });
 }
 
 export async function readOverlayStatus(page, probeId) {
@@ -364,10 +636,18 @@ export async function checkOverlayDismissal(page, probeId, triggerLabel, beforeS
             floatingAfter.length > beforeState.floatingCountBefore);
 
     if (!openedModal && !openedPopover) {
-        return { issues: [], stuckBoxes: [], cleanupMode: "none" };
+        return {
+            issues: [],
+            dismissIssues: [],
+            stuckBoxes: [],
+            focusTrapFindings: [],
+            focusTrapBoxes: [],
+            cleanupMode: "none",
+        };
     }
 
     if (openedModal) {
+        const trapResult = await checkModalFocusTrap(page, triggerLabel);
         await page.keyboard.press("Escape");
         const modalCheck = await pollUntilClosed(
             page,
@@ -379,13 +659,24 @@ export async function checkOverlayDismissal(page, probeId, triggerLabel, beforeS
             350
         );
         if (modalCheck.open) {
+            const dismissIssues = [`Dialog opened by "${triggerLabel}" stayed open after pressing Escape`];
             return {
-                issues: [`Dialog opened by "${triggerLabel}" stayed open after pressing Escape`],
+                issues: dismissIssues,
+                dismissIssues,
                 stuckBoxes: toStuckHighlightBoxes(modalCheck.surfaces),
+                focusTrapFindings: trapResult.findings,
+                focusTrapBoxes: trapResult.boxes,
                 cleanupMode: "modal",
             };
         }
-        return { issues: [], stuckBoxes: [], cleanupMode: "none" };
+        return {
+            issues: [],
+            dismissIssues: [],
+            stuckBoxes: [],
+            focusTrapFindings: trapResult.findings,
+            focusTrapBoxes: trapResult.boxes,
+            cleanupMode: "none",
+        };
     }
 
     const safePoint = await findSafeOutsidePoint(page, probeId, floatingAfter);
@@ -404,7 +695,14 @@ export async function checkOverlayDismissal(page, probeId, triggerLabel, beforeS
     );
 
     if (!clickCheck.open) {
-        return { issues: [], stuckBoxes: [], cleanupMode: "none" };
+        return {
+            issues: [],
+            dismissIssues: [],
+            stuckBoxes: [],
+            focusTrapFindings: [],
+            focusTrapBoxes: [],
+            cleanupMode: "none",
+        };
     }
 
     await page.keyboard.press("Escape");
@@ -422,16 +720,24 @@ export async function checkOverlayDismissal(page, probeId, triggerLabel, beforeS
     );
 
     if (escapeCheck.open) {
+        const dismissIssues = [`Popover opened by "${triggerLabel}" stayed open after clicking outside and pressing Escape`];
         return {
-            issues: [`Popover opened by "${triggerLabel}" stayed open after clicking outside and pressing Escape`],
+            issues: dismissIssues,
+            dismissIssues,
             stuckBoxes: toStuckHighlightBoxes(escapeCheck.surfaces),
+            focusTrapFindings: [],
+            focusTrapBoxes: [],
             cleanupMode: "popover-toggle",
         };
     }
 
+    const dismissIssues = [`Popover opened by "${triggerLabel}" stayed open after clicking outside`];
     return {
-        issues: [`Popover opened by "${triggerLabel}" stayed open after clicking outside`],
+        issues: dismissIssues,
+        dismissIssues,
         stuckBoxes: toStuckHighlightBoxes(clickCheck.surfaces),
+        focusTrapFindings: [],
+        focusTrapBoxes: [],
         cleanupMode: "none",
     };
 }

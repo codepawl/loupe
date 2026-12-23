@@ -1,0 +1,355 @@
+const MAX_FOCUS_WARNINGS = 3;
+
+export async function checkFocusVisibility(page, maxSamples = 6) {
+    if (maxSamples <= 0) {
+        return [];
+    }
+    const warnings = [];
+    const seen = new Set();
+
+    try {
+        await page.evaluate(() => {
+            if (document.activeElement && typeof document.activeElement.blur === "function") {
+                document.activeElement.blur();
+            }
+        }).catch(() => {});
+
+        const maxPresses = maxSamples + 4;
+        let sampledCount = 0;
+
+        for (let press = 0; press < maxPresses && sampledCount < maxSamples && warnings.length < MAX_FOCUS_WARNINGS; press += 1) {
+            await page.keyboard.press("Tab");
+            const probe = await page.evaluate(async () => {
+                const active = document.activeElement;
+                if (!active || active === document.body || active === document.documentElement) {
+                    return { skip: true, reason: "body" };
+                }
+                if (active.matches('.skip-link, .sr-only, .visually-hidden, [class*="skip-link"], [class*="sr-only"]')) {
+                    return { skip: true, reason: "sr-only" };
+                }
+                const rect = active.getBoundingClientRect();
+                if (rect.width <= 1 || rect.height <= 1) {
+                    return { skip: true, reason: "hidden" };
+                }
+                const styleCheck = getComputedStyle(active);
+                if (styleCheck.display === "none" || styleCheck.visibility === "hidden" || parseFloat(styleCheck.opacity) === 0) {
+                    return { skip: true, reason: "invisible" };
+                }
+                if (active.matches("input, textarea, select") && styleCheck.outlineStyle !== "none") {
+                    return { skip: false, ok: true };
+                }
+
+                const buildKey = (element) => {
+                    const idPart = element.id ? `#${element.id}` : "";
+                    const classPart = [...element.classList].slice(0, 2).join(".");
+                    const label = (element.getAttribute("aria-label") || element.textContent || "").trim().replace(/\s+/g, " ").slice(0, 40);
+                    return `${element.tagName.toLowerCase()}${idPart}${classPart ? "." + classPart : ""}${label ? ` "${label}"` : ""}`;
+                };
+
+                const buildSelector = (element) => {
+                    const escapeIdent = (value) => (typeof CSS !== "undefined" && CSS.escape ? CSS.escape(value) : value.replace(/[^a-zA-Z0-9_-]/g, "\\$&"));
+                    const parts = [];
+                    let current = element;
+                    for (let depth = 0; current && current.nodeType === 1 && current !== document.body && depth < 4; depth += 1) {
+                        if (current.id) {
+                            parts.unshift(`#${escapeIdent(current.id)}`);
+                            break;
+                        }
+                        const tag = current.tagName.toLowerCase();
+                        const classes = [...current.classList]
+                            .filter((name) => name && !name.includes(":") && !name.includes("/"))
+                            .slice(0, 2)
+                            .map(escapeIdent);
+                        let segment = tag + (classes.length > 0 ? `.${classes.join(".")}` : "");
+                        const ariaLabel = (current.getAttribute("aria-label") || "").trim();
+                        if (depth === 0 && ariaLabel && ariaLabel.length <= 32) {
+                            segment += `[aria-label="${ariaLabel.replace(/"/g, '\\"')}"]`;
+                        } else if (current.parentElement) {
+                            const sameTagSiblings = [...current.parentElement.children].filter((sibling) => sibling.tagName === current.tagName);
+                            if (sameTagSiblings.length > 1) {
+                                segment += `:nth-of-type(${sameTagSiblings.indexOf(current) + 1})`;
+                            }
+                        }
+                        parts.unshift(segment);
+                        if (current.matches("header, nav, main, aside, footer, section, article, form") && depth > 0) {
+                            break;
+                        }
+                        current = current.parentElement;
+                    }
+                    return parts.join(" > ");
+                };
+
+                const pickProps = (style) => ({
+                    outlineStyle: style.outlineStyle,
+                    outlineWidth: style.outlineWidth,
+                    outlineColor: style.outlineColor,
+                    boxShadow: style.boxShadow,
+                    borderTopColor: style.borderTopColor,
+                    borderRightColor: style.borderRightColor,
+                    borderBottomColor: style.borderBottomColor,
+                    borderLeftColor: style.borderLeftColor,
+                    borderTopWidth: style.borderTopWidth,
+                    borderRightWidth: style.borderRightWidth,
+                    borderBottomWidth: style.borderBottomWidth,
+                    borderLeftWidth: style.borderLeftWidth,
+                    backgroundColor: style.backgroundColor,
+                    color: style.color,
+                    textDecorationLine: style.textDecorationLine,
+                    opacity: style.opacity,
+                    transform: style.transform,
+                });
+
+                const pickPseudo = (element, pseudo) => {
+                    const style = getComputedStyle(element, pseudo);
+                    return {
+                        content: style.content,
+                        opacity: style.opacity,
+                        backgroundColor: style.backgroundColor,
+                        borderColor: style.borderTopColor,
+                        boxShadow: style.boxShadow,
+                        outlineStyle: style.outlineStyle,
+                        outlineWidth: style.outlineWidth,
+                        transform: style.transform,
+                    };
+                };
+
+                const snapshotAll = (element) => ({
+                    self: pickProps(getComputedStyle(element)),
+                    before: pickPseudo(element, "::before"),
+                    after: pickPseudo(element, "::after"),
+                    parent: element.parentElement ? pickProps(getComputedStyle(element.parentElement)) : null,
+                    child: element.firstElementChild ? pickProps(getComputedStyle(element.firstElementChild)) : null,
+                });
+
+                const isClearColor = (color) =>
+                    !color || color === "transparent" || /(,\s*0\)|\/\s*0\))$/.test(color);
+
+                const isOutlineSuppressed = (style) =>
+                    style.outlineStyle === "none" ||
+                    (parseFloat(style.outlineWidth) || 0) <= 0 ||
+                    isClearColor(style.outlineColor);
+
+                const hasTransition = (element) => {
+                    const durations = (getComputedStyle(element).transitionDuration || "0s")
+                        .split(",")
+                        .map((part) => parseFloat(part) || 0);
+                    return durations.some((duration) => duration > 0);
+                };
+
+                let focusedSnapshot = snapshotAll(active);
+                if (isOutlineSuppressed(focusedSnapshot.self) && hasTransition(active)) {
+                    await new Promise((resolve) => setTimeout(resolve, 30));
+                    focusedSnapshot = snapshotAll(active);
+                }
+
+                const outlineSuppressed = isOutlineSuppressed(focusedSnapshot.self);
+                if (!outlineSuppressed) {
+                    return {
+                        skip: false,
+                        element: buildKey(active),
+                        ok: true,
+                    };
+                }
+
+                const scrollX = window.scrollX;
+                const scrollY = window.scrollY;
+                active.blur();
+                const unfocusedSnapshot = snapshotAll(active);
+                active.focus({ preventScroll: true });
+                if (window.scrollX !== scrollX || window.scrollY !== scrollY) {
+                    window.scrollTo(scrollX, scrollY);
+                }
+
+                const changed = JSON.stringify(focusedSnapshot) !== JSON.stringify(unfocusedSnapshot);
+                return {
+                    skip: false,
+                    element: buildKey(active),
+                    selector: buildSelector(active),
+                    box: {
+                        left: Math.round(rect.left),
+                        top: Math.round(rect.top),
+                        width: Math.round(rect.width),
+                        height: Math.round(rect.height),
+                    },
+                    ok: changed,
+                    outlineStyle: focusedSnapshot.self.outlineStyle,
+                    outlineWidth: focusedSnapshot.self.outlineWidth,
+                };
+            });
+
+            if (probe.skip) {
+                continue;
+            }
+            if (probe.element && seen.has(probe.element)) {
+                continue;
+            }
+            if (probe.element) {
+                seen.add(probe.element);
+            }
+            sampledCount += 1;
+            if (!probe.ok) {
+                warnings.push({
+                    kind: "focus-visible",
+                    element: probe.element,
+                    selector: probe.selector,
+                    box: probe.box,
+                    message: `No visible focus indicator on ${probe.element} when tabbed (outline: ${probe.outlineStyle} ${probe.outlineWidth}, no visual style change)`,
+                });
+            }
+        }
+    } finally {
+        await page.evaluate(() => {
+            if (document.activeElement && typeof document.activeElement.blur === "function") {
+                document.activeElement.blur();
+            }
+            window.scrollTo(0, 0);
+        }).catch(() => {});
+    }
+
+    return warnings;
+}
+
+export async function checkModalFocusTrap(page, triggerLabel) {
+    const setup = await page.evaluate(() => {
+        const isVisible = (element) => {
+            if (!element || element.nodeType !== 1) {
+                return false;
+            }
+            if (element.closest('[hidden], [hidden="until-found"], [aria-hidden="true"]')) {
+                return false;
+            }
+            const style = getComputedStyle(element);
+            if (style.display === "none" || style.visibility === "hidden" || parseFloat(style.opacity) === 0) {
+                return false;
+            }
+            const rect = element.getBoundingClientRect();
+            return rect.width > 1 && rect.height > 1;
+        };
+
+        const viewportWidth = window.innerWidth;
+        const viewportHeight = window.innerHeight;
+        const hasFullscreenBackdrop = [...document.querySelectorAll("body *")].some((element) => {
+            if (!isVisible(element)) {
+                return false;
+            }
+            const style = getComputedStyle(element);
+            if (style.position !== "fixed") {
+                return false;
+            }
+            const rect = element.getBoundingClientRect();
+            return rect.width >= viewportWidth * 0.9 && rect.height >= viewportHeight * 0.9;
+        });
+
+        const modals = [...document.querySelectorAll('dialog[open], [role="dialog"], [role="alertdialog"], [aria-modal="true"]')].filter(
+            (element) => isVisible(element)
+        );
+        if (modals.length === 0) {
+            return { shouldCheck: false };
+        }
+        const modal = modals[modals.length - 1];
+        let isNativeModal = false;
+        try {
+            isNativeModal = modal.matches("dialog:modal");
+        } catch {
+            isNativeModal = false;
+        }
+        const isAriaModal = modal.getAttribute("aria-modal") === "true";
+        const isTrueModal = isNativeModal || isAriaModal || hasFullscreenBackdrop;
+        if (!isTrueModal) {
+            return { shouldCheck: false };
+        }
+
+        const focusableSelector = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+        const allFocusable = [...document.querySelectorAll(focusableSelector)].filter((element) => {
+            if (!isVisible(element)) {
+                return false;
+            }
+            if (element.tabIndex < 0) {
+                return false;
+            }
+            return true;
+        });
+        const inside = allFocusable.filter((element) => modal.contains(element));
+        const outside = allFocusable.filter((element) => !modal.contains(element));
+        if (inside.length === 0 || outside.length === 0) {
+            return { shouldCheck: false };
+        }
+
+        const rect = modal.getBoundingClientRect();
+        const modalId = `loupe-modal-${Date.now()}`;
+        modal.setAttribute("data-loupe-modal", modalId);
+
+        const buildSelector = (element) => {
+            const escapeIdent = (value) => (typeof CSS !== "undefined" && CSS.escape ? CSS.escape(value) : value.replace(/[^a-zA-Z0-9_-]/g, "\\$&"));
+            if (element.id) {
+                return `#${escapeIdent(element.id)}`;
+            }
+            const classes = [...element.classList].filter((name) => name && !name.includes(":") && !name.includes("/")).slice(0, 2).map(escapeIdent);
+            return element.tagName.toLowerCase() + (classes.length > 0 ? `.${classes.join(".")}` : "");
+        };
+
+        return {
+            shouldCheck: true,
+            modalId,
+            insideCount: inside.length,
+            isNativeModal,
+            selector: buildSelector(modal),
+            box: {
+                left: Math.round(rect.left),
+                top: Math.round(rect.top),
+                width: Math.round(rect.width),
+                height: Math.round(rect.height),
+            },
+        };
+    });
+
+    if (!setup.shouldCheck) {
+        return { findings: [], boxes: [] };
+    }
+
+    const findings = [];
+    const boxes = [];
+    try {
+        if (setup.isNativeModal) {
+            return { findings: [], boxes: [] };
+        }
+        const tabLimit = Math.min(setup.insideCount + 2, 12);
+        for (let step = 0; step < tabLimit; step += 1) {
+            await page.keyboard.press("Tab");
+            const escaped = await page.evaluate((modalId) => {
+                const modal = document.querySelector(`[data-loupe-modal="${modalId}"]`);
+                const active = document.activeElement;
+                if (!modal || !active || active === document.body || active === document.documentElement) {
+                    return null;
+                }
+                if (modal.contains(active)) {
+                    return null;
+                }
+                const idPart = active.id ? `#${active.id}` : "";
+                const classPart = [...active.classList].slice(0, 2).join(".");
+                const label = (active.getAttribute("aria-label") || active.textContent || "").trim().replace(/\s+/g, " ").slice(0, 40);
+                return `${active.tagName.toLowerCase()}${idPart}${classPart ? "." + classPart : ""}${label ? ` "${label}"` : ""}`;
+            }, setup.modalId);
+            if (escaped) {
+                findings.push({
+                    kind: "focus-trap",
+                    element: setup.selector,
+                    selector: setup.selector,
+                    box: setup.box,
+                    message: `Tab focus escaped modal opened by "${triggerLabel}" to ${escaped}`,
+                });
+                boxes.push({ label: "FOCUS-TRAP", ...setup.box });
+                break;
+            }
+        }
+    } finally {
+        await page.evaluate((modalId) => {
+            const modal = document.querySelector(`[data-loupe-modal="${modalId}"]`);
+            if (modal) {
+                modal.removeAttribute("data-loupe-modal");
+            }
+        }, setup.modalId).catch(() => {});
+    }
+
+    return { findings, boxes };
+}
