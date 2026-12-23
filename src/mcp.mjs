@@ -4,6 +4,13 @@ import readline from "node:readline";
 import { getDaemonStatus, runViaDaemon, startDaemon, stopDaemon } from "./daemon.mjs";
 import { runProbe } from "./probe.mjs";
 import { formatAgentSummary, formatSummary } from "./report.mjs";
+import {
+    addTasteEntry,
+    buildVariantReviewHtml,
+    initTasteBank,
+    listTasteBank,
+    queryTasteBank,
+} from "./taste.mjs";
 
 const PACKAGE_VERSION = JSON.parse(
     fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")
@@ -30,6 +37,14 @@ const PROBE_UI_SCHEMA = {
         ignoreUrls: { type: "array", items: { type: "string" }, description: "URL substrings or wildcards to ignore." },
         screenshotsDirectory: { type: "string", description: "Optional folder for overview and cropped PNGs." },
         noScreenshots: { type: "boolean", description: "Skip saving failure screenshots." },
+        proofDir: { type: "string", description: "Optional folder to capture a clean HiDPI Proof Pack (crops, state strip, grid, proof-sheet, review.html)." },
+        themes: {
+            type: "array",
+            items: { type: "string", enum: ["light", "dark"] },
+            description: "Themes to capture when proofDir is set.",
+        },
+        dpr: { type: "number", minimum: 1, maximum: 3, description: "Device pixel ratio (proofDir defaults to 2)." },
+        beforePath: { type: "string", description: "Previous image or proof directory to generate diff-pair.png." },
         saveBaselinePath: { type: "string", description: "Save JSON result as a baseline file." },
         format: { type: "string", enum: ["agent", "text", "json"], default: "agent" },
         useDaemon: { type: "boolean", default: true, description: "Reuse warm Chromium daemon when true." },
@@ -68,11 +83,31 @@ const DAEMON_SCHEMA = {
     },
 };
 
+const TASTE_BANK_SCHEMA = {
+    type: "object",
+    required: ["action"],
+    properties: {
+        action: { type: "string", enum: ["init", "add", "query", "list", "review"] },
+        bankDir: { type: "string", description: "Optional override for the taste bank directory." },
+        winPath: { type: "string", description: "Winning screenshot path (for add)." },
+        losePath: { type: "string", description: "Optional losing screenshot path (for add)." },
+        note: { type: "string", description: "Short rationale for why the winner was chosen (for add)." },
+        archetype: { type: "string", description: "UI archetype such as gallery, dashboard, docs, or tool." },
+        scope: { type: "string", description: "Taste scope such as general or a project name." },
+        tags: { type: "array", items: { type: "string" } },
+        limit: { type: "integer", minimum: 1 },
+        variants: { type: "array", items: { type: "string" }, description: "Variant image paths (for review)." },
+        labels: { type: "array", items: { type: "string" }, description: "Optional labels matching variants." },
+        outPath: { type: "string", description: "Output HTML path (for review)." },
+        title: { type: "string", description: "Title for variant review HTML." },
+    },
+};
+
 const TOOL_DEFINITIONS = [
     {
         name: "probe_ui",
         description:
-            "Inspect a rendered web page (URL or local HTML file) for layout overlaps, wrapping, contrast, bloat, focus issues, broken media, and dead controls.",
+            "Inspect a rendered web page (URL or local HTML file) for layout overlaps, wrapping, contrast, bloat, focus issues, broken media, and dead controls. Supports proofDir for clean HiDPI visual proof packs.",
         inputSchema: PROBE_UI_SCHEMA,
     },
     {
@@ -80,6 +115,12 @@ const TOOL_DEFINITIONS = [
         description:
             "Probe a rendered page and compare against a saved loupe JSON baseline to catch new findings or UI bloat (chrome height, button count, pill count).",
         inputSchema: DIFF_BASELINE_SCHEMA,
+    },
+    {
+        name: "taste_bank",
+        description:
+            "Initialize, record, query, list, or build full-size instant-flip variant review HTML for visual taste anchors.",
+        inputSchema: TASTE_BANK_SCHEMA,
     },
     {
         name: "loupe_daemon",
@@ -138,6 +179,18 @@ function buildProbePayload(args, cwd) {
     if (args.noScreenshots !== undefined) {
         payload.noScreenshots = Boolean(args.noScreenshots);
     }
+    if (args.proofDir) {
+        payload.proofDirectory = path.resolve(cwd, String(args.proofDir));
+    }
+    if (args.themes !== undefined) {
+        payload.themes = args.themes;
+    }
+    if (args.dpr !== undefined) {
+        payload.dpr = args.dpr;
+    }
+    if (args.beforePath) {
+        payload.beforePath = path.resolve(cwd, String(args.beforePath));
+    }
     if (args.saveBaselinePath) {
         payload.saveBaselinePath = path.resolve(cwd, String(args.saveBaselinePath));
     }
@@ -178,6 +231,46 @@ export function createMcpHandler({
                 return { content: [{ type: "text", text: JSON.stringify(status) }], isError: false };
             }
             throw new Error(`Invalid daemon action "${action}". Use status, start, or stop.`);
+        }
+
+        if (name === "taste_bank") {
+            const action = args.action;
+            const resolvedBank = args.bankDir ? path.resolve(cwd, String(args.bankDir)) : "";
+            let result;
+            if (action === "init") {
+                result = initTasteBank(resolvedBank);
+            } else if (action === "add") {
+                result = addTasteEntry({
+                    bankDir: resolvedBank,
+                    winPath: args.winPath ? path.resolve(cwd, String(args.winPath)) : "",
+                    losePath: args.losePath ? path.resolve(cwd, String(args.losePath)) : "",
+                    note: args.note,
+                    archetype: args.archetype,
+                    scope: args.scope,
+                    tags: args.tags,
+                });
+            } else if (action === "query") {
+                result = queryTasteBank({
+                    bankDir: resolvedBank,
+                    archetype: args.archetype,
+                    scope: args.scope,
+                    limit: args.limit,
+                });
+            } else if (action === "list") {
+                result = listTasteBank(resolvedBank);
+            } else if (action === "review") {
+                result = buildVariantReviewHtml({
+                    variants: Array.isArray(args.variants)
+                        ? args.variants.map((item) => path.resolve(cwd, String(item)))
+                        : [],
+                    labels: args.labels,
+                    outPath: args.outPath ? path.resolve(cwd, String(args.outPath)) : "",
+                    title: args.title,
+                });
+            } else {
+                throw new Error(`Invalid taste_bank action "${action}". Use init, add, query, list, or review.`);
+            }
+            return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }], isError: false };
         }
 
         if (name === "probe_ui" || name === "diff_ui_baseline") {

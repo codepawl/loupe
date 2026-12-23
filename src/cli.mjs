@@ -6,6 +6,13 @@ import { getDaemonStatus, runViaDaemon, serveDaemon, startDaemon, stopDaemon } f
 import { runMcpServer } from "./mcp.mjs";
 import { runProbe, runProbeBatch } from "./probe.mjs";
 import {
+    addTasteEntry,
+    buildVariantReviewHtml,
+    initTasteBank,
+    listTasteBank,
+    queryTasteBank,
+} from "./taste.mjs";
+import {
     formatAgentBatchSummary,
     formatAgentSummary,
     formatBatchSummary,
@@ -35,6 +42,10 @@ const KNOWN_FLAGS = new Set([
     "--wait",
     "--screenshots",
     "--no-screenshots",
+    "--proof",
+    "--themes",
+    "--dpr",
+    "--before",
     "--strict-warnings",
     "--stress",
     "--baseline",
@@ -52,6 +63,7 @@ export function printUsage() {
         "  loupe <url-or-file>... [options]",
         "  loupe (--url <url> | --file <html-path>)... [options]",
         "  loupe daemon <start|status|stop>",
+        "  loupe taste <init|add|query|list|review> [options]",
         "  loupe mcp",
         "",
         "Examples:",
@@ -73,6 +85,10 @@ export function printUsage() {
         "  --wait <ms>             Extra settle delay after Smart Settle in ms (default: 0)",
         "  --screenshots <dir>     Output folder for annotated failure PNGs (+ cropped PNGs)",
         "  --no-screenshots        Skip writing failure screenshots",
+        "  --proof <dir>           Capture clean HiDPI Proof Pack (crops, state strip, grid, sheet, review.html)",
+        "  --themes <list>         Themes for --proof: light,dark (default: light,dark)",
+        "  --dpr <1-3>             Device pixel ratio for probe/proof (proof defaults to 2)",
+        "  --before <path>         Previous PNG or proof folder to render diff-pair.png",
         "  --strict-warnings       Exit with code 1 on warnings as well as findings",
         "  --stress                Expand visible UI text by 1.5x to stress wrapping and overflow",
         "  --baseline <path>       Compare against a saved loupe JSON baseline (fails on new/bloat)",
@@ -234,6 +250,37 @@ function parseArgumentsInternal(argv) {
         } else if (flag === "--no-screenshots") {
             options.noScreenshots = true;
             providedFlags.add("noScreenshots");
+        } else if (flag === "--proof") {
+            const parsed = readOptionValue(argv, index, flag, inlineValue);
+            options.proofDirectory = parsed.value;
+            providedFlags.add("proofDirectory");
+            index = parsed.nextIndex;
+        } else if (flag === "--themes") {
+            const parsed = readOptionValue(argv, index, flag, inlineValue);
+            const themes = parsed.value
+                .split(",")
+                .map((token) => token.trim().toLowerCase())
+                .filter(Boolean);
+            if (themes.length === 0 || themes.some((item) => item !== "light" && item !== "dark")) {
+                throw new Error(`Invalid value "${parsed.value}" for --themes. Expected light, dark, or light,dark.`);
+            }
+            options.themes = [...new Set(themes)];
+            providedFlags.add("themes");
+            index = parsed.nextIndex;
+        } else if (flag === "--dpr") {
+            const parsed = readOptionValue(argv, index, flag, inlineValue);
+            const dprValue = Number(parsed.value);
+            if (!Number.isFinite(dprValue) || dprValue < 1 || dprValue > 3 || parsed.value.trim() === "") {
+                throw new Error(`Invalid value "${parsed.value}" for --dpr. Expected a number between 1 and 3.`);
+            }
+            options.dpr = dprValue;
+            providedFlags.add("dpr");
+            index = parsed.nextIndex;
+        } else if (flag === "--before") {
+            const parsed = readOptionValue(argv, index, flag, inlineValue);
+            options.beforePath = parsed.value;
+            providedFlags.add("beforePath");
+            index = parsed.nextIndex;
         } else if (flag === "--strict-warnings") {
             options.strictWarnings = true;
             providedFlags.add("strictWarnings");
@@ -302,7 +349,147 @@ export function resolveCliOptions(argv, cwd = process.cwd()) {
     if (providedFlags.has("saveBaselinePath") && merged.saveBaselinePath) {
         merged.saveBaselinePath = path.resolve(cwd, merged.saveBaselinePath);
     }
+    if (providedFlags.has("proofDirectory") && merged.proofDirectory) {
+        merged.proofDirectory = path.resolve(cwd, merged.proofDirectory);
+    }
+    if (providedFlags.has("beforePath") && merged.beforePath) {
+        merged.beforePath = path.resolve(cwd, merged.beforePath);
+    }
     return merged;
+}
+
+const TASTE_FLAGS = new Set([
+    "--bank",
+    "--win",
+    "--lose",
+    "--note",
+    "--archetype",
+    "--scope",
+    "--tags",
+    "--limit",
+    "--variants",
+    "--labels",
+    "--out",
+    "--title",
+    "--json",
+]);
+
+function parseTasteFlags(args) {
+    const parsed = { asJson: false, variants: [], labels: [], tags: [] };
+    for (let index = 0; index < args.length; index += 1) {
+        const argument = args[index];
+        const { flag, inlineValue } = splitFlagAndValue(argument);
+        if (!TASTE_FLAGS.has(flag)) {
+            throw new Error(`Unknown taste argument "${argument}".`);
+        }
+        if (flag === "--json") {
+            parsed.asJson = true;
+            continue;
+        }
+        const readNext = () => {
+            if (inlineValue !== null) {
+                return inlineValue;
+            }
+            const nextValue = args[index + 1];
+            if (nextValue === undefined || TASTE_FLAGS.has(splitFlagAndValue(nextValue).flag)) {
+                throw new Error(`Missing value for ${flag}.`);
+            }
+            index += 1;
+            return nextValue;
+        };
+        const value = readNext();
+        if (flag === "--bank") parsed.bankDir = value;
+        else if (flag === "--win") parsed.winPath = value;
+        else if (flag === "--lose") parsed.losePath = value;
+        else if (flag === "--note") parsed.note = value;
+        else if (flag === "--archetype") parsed.archetype = value;
+        else if (flag === "--scope") parsed.scope = value;
+        else if (flag === "--tags") pushListTokens(parsed.tags, value);
+        else if (flag === "--limit") parsed.limit = parseNonNegativeInteger(value, flag);
+        else if (flag === "--variants") pushListTokens(parsed.variants, value);
+        else if (flag === "--labels") pushListTokens(parsed.labels, value);
+        else if (flag === "--out") parsed.outPath = value;
+        else if (flag === "--title") parsed.title = value;
+    }
+    return parsed;
+}
+
+function handleTasteCommand(subcommand, restArgs) {
+    const flags = parseTasteFlags(restArgs);
+    if (subcommand === "init") {
+        const result = initTasteBank(flags.bankDir);
+        if (flags.asJson) {
+            process.stdout.write(JSON.stringify(result, null, 2) + "\n");
+        } else {
+            process.stdout.write(`taste-bank ready: ${result.bankDir}\n`);
+        }
+        return;
+    }
+    if (subcommand === "add") {
+        const entry = addTasteEntry({
+            bankDir: flags.bankDir,
+            winPath: flags.winPath,
+            losePath: flags.losePath,
+            note: flags.note,
+            archetype: flags.archetype,
+            scope: flags.scope,
+            tags: flags.tags,
+        });
+        if (flags.asJson) {
+            process.stdout.write(JSON.stringify(entry, null, 2) + "\n");
+        } else {
+            process.stdout.write(`added ${entry.id} (${entry.scope}/${entry.archetype}): ${entry.note}\n`);
+        }
+        return;
+    }
+    if (subcommand === "query") {
+        const result = queryTasteBank({
+            bankDir: flags.bankDir,
+            archetype: flags.archetype,
+            scope: flags.scope,
+            limit: flags.limit || 3,
+        });
+        if (flags.asJson) {
+            process.stdout.write(JSON.stringify(result, null, 2) + "\n");
+            return;
+        }
+        if (result.entries.length === 0) {
+            process.stdout.write(`taste-bank empty (${result.bankDir})\n`);
+            return;
+        }
+        const lines = result.entries.map(
+            (entry) => `[${entry.id}] ${entry.scope}/${entry.archetype} | win=${entry.winPath}${entry.losePath ? ` lose=${entry.losePath}` : ""} | ${entry.note}`
+        );
+        process.stdout.write(lines.join("\n") + "\n");
+        return;
+    }
+    if (subcommand === "list") {
+        const result = listTasteBank(flags.bankDir);
+        if (flags.asJson) {
+            process.stdout.write(JSON.stringify(result, null, 2) + "\n");
+            return;
+        }
+        process.stdout.write(`taste-bank: ${result.total} entries in ${result.bankDir}\n`);
+        for (const entry of result.entries) {
+            process.stdout.write(`  - [${entry.id}] ${entry.scope}/${entry.archetype}: ${entry.note}\n`);
+        }
+        return;
+    }
+    if (subcommand === "review") {
+        const result = buildVariantReviewHtml({
+            variants: flags.variants,
+            labels: flags.labels,
+            outPath: flags.outPath,
+            title: flags.title,
+        });
+        if (flags.asJson) {
+            process.stdout.write(JSON.stringify(result, null, 2) + "\n");
+        } else {
+            process.stdout.write(`variant review ready (${result.count} variants): ${result.outPath}\n`);
+        }
+        return;
+    }
+    throw new Error(`Unknown taste subcommand "${subcommand || ""}". Use init, add, query, list, or review.`);
 }
 
 async function handleDaemonCommand(subcommand) {
@@ -358,6 +545,10 @@ export async function runCli(argv) {
     try {
         if (argv[0] === "daemon") {
             await handleDaemonCommand(argv[1]);
+            return;
+        }
+        if (argv[0] === "taste") {
+            handleTasteCommand(argv[1], argv.slice(2));
             return;
         }
         if (argv[0] === "mcp") {

@@ -1,0 +1,285 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+import test from "node:test";
+import {
+    addTasteEntry,
+    buildVariantReviewHtml,
+    createMcpHandler,
+    initTasteBank,
+    listTasteBank,
+    parseArguments,
+    queryTasteBank,
+    runProbe,
+} from "../src/index.mjs";
+
+const BIN_PATH = path.resolve(process.cwd(), "bin", "loupe.mjs");
+
+function readPngDimensions(filePath) {
+    const buffer = fs.readFileSync(filePath);
+    assert.equal(buffer.subarray(0, 8).toString("hex"), "89504e470d0a1a0a", `Expected PNG signature for ${filePath}`);
+    return {
+        width: buffer.readUInt32BE(16),
+        height: buffer.readUInt32BE(20),
+    };
+}
+
+function makeTempDir(prefix) {
+    return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+}
+
+function writeCleanFixture(directory) {
+    const htmlPath = path.join(directory, "clean.html");
+    const html = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Clean Fixture</title>
+<style>
+  :root { --bg: #ffffff; --fg: #111114; --muted: #52525b; --surface: #f4f4f5; }
+  :root.dark, [data-theme="dark"] { --bg: #111114; --fg: #f4f4f5; --muted: #a1a1aa; --surface: #1f1f23; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, sans-serif; background: var(--bg); color: var(--fg); }
+  header { display: flex; align-items: center; justify-content: space-between; padding: 16px 24px; }
+  nav { display: flex; gap: 16px; }
+  nav a { color: var(--fg); text-decoration: none; font-size: 14px; }
+  main { max-width: 960px; margin: 0 auto; padding: 64px 24px; }
+  h1 { font-size: 48px; line-height: 1.05; margin: 0 0 16px; }
+  p { font-size: 16px; line-height: 1.5; color: var(--muted); max-width: 58ch; margin: 0 0 24px; }
+  .cta { display: inline-flex; align-items: center; justify-content: center; height: 40px; padding: 0 20px; border: 0; border-radius: 999px; background: var(--fg); color: var(--bg); font-size: 14px; font-weight: 500; cursor: pointer; }
+  .cta:hover { opacity: 0.88; }
+  .cta:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
+</style>
+</head>
+<body>
+  <header>
+    <strong>Fixture</strong>
+    <nav aria-label="Main">
+      <a href="#features">Features</a>
+      <a href="#docs">Docs</a>
+    </nav>
+  </header>
+  <main>
+    <h1>Clarity over clutter</h1>
+    <p>A clean fixture page that passes deterministic geometry checks while still producing HiDPI visual proofs.</p>
+    <button type="button" class="cta" id="primary-cta">Get started</button>
+  </main>
+  <script>
+    document.getElementById("primary-cta").addEventListener("click", (event) => {
+      event.currentTarget.textContent = "Started";
+    });
+  </script>
+</body>
+</html>`;
+    fs.writeFileSync(htmlPath, html, "utf8");
+    return htmlPath;
+}
+
+test("parseArguments handles --proof, --themes, --dpr, and --before", () => {
+    const parsed = parseArguments([
+        "--url",
+        "http://127.0.0.1:5173",
+        "--proof",
+        "artifacts/proof",
+        "--themes",
+        "light,dark",
+        "--dpr",
+        "2",
+        "--before",
+        "artifacts/prev",
+    ]);
+    assert.equal(parsed.proofDirectory, "artifacts/proof");
+    assert.deepEqual(parsed.themes, ["light", "dark"]);
+    assert.equal(parsed.dpr, 2);
+    assert.equal(parsed.beforePath, "artifacts/prev");
+
+    assert.throws(() => parseArguments(["--url", "http://127.0.0.1:5173", "--themes", "neon"]), /Invalid value/);
+    assert.throws(() => parseArguments(["--url", "http://127.0.0.1:5173", "--dpr", "5"]), /Invalid value/);
+});
+
+test("runProbe captures clean HiDPI Proof Pack and before/after diff pair even when passing", async () => {
+    const tempDir = makeTempDir("loupe-proof-test-");
+    try {
+        const htmlPath = writeCleanFixture(tempDir);
+        const firstProofDir = path.join(tempDir, "proof-1");
+        const secondProofDir = path.join(tempDir, "proof-2");
+
+        const firstResult = await runProbe({
+            file: htmlPath,
+            crawl: false,
+            viewports: ["desktop", "mobile"],
+            proofDirectory: firstProofDir,
+            themes: ["light", "dark"],
+            dpr: 2,
+        });
+        assert.equal(firstResult.passed, true);
+        assert.ok(firstResult.proof);
+
+        const expectedFiles = [
+            "desktop-light.png",
+            "desktop-dark.png",
+            "mobile-light.png",
+            "crop-hero.png",
+            "crop-controls.png",
+            "states-strip.png",
+            "desktop-light-grid.png",
+            "proof-sheet.png",
+            "review.html",
+            "manifest.json",
+        ];
+        for (const filename of expectedFiles) {
+            const fullPath = path.join(firstProofDir, filename);
+            assert.equal(fs.existsSync(fullPath), true, `Missing ${filename}`);
+        }
+
+        const desktopDimensions = readPngDimensions(path.join(firstProofDir, "desktop-light.png"));
+        assert.equal(desktopDimensions.width, 2560, "desktop-light.png should be 2x DPR (1280 * 2)");
+        assert.equal(desktopDimensions.height, 1440, "desktop-light.png should be 2x DPR (720 * 2)");
+
+        const secondResult = await runProbe({
+            file: htmlPath,
+            crawl: false,
+            viewports: ["desktop", "mobile"],
+            proofDirectory: secondProofDir,
+            themes: ["light"],
+            dpr: 2,
+            beforePath: firstProofDir,
+        });
+        assert.ok(secondResult.proof.files.diffPair);
+        assert.equal(fs.existsSync(path.join(secondProofDir, "diff-pair.png")), true);
+    } finally {
+        fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+});
+
+test("taste bank API, CLI, and variant review harness round-trip cleanly with POSIX paths", () => {
+    const tempDir = makeTempDir("loupe-taste-test-");
+    try {
+        const bankDir = path.join(tempDir, "bank");
+        const winImage = path.join(tempDir, "win.png");
+        const loseImage = path.join(tempDir, "lose.png");
+        fs.writeFileSync(winImage, Buffer.from("89504e470d0a1a0a", "hex"));
+        fs.writeFileSync(loseImage, Buffer.from("89504e470d0a1a0a", "hex"));
+
+        const initResult = initTasteBank(bankDir);
+        assert.equal(initResult.created, true);
+
+        const firstEntry = addTasteEntry({
+            bankDir,
+            winPath: winImage,
+            losePath: loseImage,
+            archetype: "gallery",
+            scope: "brand",
+            note: "Better focal hierarchy",
+            tags: ["minimal", "contrast"],
+        });
+        assert.match(firstEntry.winImg, /^images\/.+-win\.png$/);
+        assert.match(firstEntry.loseImg, /^images\/.+-lose\.png$/);
+        assert.equal(fs.existsSync(firstEntry.winPath), true);
+
+        addTasteEntry({
+            bankDir,
+            winPath: winImage,
+            archetype: "dashboard",
+            scope: "general",
+            note: "Cleaner table alignment",
+        });
+
+        const ranked = queryTasteBank({ bankDir, archetype: "gallery", scope: "brand", limit: 2 });
+        assert.equal(ranked.total, 2);
+        assert.equal(ranked.entries[0].id, firstEntry.id);
+
+        const summary = listTasteBank(bankDir);
+        assert.equal(summary.total, 2);
+        assert.equal(summary.byArchetype.gallery, 1);
+
+        const reviewOut = path.join(tempDir, "variants", "review.html");
+        const review = buildVariantReviewHtml({
+            variants: [winImage, loseImage],
+            labels: ["Quiet", "Editorial"],
+            outPath: reviewOut,
+            title: "Hero test",
+        });
+        assert.equal(review.count, 2);
+        const reviewHtml = fs.readFileSync(reviewOut, "utf8");
+        assert.ok(reviewHtml.includes("Quiet"));
+        assert.ok(reviewHtml.includes("loupe taste add"));
+
+        const cliList = spawnSync(process.execPath, [BIN_PATH, "taste", "list", "--bank", bankDir, "--json"], {
+            encoding: "utf8",
+        });
+        assert.equal(cliList.status, 0, cliList.stderr);
+        assert.equal(JSON.parse(cliList.stdout).total, 2);
+    } finally {
+        fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+});
+
+test("MCP taste_bank tool and probe_ui proofDir forwarding work end-to-end", async () => {
+    const tempDir = makeTempDir("loupe-mcp-taste-");
+    try {
+        const bankDir = path.join(tempDir, "bank");
+        const winImage = path.join(tempDir, "win.png");
+        fs.writeFileSync(winImage, Buffer.from("89504e470d0a1a0a", "hex"));
+
+        let capturedPayload = null;
+        const handler = createMcpHandler({
+            cwd: tempDir,
+            runViaDaemonFn: async (payload) => {
+                capturedPayload = payload;
+                return {
+                    url: "http://127.0.0.1:4173",
+                    durationMs: 120,
+                    totalFindings: 0,
+                    totalWarnings: 0,
+                    passed: true,
+                    viewports: [],
+                    proof: { files: { proofSheet: path.join(tempDir, "proof", "proof-sheet.png") } },
+                };
+            },
+        });
+
+        const initResponse = await handler.handleMessage({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: { name: "taste_bank", arguments: { action: "init", bankDir: "bank" } },
+        });
+        assert.equal(initResponse.result.isError, false);
+
+        const addResponse = await handler.handleMessage({
+            jsonrpc: "2.0",
+            id: 2,
+            method: "tools/call",
+            params: {
+                name: "taste_bank",
+                arguments: { action: "add", bankDir: "bank", winPath: "win.png", note: "Sharp rhythm", archetype: "docs" },
+            },
+        });
+        assert.equal(JSON.parse(addResponse.result.content[0].text).archetype, "docs");
+
+        const queryResponse = await handler.handleMessage({
+            jsonrpc: "2.0",
+            id: 3,
+            method: "tools/call",
+            params: { name: "taste_bank", arguments: { action: "query", bankDir: "bank", archetype: "docs" } },
+        });
+        assert.equal(JSON.parse(queryResponse.result.content[0].text).total, 1);
+
+        const probeResponse = await handler.handleMessage({
+            jsonrpc: "2.0",
+            id: 4,
+            method: "tools/call",
+            params: { name: "probe_ui", arguments: { url: "http://127.0.0.1:4173", proofDir: "proof", dpr: 2 } },
+        });
+        assert.equal(capturedPayload.proofDirectory, path.join(tempDir, "proof"));
+        assert.equal(capturedPayload.dpr, 2);
+        assert.ok(probeResponse.result.content[0].text.includes("proof:"));
+        assert.equal(fs.existsSync(path.join(bankDir, "bank.jsonl")), true);
+    } finally {
+        fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+});

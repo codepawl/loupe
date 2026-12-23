@@ -154,6 +154,17 @@ export function formatSummary(result) {
             lines.push(warningsOverflow);
         }
     }
+    if (result.proof && result.proof.files) {
+        if (result.proof.files.proofSheet) {
+            lines.push(`  proof: ${result.proof.files.proofSheet}`);
+        }
+        if (result.proof.files.reviewHtml) {
+            lines.push(`  review: ${result.proof.files.reviewHtml}`);
+        }
+        if (result.proof.files.diffPair) {
+            lines.push(`  diff: ${result.proof.files.diffPair}`);
+        }
+    }
     return lines.join("\n") + "\n";
 }
 
@@ -326,6 +337,17 @@ export function formatAgentSummary(result) {
         const baseWarningsTotal = Math.max(report.base.warningsTotal, report.base.warnings.length);
         if (baseWarningsTotal > shownWarnings.length) {
             lines.push(`  (+${baseWarningsTotal - shownWarnings.length} more warnings; pass --format json for full payload)`);
+        }
+    }
+    if (result.proof && result.proof.files) {
+        if (result.proof.files.proofSheet) {
+            lines.push(`proof: ${result.proof.files.proofSheet}`);
+        }
+        if (result.proof.files.reviewHtml) {
+            lines.push(`review: ${result.proof.files.reviewHtml}`);
+        }
+        if (result.proof.files.diffPair) {
+            lines.push(`diff: ${result.proof.files.diffPair}`);
         }
     }
     return lines.join("\n") + "\n";

@@ -20,6 +20,7 @@ import {
 } from "./diff.mjs";
 import { checkFocusVisibility } from "./focus.mjs";
 import { inspectPageState } from "./inspect.mjs";
+import { captureProofPack } from "./proof.mjs";
 import { saveAnnotatedScreenshot } from "./screenshot.mjs";
 import { startStaticFileServer } from "./server.mjs";
 import { applyContentStress } from "./stress.mjs";
@@ -244,7 +245,10 @@ async function crawlInteractiveStates(page, options, baseResult, runtimeErrors, 
 
 async function probeViewport(browser, targetUrl, viewport, options, screenshotsDirectory) {
     const ignoreRuleSet = new Set(options.ignoreRules || []);
-    const context = await browser.newContext({ viewport: { width: viewport.width, height: viewport.height } });
+    const context = await browser.newContext({
+        viewport: { width: viewport.width, height: viewport.height },
+        deviceScaleFactor: options.dpr || 1,
+    });
     try {
         const page = await context.newPage();
         const runtimeErrors = [];
@@ -346,6 +350,7 @@ export async function runProbe(rawOptions) {
     let browser = options.browser;
     let targetUrl = options.url;
     let viewportReports = [];
+    let proofManifest = null;
 
     try {
         if (!targetUrl && options.file) {
@@ -375,6 +380,11 @@ export async function runProbe(rawOptions) {
             options.onProgress?.(`Probed ${completedCount}/${options.viewports.length} viewport(s)...`);
             return report;
         });
+
+        if (options.proofDirectory) {
+            options.onProgress?.("Capturing HiDPI proof pack...");
+            proofManifest = await captureProofPack(browser, targetUrl, options);
+        }
     } finally {
         if (ownsBrowser && browser) {
             await browser.close();
@@ -405,6 +415,7 @@ export async function runProbe(rawOptions) {
         totalWarnings,
         passed: totalFindings === 0 && (!options.strictWarnings || totalWarnings === 0),
         viewports: viewportReports,
+        ...(proofManifest ? { proof: proofManifest } : {}),
     };
 
     if (options.saveBaselinePath) {

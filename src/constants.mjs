@@ -131,6 +131,10 @@ export function createDefaultOptions() {
         waitMilliseconds: 0,
         screenshotsDirectory: "",
         noScreenshots: false,
+        proofDirectory: "",
+        themes: ["light", "dark"],
+        dpr: null,
+        beforePath: "",
         strictWarnings: false,
         stress: false,
         baselinePath: "",
@@ -198,6 +202,33 @@ export function normalizeProbeOptions(rawOptions = {}) {
               ? Boolean(presetValues.strictWarnings)
               : defaults.strictWarnings;
 
+    let dpr = null;
+    if (rawOptions.dpr !== undefined && rawOptions.dpr !== null && rawOptions.dpr !== "") {
+        const parsedDpr = Number(rawOptions.dpr);
+        if (!Number.isFinite(parsedDpr) || parsedDpr < 1 || parsedDpr > 3) {
+            throw new Error(`Invalid dpr "${rawOptions.dpr}". Expected a number between 1 and 3.`);
+        }
+        dpr = parsedDpr;
+    }
+
+    let themes = defaults.themes.slice();
+    if (rawOptions.themes !== undefined) {
+        if (!Array.isArray(rawOptions.themes) || rawOptions.themes.length === 0) {
+            throw new Error('Invalid themes. Expected a non-empty array containing "light" and/or "dark".');
+        }
+        const cleanedThemes = [];
+        for (const item of rawOptions.themes) {
+            const themeKey = String(item || "").trim().toLowerCase();
+            if (themeKey !== "light" && themeKey !== "dark") {
+                throw new Error(`Invalid theme "${item}". Valid themes: light, dark.`);
+            }
+            if (!cleanedThemes.includes(themeKey)) {
+                cleanedThemes.push(themeKey);
+            }
+        }
+        themes = cleanedThemes;
+    }
+
     return {
         url: rawOptions.url === undefined ? defaults.url : String(rawOptions.url),
         file: rawOptions.file === undefined ? defaults.file : String(rawOptions.file),
@@ -212,6 +243,10 @@ export function normalizeProbeOptions(rawOptions = {}) {
         waitMilliseconds,
         screenshotsDirectory: rawOptions.screenshotsDirectory === undefined ? defaults.screenshotsDirectory : String(rawOptions.screenshotsDirectory),
         noScreenshots: rawOptions.noScreenshots === undefined ? defaults.noScreenshots : Boolean(rawOptions.noScreenshots),
+        proofDirectory: rawOptions.proofDirectory === undefined ? defaults.proofDirectory : String(rawOptions.proofDirectory),
+        themes,
+        dpr,
+        beforePath: rawOptions.beforePath === undefined ? defaults.beforePath : String(rawOptions.beforePath),
         strictWarnings,
         stress: rawOptions.stress === undefined ? defaults.stress : Boolean(rawOptions.stress),
         baselinePath: rawOptions.baselinePath === undefined ? defaults.baselinePath : String(rawOptions.baselinePath),

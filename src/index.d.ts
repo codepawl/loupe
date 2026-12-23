@@ -39,6 +39,10 @@ export interface ProbeOptions {
     waitMilliseconds?: number;
     screenshotsDirectory?: string;
     noScreenshots?: boolean;
+    proofDirectory?: string;
+    themes?: Array<"light" | "dark">;
+    dpr?: number | null;
+    beforePath?: string;
     strictWarnings?: boolean;
     stress?: boolean;
     baselinePath?: string;
@@ -68,6 +72,10 @@ export interface ParsedArguments extends Omit<ProbeOptions, "browser" | "onProgr
     waitMilliseconds: number;
     screenshotsDirectory: string;
     noScreenshots: boolean;
+    proofDirectory: string;
+    themes: Array<"light" | "dark">;
+    dpr: number | null;
+    beforePath: string;
     strictWarnings: boolean;
     stress: boolean;
     baselinePath: string;
@@ -92,6 +100,10 @@ export interface LoadedConfigFile {
     waitMilliseconds?: number;
     screenshotsDirectory?: string;
     noScreenshots?: boolean;
+    proofDirectory?: string;
+    themes?: Array<"light" | "dark">;
+    dpr?: number | null;
+    beforePath?: string;
     strictWarnings?: boolean;
     stress?: boolean;
     baselinePath?: string;
@@ -207,6 +219,52 @@ export interface ViewportReport {
     statesWithNewIssues: StateIssueReport[];
 }
 
+export interface ProofManifestFiles {
+    desktopLight?: string;
+    desktopDark?: string;
+    mobileLight?: string;
+    cropHero?: string;
+    cropControls?: string;
+    statesStrip?: string;
+    desktopLightGrid?: string;
+    before?: string;
+    diffPair?: string;
+    proofSheet?: string;
+    reviewHtml?: string;
+    manifest?: string;
+}
+
+export interface ProofManifest {
+    url: string;
+    generatedAt: string;
+    dpr: number;
+    themes: Array<"light" | "dark">;
+    directory: string;
+    viewports: { desktop: ViewportSpec; mobile: ViewportSpec };
+    files: ProofManifestFiles;
+}
+
+export interface TasteEntry {
+    id: string;
+    date: string;
+    scope: string;
+    archetype: string;
+    winImg: string;
+    loseImg: string | null;
+    note: string;
+    tags: string[];
+    winPath: string;
+    losePath: string | null;
+}
+
+export interface TasteBankSummary {
+    bankDir: string;
+    total: number;
+    byScope: Record<string, number>;
+    byArchetype: Record<string, number>;
+    entries: TasteEntry[];
+}
+
 export interface ProbeResult {
     url: string;
     durationMs: number;
@@ -216,6 +274,7 @@ export interface ProbeResult {
     passed: boolean;
     viewports: ViewportReport[];
     baseline?: BaselineDiffSummary;
+    proof?: ProofManifest;
 }
 
 export interface BatchProbeResult {
@@ -300,3 +359,37 @@ export function formatSummary(result: ProbeResult): string;
 export function formatAgentSummary(result: ProbeResult): string;
 export function formatBatchSummary(batchResult: BatchProbeResult): string;
 export function formatAgentBatchSummary(batchResult: BatchProbeResult): string;
+export function captureProofPack(
+    browser: Browser,
+    targetUrl: string,
+    options?: Partial<ProbeOptions>
+): Promise<ProofManifest>;
+export function resolveTasteBankDirectory(explicitDirectory?: string): string;
+export function initTasteBank(explicitDirectory?: string): {
+    bankDir: string;
+    bankFile: string;
+    imagesDir: string;
+    created: boolean;
+};
+export function addTasteEntry(input: {
+    bankDir?: string;
+    winPath: string;
+    losePath?: string;
+    note: string;
+    archetype?: string;
+    scope?: string;
+    tags?: string[] | string;
+}): TasteEntry;
+export function queryTasteBank(input?: {
+    bankDir?: string;
+    archetype?: string;
+    scope?: string;
+    limit?: number;
+}): { bankDir: string; total: number; entries: TasteEntry[] };
+export function listTasteBank(explicitDirectory?: string): TasteBankSummary;
+export function buildVariantReviewHtml(input: {
+    variants: string[];
+    labels?: string[];
+    outPath: string;
+    title?: string;
+}): { outPath: string; count: number; variants: Array<{ index: number; key: string; label: string; file: string; sourcePath: string }> };

@@ -14,6 +14,15 @@ export {
 } from "./diff.mjs";
 export { createMcpHandler, runMcpServer } from "./mcp.mjs";
 export { runProbe, runProbeBatch } from "./probe.mjs";
+export { captureProofPack } from "./proof.mjs";
+export {
+    addTasteEntry,
+    buildVariantReviewHtml,
+    initTasteBank,
+    listTasteBank,
+    queryTasteBank,
+    resolveTasteBankDirectory,
+} from "./taste.mjs";
 export {
     formatAgentBatchSummary,
     formatAgentSummary,

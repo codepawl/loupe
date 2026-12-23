@@ -61,6 +61,10 @@ Options:
 - `--wait <ms>`: Extra settle delay after Smart Settle in milliseconds. Defaults to `0`.
 - `--screenshots <dir>`: Output folder for numbered overview PNGs plus localized `-crop.png` images.
 - `--no-screenshots`: Skip writing failure screenshots.
+- `--proof <dir>`: Capture a clean HiDPI Proof Pack (`desktop-light.png`, `desktop-dark.png`, `mobile-light.png`, `crop-hero.png`, `crop-controls.png`, `states-strip.png`, `desktop-light-grid.png`, `proof-sheet.png`, `review.html`, and `manifest.json`) even when deterministic checks pass.
+- `--themes <list>`: Comma-separated themes for `--proof` (`light`, `dark`, or `light,dark`). Defaults to `light,dark`.
+- `--dpr <1-3>`: Device pixel ratio for browser contexts (`--proof` defaults to `2`).
+- `--before <path>`: Previous screenshot PNG or proof folder to stitch `diff-pair.png` (`BEFORE | AFTER`).
 - `--strict-warnings`: Return exit code `1` on warnings as well as findings.
 - `--stress`: Expand visible UI text by `1.5x` using each node's own words to stress wrapping and overflow.
 - `--baseline <path>`: Compare against a saved loupe JSON baseline and fail on new findings or bloat (`chromeHeightPx`, `buttonCount`, `pillCount`).
@@ -101,9 +105,23 @@ console.log(formatSummary(result));
 
 You can also probe multiple targets on one shared browser instance with `runProbeBatch([{ url }, { file }], options)`, or pass an existing Playwright `browser` instance via `runProbe({ url, browser })`. TypeScript declarations are bundled in `src/index.d.ts`.
 
+## Taste Bank & Variant Review
+
+Store visual win/lose anchors and build standalone full-size instant-flip variant review HTML pages with zero external dependencies:
+
+```bash
+loupe taste init
+loupe taste add --win after.png --lose before.png --archetype landing --scope my-app --note "Stronger focal contrast"
+loupe taste query --archetype landing --scope my-app --limit 3
+loupe taste list
+loupe taste review --variants v1.png,v2.png --labels Quiet,Editorial --out review.html
+```
+
+Set `LOUPE_TASTE_BANK` (or pass `--bank <dir>`) to override the default `~/.loupe/taste-bank` path. Records store relative POSIX image paths inside `bank.jsonl` so the folder syncs cleanly across Windows and macOS.
+
 ## MCP Server (`loupe-mcp`)
 
-Run `loupe mcp` (or the `loupe-mcp` binary) over stdio to expose `probe_ui`, `diff_ui_baseline`, and `loupe_daemon` to MCP-compatible coding agents. Tool calls default to `--format agent` and reuse the warm browser daemon.
+Run `loupe mcp` (or the `loupe-mcp` binary) over stdio to expose `probe_ui` (with `proofDir`, `themes`, `dpr`, `beforePath`), `diff_ui_baseline`, `taste_bank`, and `loupe_daemon` to MCP-compatible coding agents. Tool calls default to `--format agent` and reuse the warm browser daemon.
 
 ```json
 {

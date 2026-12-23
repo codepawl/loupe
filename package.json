@@ -31,7 +31,7 @@
   },
   "scripts": {
     "start": "node bin/loupe.mjs",
-    "test": "node --test test/cli.test.mjs test/probe.test.mjs",
+    "test": "node --test test/cli.test.mjs test/probe.test.mjs test/proof-taste.test.mjs",
     "test:unit": "node --test test/cli.test.mjs",
     "bench": "node bench/run-bench.mjs"
   },
