@@ -47,6 +47,8 @@ const KNOWN_FLAGS = new Set([
     "--dpr",
     "--before",
     "--strict-warnings",
+    "--slop-copy",
+    "--no-slop-copy",
     "--stress",
     "--baseline",
     "--save-baseline",
@@ -91,6 +93,8 @@ export function printUsage() {
         "  --dpr <1-3>             Device pixel ratio for probe/proof (proof defaults to 2)",
         "  --before <path>         Previous PNG or proof folder to render diff-pair.png",
         "  --strict-warnings       Exit with code 1 on warnings as well as findings",
+        "  --slop-copy             Warn on AI marketing clichés in headings/paragraphs (on in landing preset)",
+        "  --no-slop-copy          Disable slop-copy warnings (overrides landing preset)",
         "  --stress                Expand visible UI text by 1.5x to stress wrapping and overflow",
         "  --baseline <path>       Compare against a saved loupe JSON baseline (fails on new/bloat)",
         "  --save-baseline <path>  Save current JSON result as a baseline file",
@@ -285,6 +289,12 @@ function parseArgumentsInternal(argv) {
         } else if (flag === "--strict-warnings") {
             options.strictWarnings = true;
             providedFlags.add("strictWarnings");
+        } else if (flag === "--slop-copy") {
+            options.slopCopy = true;
+            providedFlags.add("slopCopy");
+        } else if (flag === "--no-slop-copy") {
+            options.slopCopy = false;
+            providedFlags.add("slopCopy");
         } else if (flag === "--stress") {
             options.stress = true;
             providedFlags.add("stress");

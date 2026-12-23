@@ -705,3 +705,26 @@ test("createMcpHandler supports initialize, notifications, ping, tools/list, too
     const unknownMethod = await handler.handleMessage({ jsonrpc: "2.0", id: 7, method: "nope/method" });
     assert.equal(unknownMethod.error.code, -32601);
 });
+
+test("slopCopy flag, landing preset, and .louperc.json precedence", () => {
+    assert.equal(parseArguments(["https://a.test"]).slopCopy, false);
+    assert.equal(parseArguments(["https://a.test", "--preset", "default"]).slopCopy, false);
+    assert.equal(parseArguments(["https://a.test", "--preset", "landing"]).slopCopy, true);
+    assert.equal(parseArguments(["https://a.test", "--preset", "landing", "--no-slop-copy"]).slopCopy, false);
+    assert.equal(parseArguments(["https://a.test", "--slop-copy"]).slopCopy, true);
+
+    const tempDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "loupe-slop-cfg-"));
+    try {
+        const configPath = path.join(tempDirectory, ".louperc.json");
+        fs.writeFileSync(
+            configPath,
+            JSON.stringify({ targets: ["https://site.test"], slopCopy: true }),
+            "utf8"
+        );
+        assert.equal(loadConfigFile(configPath).slopCopy, true);
+        assert.equal(resolveCliOptions([], tempDirectory).slopCopy, true);
+        assert.equal(resolveCliOptions(["--no-slop-copy"], tempDirectory).slopCopy, false);
+    } finally {
+        fs.rmSync(tempDirectory, { recursive: true, force: true });
+    }
+});

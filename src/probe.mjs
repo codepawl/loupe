@@ -156,7 +156,7 @@ async function crawlInteractiveStates(page, options, baseResult, runtimeErrors, 
                 preSnapshot.siblingOffsets,
                 staticCanvasIndices
             );
-            const stateInspection = await inspectPageState(page);
+            const stateInspection = await inspectPageState(page, { slopCopy: Boolean(options.slopCopy) });
             const rawNewFindings = stateInspection.findings.filter((finding) => !baseFindingKeys.has(findingSignature(finding)));
             for (const message of postSnapshot.shiftIssues) {
                 rawNewFindings.push({ kind: "disclosure-sibling-shift", message });
@@ -272,7 +272,7 @@ async function probeViewport(browser, targetUrl, viewport, options, screenshotsD
             await applyContentStress(page, 1.5);
         }
 
-        const rawBaseResult = await inspectPageState(page);
+        const rawBaseResult = await inspectPageState(page, { slopCopy: Boolean(options.slopCopy) });
         const filteredBaseFindings = filterFindingsByRules(rawBaseResult.findings, ignoreRuleSet);
         const filteredBaseWarnings = filterFindingsByRules(rawBaseResult.warnings, ignoreRuleSet);
         const baseResult = {

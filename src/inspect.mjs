@@ -1,5 +1,5 @@
-export async function inspectPageState(page) {
-    return page.evaluate(() => {
+export async function inspectPageState(page, inspectOptions = {}) {
+    return page.evaluate((evalOptions) => {
         const styleCache = new WeakMap();
         const rectCache = new WeakMap();
         const visibilityCache = new WeakMap();
@@ -1586,6 +1586,93 @@ export async function inspectPageState(page) {
             }
         }
 
+        // slop-copy (opt-in, auto-enabled in landing preset): generic AI marketing clichés
+        if (evalOptions && evalOptions.slopCopy) {
+            const slopCopyPatterns = [
+                /\bin today's fast-paced\b/i,
+                /\bin today's digital\b/i,
+                /\bin today's rapidly evolving\b/i,
+                /\brapidly evolving landscape\b/i,
+                /\bever-evolving landscape\b/i,
+                /\bunlock the power\b/i,
+                /\bunlock the full potential\b/i,
+                /\bunleash the power\b/i,
+                /\bunleash your potential\b/i,
+                /\bharness the power\b/i,
+                /\belevate your\b/i,
+                /\bsupercharge your\b/i,
+                /\brevolutionize the way\b/i,
+                /\bredefine the way\b/i,
+                /\btransform the way you\b/i,
+                /\beverything you need to\b/i,
+                /\bbuilt for the modern\b/i,
+                /\bdesigned to empower\b/i,
+                /\ball-in-one platform\b/i,
+                /\btake your [^.!?]{1,30} to the next level\b/i,
+                /\bready to transform\b/i,
+                /\bgame-changing\b/i,
+                /\bgame changer\b/i,
+                /\bparadigm shift\b/i,
+                /\bseamless experience\b/i,
+                /\bseamlessly integrate\b/i,
+                /\beffortlessly manage\b/i,
+                /\beffortlessly create\b/i,
+                /\bdelve into\b/i,
+                /\bdeep dive into\b/i,
+                /\brich tapestry\b/i,
+                /\bstands as a testament\b/i,
+                /\bserves as a testament\b/i,
+                /\bmore important than ever\b/i,
+                /\bnow more than ever\b/i,
+                /\bcannot be overstated\b/i,
+                /\bgone are the days\b/i,
+                /\blook no further\b/i,
+                /\bwithout further ado\b/i,
+                /\bholistic approach\b/i,
+                /\bcomprehensive suite of\b/i,
+                /\brobust and scalable\b/i,
+                /\bcutting-edge technology\b/i,
+                /\bcutting-edge solution\b/i,
+                /\bbest-in-class\b/i,
+                /\bworld-class\b/i,
+            ];
+            const copyTagSelector = 'h1, h2, h3, h4, p, blockquote, figcaption, [role="heading"]';
+            let slopWarningCount = 0;
+            for (const element of document.querySelectorAll(copyTagSelector)) {
+                if (slopWarningCount >= 12) {
+                    break;
+                }
+                if (element.closest("code, pre, kbd, samp, script, style, textarea, input")) {
+                    continue;
+                }
+                if (element.querySelector("h1, h2, h3, h4, p, blockquote, figcaption")) {
+                    continue;
+                }
+                if (!isVisible(element)) {
+                    continue;
+                }
+                const normalizedCopy = (element.innerText || element.textContent || "")
+                    .replace(/\s+/g, " ")
+                    .replace(/\u2019/g, "'")
+                    .trim();
+                if (!normalizedCopy) {
+                    continue;
+                }
+                for (const pattern of slopCopyPatterns) {
+                    const match = pattern.exec(normalizedCopy);
+                    if (match) {
+                        warnings.push({
+                            kind: "slop-copy",
+                            element: describeElement(element),
+                            message: `Copy uses generic AI marketing cliché "${match[0]}"`,
+                        });
+                        slopWarningCount += 1;
+                        break;
+                    }
+                }
+            }
+        }
+
         // distorted-image: raster images stretched via object-fit: fill
         for (const image of document.querySelectorAll("img")) {
             if (!isVisible(image) || !image.complete || image.naturalWidth <= 0 || image.naturalHeight <= 0) {
@@ -2613,5 +2700,5 @@ export async function inspectPageState(page) {
             warningsTotal: warnings.length,
             highlightBoxes: highlightBoxes.slice(0, 20),
         };
-    });
+    }, { slopCopy: Boolean(inspectOptions.slopCopy) });
 }

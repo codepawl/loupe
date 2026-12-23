@@ -22,6 +22,7 @@ export interface ProbePresetSpec {
     readonly crawl: boolean;
     readonly maxStates: number;
     readonly strictWarnings: boolean;
+    readonly slopCopy?: boolean;
 }
 
 export const VIEWPORT_PRESETS: Readonly<Record<ViewportPresetName, ViewportSpec>>;
@@ -46,6 +47,7 @@ export interface ProbeOptions {
     dpr?: number | null;
     beforePath?: string;
     strictWarnings?: boolean;
+    slopCopy?: boolean;
     stress?: boolean;
     baselinePath?: string;
     saveBaselinePath?: string;
@@ -79,6 +81,7 @@ export interface ParsedArguments extends Omit<ProbeOptions, "browser" | "onProgr
     dpr: number | null;
     beforePath: string;
     strictWarnings: boolean;
+    slopCopy: boolean;
     stress: boolean;
     baselinePath: string;
     saveBaselinePath: string;
@@ -107,6 +110,7 @@ export interface LoadedConfigFile {
     dpr?: number | null;
     beforePath?: string;
     strictWarnings?: boolean;
+    slopCopy?: boolean;
     stress?: boolean;
     baselinePath?: string;
     saveBaselinePath?: string;

@@ -2174,3 +2174,80 @@ test("cramped-spacing catches tight bordered containers, squeezed pills, and cra
         assert.equal(hits.length, 0, formatSummary(result));
     });
 });
+
+test("slop-copy warning is opt-in, enabled by landing preset, skips code, and respects ignoreRules", async () => {
+    const sloppyHtml = `<!doctype html>
+    <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <style>body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; color: #111; background: #fff; }</style></head>
+    <body>
+      <h1>Elevate your workflow today</h1>
+      <p>Everything you need to build faster in one place.</p>
+      <pre><code>Elevate your workflow inside code should be ignored.</code></pre>
+    </body></html>`;
+
+    await withFixture(sloppyHtml, async (filePath) => {
+        const defaultResult = await runWithSharedBrowser({
+            file: filePath,
+            viewports: [VIEWPORT_PRESETS.desktop],
+            crawl: false,
+            noScreenshots: true,
+        });
+        assert.equal(
+            defaultResult.viewports[0].base.warnings.filter((item) => item.kind === "slop-copy").length,
+            0
+        );
+
+        const landingResult = await runWithSharedBrowser({
+            file: filePath,
+            preset: "landing",
+            viewports: [VIEWPORT_PRESETS.desktop],
+            crawl: false,
+            noScreenshots: true,
+        });
+        assert.equal(landingResult.passed, true, formatSummary(landingResult));
+        const slopWarnings = landingResult.viewports[0].base.warnings.filter((item) => item.kind === "slop-copy");
+        assert.equal(slopWarnings.length, 2, formatSummary(landingResult));
+
+        const ignoredResult = await runWithSharedBrowser({
+            file: filePath,
+            slopCopy: true,
+            ignoreRules: ["slop-copy"],
+            viewports: [VIEWPORT_PRESETS.desktop],
+            crawl: false,
+            noScreenshots: true,
+        });
+        assert.equal(
+            ignoredResult.viewports[0].base.warnings.filter((item) => item.kind === "slop-copy").length,
+            0
+        );
+
+        const strictResult = await runWithSharedBrowser({
+            file: filePath,
+            slopCopy: true,
+            strictWarnings: true,
+            viewports: [VIEWPORT_PRESETS.desktop],
+            crawl: false,
+            noScreenshots: true,
+        });
+        assert.equal(strictResult.passed, false);
+    });
+
+    const cleanHtml = `<!doctype html>
+    <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <style>body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; color: #111; background: #fff; }</style></head>
+    <body>
+      <h1>Pack 3D UVs in 331 KB of WASM</h1>
+      <p>Run Foil in your browser with zero flips and deterministic output.</p>
+    </body></html>`;
+
+    await withFixture(cleanHtml, async (filePath) => {
+        const result = await runWithSharedBrowser({
+            file: filePath,
+            slopCopy: true,
+            viewports: [VIEWPORT_PRESETS.desktop],
+            crawl: false,
+            noScreenshots: true,
+        });
+        assert.equal(result.viewports[0].base.warnings.filter((item) => item.kind === "slop-copy").length, 0);
+    });
+});

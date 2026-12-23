@@ -66,6 +66,8 @@ Options:
 - `--dpr <1-3>`: Device pixel ratio for browser contexts (`--proof` defaults to `2`).
 - `--before <path>`: Previous screenshot PNG or proof folder to stitch `diff-pair.png` (`BEFORE | AFTER`).
 - `--strict-warnings`: Return exit code `1` on warnings as well as findings.
+- `--slop-copy`: Warn on generic AI marketing clichés in visible headings and paragraphs (auto-enabled in `--preset landing`).
+- `--no-slop-copy`: Disable `slop-copy` warnings (overrides `--preset landing`).
 - `--stress`: Expand visible UI text by `1.5x` using each node's own words to stress wrapping and overflow.
 - `--baseline <path>`: Compare against a saved loupe JSON baseline and fail on new findings or bloat (`chromeHeightPx`, `buttonCount`, `pillCount`).
 - `--save-baseline <path>`: Save the current JSON result as a baseline file.
@@ -183,6 +185,7 @@ Warnings are reported without failing unless `--strict-warnings` is set:
 - `silent-truncation`: Text overflows a clipped box with no `title` tooltip.
 - `tiny-target`: An interactive control is smaller than `20x20px` (standard inline text links are exempt).
 - `duplicate-control`: Simultaneous visible search inputs, redundant back controls when the top bar has one, or duplicate sibling button labels.
+- `slop-copy`: Opt-in (`--slop-copy`, auto-enabled in `--preset landing`) warning when visible headings or paragraphs use generic AI marketing clichés.
 - Dead controls: Safe clicked controls produce no DOM, URL, state, or error change.
 
 When a dialog is open (`dialog[open]`, `[role="dialog"]`, `[role="alertdialog"]`, or `[aria-modal="true"]`), checks scope inside that dialog and ignore full-screen backdrops. Failure screenshots capture the page before dismissing open or stuck overlays.

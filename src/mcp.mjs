@@ -33,6 +33,7 @@ const PROBE_UI_SCHEMA = {
         maxStates: { type: "integer", minimum: 0, description: "Max interactive controls clicked per viewport." },
         stress: { type: "boolean", description: "Expand visible UI text by 1.5x to stress wrapping." },
         strictWarnings: { type: "boolean", description: "Treat warnings as failures." },
+        slopCopy: { type: "boolean", description: "Warn on generic AI marketing clichés in visible headings/paragraphs (auto-enabled in landing preset)." },
         ignoreRules: { type: "array", items: { type: "string" }, description: "Rule IDs to ignore." },
         ignoreUrls: { type: "array", items: { type: "string" }, description: "URL substrings or wildcards to ignore." },
         screenshotsDirectory: { type: "string", description: "Optional folder for overview and cropped PNGs." },
@@ -166,6 +167,9 @@ function buildProbePayload(args, cwd) {
     }
     if (args.strictWarnings !== undefined) {
         payload.strictWarnings = Boolean(args.strictWarnings);
+    }
+    if (args.slopCopy !== undefined) {
+        payload.slopCopy = Boolean(args.slopCopy);
     }
     if (args.ignoreRules !== undefined) {
         payload.ignoreRules = args.ignoreRules;

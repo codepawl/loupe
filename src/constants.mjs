@@ -41,6 +41,7 @@ export const PROBE_PRESETS = Object.freeze({
         crawl: true,
         maxStates: 6,
         strictWarnings: false,
+        slopCopy: true,
     }),
     strict: Object.freeze({
         viewports: [VIEWPORT_PRESETS.desktop, VIEWPORT_PRESETS.mobile],
@@ -162,6 +163,7 @@ export function createDefaultOptions() {
         dpr: null,
         beforePath: "",
         strictWarnings: false,
+        slopCopy: false,
         stress: false,
         baselinePath: "",
         saveBaselinePath: "",
@@ -227,6 +229,12 @@ export function normalizeProbeOptions(rawOptions = {}) {
             : presetValues.strictWarnings !== undefined
               ? Boolean(presetValues.strictWarnings)
               : defaults.strictWarnings;
+    const slopCopy =
+        rawOptions.slopCopy !== undefined
+            ? Boolean(rawOptions.slopCopy)
+            : presetValues.slopCopy !== undefined
+              ? Boolean(presetValues.slopCopy)
+              : defaults.slopCopy;
 
     let dpr = null;
     if (rawOptions.dpr !== undefined && rawOptions.dpr !== null && rawOptions.dpr !== "") {
@@ -274,6 +282,7 @@ export function normalizeProbeOptions(rawOptions = {}) {
         dpr,
         beforePath: rawOptions.beforePath === undefined ? defaults.beforePath : String(rawOptions.beforePath),
         strictWarnings,
+        slopCopy,
         stress: rawOptions.stress === undefined ? defaults.stress : Boolean(rawOptions.stress),
         baselinePath: rawOptions.baselinePath === undefined ? defaults.baselinePath : String(rawOptions.baselinePath),
         saveBaselinePath: rawOptions.saveBaselinePath === undefined ? defaults.saveBaselinePath : String(rawOptions.saveBaselinePath),
