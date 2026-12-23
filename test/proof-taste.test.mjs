@@ -450,3 +450,136 @@ test("proof capture uses fresh colorScheme context, waits for transitions, and p
         fs.rmSync(tempDir, { recursive: true, force: true });
     }
 });
+
+test("proof pack computes quantitative 3-panel pixelDiff and catches identical vs changed states", async () => {
+    const tempDir = makeTempDir("loupe-pixel-diff-");
+    try {
+        const beforeHtmlPath = path.join(tempDir, "before.html");
+        const afterHtmlPath = path.join(tempDir, "after.html");
+        const makeHtml = (buttonColor, headingText) => `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<style>
+  body { margin: 0; padding: 64px; background: #111114; color: #ffffff; font-family: system-ui, sans-serif; }
+  h1 { margin: 0 0 24px; font-size: 48px; }
+  button { padding: 12px 24px; border: 0; border-radius: 999px; background: ${buttonColor}; color: #111114; font-size: 16px; }
+</style>
+</head>
+<body>
+  <h1>${headingText}</h1>
+  <button type="button">Launch</button>
+</body>
+</html>`;
+        fs.writeFileSync(beforeHtmlPath, makeHtml("#ffffff", "Original title"), "utf8");
+        fs.writeFileSync(afterHtmlPath, makeHtml("#fc9132", "Updated title here"), "utf8");
+
+        const baseProofDir = path.join(tempDir, "proof-base");
+        const sameProofDir = path.join(tempDir, "proof-same");
+        const changedProofDir = path.join(tempDir, "proof-changed");
+
+        await runProbe({
+            file: beforeHtmlPath,
+            crawl: false,
+            viewports: ["desktop"],
+            proofDirectory: baseProofDir,
+            themes: ["light"],
+            dpr: 1,
+        });
+
+        const sameResult = await runProbe({
+            file: beforeHtmlPath,
+            crawl: false,
+            viewports: ["desktop"],
+            proofDirectory: sameProofDir,
+            themes: ["light"],
+            dpr: 1,
+            beforePath: baseProofDir,
+        });
+        const sameManifest = JSON.parse(fs.readFileSync(path.join(sameProofDir, "manifest.json"), "utf8"));
+        assert.equal(sameManifest.pixelDiff.identical, true);
+        assert.equal(sameManifest.pixelDiff.changedPercent, 0);
+        assert.equal(sameResult.proof.pixelDiff.changedPixels, 0);
+
+        const changedResult = await runProbe({
+            file: afterHtmlPath,
+            crawl: false,
+            viewports: ["desktop"],
+            proofDirectory: changedProofDir,
+            themes: ["light"],
+            dpr: 1,
+            beforePath: baseProofDir,
+        });
+        const changedManifest = JSON.parse(fs.readFileSync(path.join(changedProofDir, "manifest.json"), "utf8"));
+        assert.equal(changedManifest.pixelDiff.identical, false);
+        assert.ok(changedManifest.pixelDiff.changedPercent > 0, `Expected changedPercent > 0, got ${JSON.stringify(changedManifest.pixelDiff)}`);
+        assert.ok(changedResult.proof.pixelDiff.changedPixels > 0);
+
+        const diffDimensions = readPngDimensions(path.join(changedProofDir, "diff-pair.png"));
+        assert.ok(diffDimensions.width >= 1900, `Expected 3-panel diff sheet width >= 1900, got ${diffDimensions.width}`);
+    } finally {
+        fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+});
+
+test("proof pack real rendered pixelContrast catches white text over bright picture behind dark body", async () => {
+    const tempDir = makeTempDir("loupe-pixel-contrast-");
+    try {
+        const brightSvg = "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720"><rect width="1280" height="720" fill="#fafafa"/></svg>');
+        const darkSvg = "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720"><rect width="1280" height="720" fill="#111114"/></svg>');
+        const htmlPath = path.join(tempDir, "contrast.html");
+        const makeHtml = (imgSrc) => `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<style>
+  html, body { margin: 0; background: #111114; color: #ffffff; font-family: system-ui, sans-serif; color-scheme: dark; }
+  picture { position: fixed; inset: 0; z-index: 0; }
+  picture img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  main { position: relative; z-index: 1; padding: 80px 64px; }
+  h1 { margin: 0; font-size: 48px; color: #ffffff; }
+</style>
+</head>
+<body>
+  <picture><img src="${imgSrc}" alt="" /></picture>
+  <main><h1>Readable headline</h1></main>
+</body>
+</html>`;
+
+        fs.writeFileSync(htmlPath, makeHtml(brightSvg), "utf8");
+        const badProofDir = path.join(tempDir, "proof-bad");
+        await runProbe({
+            file: htmlPath,
+            crawl: false,
+            viewports: ["desktop"],
+            proofDirectory: badProofDir,
+            themes: ["dark"],
+            dpr: 1,
+        });
+        const badManifest = JSON.parse(fs.readFileSync(path.join(badProofDir, "manifest.json"), "utf8"));
+        const badHeading = badManifest.pixelContrast.desktopDark.find((item) => item.role === "h1");
+        assert.ok(badHeading, "Expected h1 entry in pixelContrast.desktopDark");
+        assert.equal(badHeading.passed, false, `Expected failing contrast on white-over-bright-picture, got ${JSON.stringify(badHeading)}`);
+        assert.ok(badHeading.contrast < 3.0, `Expected contrast < 3.0, got ${badHeading.contrast}`);
+
+        fs.writeFileSync(htmlPath, makeHtml(darkSvg), "utf8");
+        const goodProofDir = path.join(tempDir, "proof-good");
+        await runProbe({
+            file: htmlPath,
+            crawl: false,
+            viewports: ["desktop"],
+            proofDirectory: goodProofDir,
+            themes: ["dark"],
+            dpr: 1,
+        });
+        const goodManifest = JSON.parse(fs.readFileSync(path.join(goodProofDir, "manifest.json"), "utf8"));
+        const goodHeading = goodManifest.pixelContrast.desktopDark.find((item) => item.role === "h1");
+        assert.ok(goodHeading, "Expected h1 entry in pixelContrast.desktopDark");
+        assert.equal(goodHeading.passed, true, `Expected passing contrast on white-over-dark-picture, got ${JSON.stringify(goodHeading)}`);
+        assert.ok(goodHeading.contrast >= 10, `Expected contrast >= 10, got ${goodHeading.contrast}`);
+    } finally {
+        fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+});

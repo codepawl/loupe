@@ -292,30 +292,251 @@ async function findRegionBoxes(page) {
     });
 }
 
-async function renderCanvasToPng(browser, scriptFunction, payload, outputPath) {
-    const context = await browser.newContext({ viewport: { width: 1600, height: 1200 }, deviceScaleFactor: 1 });
-    try {
-        const page = await context.newPage();
-        await page.setContent("<!doctype html><html><body style='margin:0;padding:0;background:#111114'></body></html>");
-        const dataUrl = await page.evaluate(scriptFunction, payload);
-        if (!dataUrl) {
-            return null;
+function createCompositor(browser) {
+    let context = null;
+    let page = null;
+    async function ensurePage() {
+        if (!page) {
+            context = await browser.newContext({ viewport: { width: 1600, height: 1200 }, deviceScaleFactor: 1 });
+            page = await context.newPage();
+            await page.setContent("<!doctype html><html><body style='margin:0;padding:0;background:#111114'></body></html>");
         }
-        const base64 = dataUrl.replace(/^data:image\/png;base64,/, "");
-        fs.writeFileSync(outputPath, Buffer.from(base64, "base64"));
-        return outputPath;
-    } finally {
-        await context.close();
+        return page;
     }
+    return {
+        async evaluate(scriptFunction, payload) {
+            const activePage = await ensurePage();
+            return activePage.evaluate(scriptFunction, payload);
+        },
+        async renderToPng(scriptFunction, payload, outputPath) {
+            const activePage = await ensurePage();
+            const dataUrl = await activePage.evaluate(scriptFunction, payload);
+            if (!dataUrl) {
+                return null;
+            }
+            const base64 = dataUrl.replace(/^data:image\/png;base64,/, "");
+            fs.writeFileSync(outputPath, Buffer.from(base64, "base64"));
+            return outputPath;
+        },
+        async close() {
+            if (context) {
+                await context.close();
+                context = null;
+                page = null;
+            }
+        },
+    };
 }
 
-async function stitchStateStrip(browser, stateFiles, outputPath) {
+async function collectPixelContrastTargets(page) {
+    return page.evaluate(() => {
+        function parseRgb(value) {
+            const match = String(value || "").match(/rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/i);
+            if (!match) {
+                return null;
+            }
+            return {
+                r: Math.round(Number(match[1])),
+                g: Math.round(Number(match[2])),
+                b: Math.round(Number(match[3])),
+            };
+        }
+        function isVisible(element) {
+            if (!element) {
+                return false;
+            }
+            const rect = element.getBoundingClientRect();
+            if (rect.width < 8 || rect.height < 8) {
+                return false;
+            }
+            if (rect.bottom < 0 || rect.top > window.innerHeight || rect.right < 0 || rect.left > window.innerWidth) {
+                return false;
+            }
+            const style = window.getComputedStyle(element);
+            return style.display !== "none" && style.visibility !== "hidden" && Number(style.opacity || "1") > 0.05;
+        }
+        function makeTarget(element, role) {
+            const style = window.getComputedStyle(element);
+            const fgRgb = parseRgb(style.color);
+            if (!fgRgb) {
+                return null;
+            }
+            const rect = element.getBoundingClientRect();
+            const fontSize = parseFloat(style.fontSize) || 16;
+            const fontWeight = parseInt(style.fontWeight, 10) || 400;
+            const isBold = fontWeight >= 700;
+            const isLarge = fontSize >= 24 || (isBold && fontSize >= 18.66);
+            return {
+                role,
+                text: (element.innerText || element.textContent || "").trim().slice(0, 64),
+                fontSize: Math.round(fontSize * 10) / 10,
+                isBold,
+                threshold: isLarge ? 3.0 : 4.5,
+                fgRgb,
+                rect: {
+                    left: Math.max(0, rect.left),
+                    top: Math.max(0, rect.top),
+                    right: Math.min(window.innerWidth, rect.right),
+                    bottom: Math.min(window.innerHeight, rect.bottom),
+                },
+            };
+        }
+        const targets = [];
+        const heading = Array.from(document.querySelectorAll("h1")).find(isVisible);
+        if (heading) {
+            const target = makeTarget(heading, "h1");
+            if (target) {
+                targets.push(target);
+            }
+        }
+        const cta = Array.from(document.querySelectorAll("main button, main a.button, main a.cta, button.primary, a.primary, main a[href]"))
+            .filter(isVisible)
+            .find((element) => {
+                const rect = element.getBoundingClientRect();
+                const style = window.getComputedStyle(element);
+                const text = (element.innerText || element.textContent || "").trim();
+                const hasSurface = style.backgroundColor && !style.backgroundColor.endsWith(", 0)") && style.backgroundColor !== "transparent";
+                return text.length >= 2 && rect.height >= 28 && rect.width >= 48 && (hasSurface || element.matches("button, .button, .cta, .primary"));
+            });
+        if (cta) {
+            const target = makeTarget(cta, "cta");
+            if (target) {
+                targets.push(target);
+            }
+        }
+        return targets;
+    });
+}
+
+async function measurePixelContrast(compositor, imagePath, targets, dpr) {
+    if (!imagePath || !Array.isArray(targets) || targets.length === 0) {
+        return [];
+    }
+    const payload = {
+        dataUrl: imageFileToDataUrl(imagePath),
+        targets,
+        scale: dpr,
+    };
+    return compositor.evaluate(async ({ dataUrl, targets: items, scale }) => {
+        const image = await new Promise((resolve, reject) => {
+            const element = new Image();
+            element.onload = () => resolve(element);
+            element.onerror = () => reject(new Error("Failed to decode proof image for pixel contrast"));
+            element.src = dataUrl;
+        });
+        const canvas = document.createElement("canvas");
+        canvas.width = image.naturalWidth;
+        canvas.height = image.naturalHeight;
+        const ctx = canvas.getContext("2d", { willReadFrequently: true });
+        ctx.drawImage(image, 0, 0);
+
+        function channelLinear(value) {
+            const normalized = value / 255;
+            return normalized <= 0.03928 ? normalized / 12.92 : Math.pow((normalized + 0.055) / 1.055, 2.4);
+        }
+        function luminance(r, g, b) {
+            return 0.2126 * channelLinear(r) + 0.7152 * channelLinear(g) + 0.0722 * channelLinear(b);
+        }
+        function contrastRatio(lumA, lumB) {
+            const bright = Math.max(lumA, lumB);
+            const dark = Math.min(lumA, lumB);
+            return (bright + 0.05) / (dark + 0.05);
+        }
+        function toHex(r, g, b) {
+            return (
+                "#" +
+                [r, g, b]
+                    .map((channel) => Math.max(0, Math.min(255, Math.round(channel))).toString(16).padStart(2, "0"))
+                    .join("")
+            );
+        }
+
+        const results = [];
+        for (const item of items) {
+            const left = Math.max(0, Math.floor(item.rect.left * scale));
+            const top = Math.max(0, Math.floor(item.rect.top * scale));
+            const right = Math.min(canvas.width - 1, Math.ceil(item.rect.right * scale));
+            const bottom = Math.min(canvas.height - 1, Math.ceil(item.rect.bottom * scale));
+            const width = right - left + 1;
+            const height = bottom - top + 1;
+            if (width < 4 || height < 4) {
+                continue;
+            }
+            const inset = item.role === "cta" ? Math.max(2, Math.round(4 * scale)) : 0;
+            const x0 = Math.min(right, left + inset);
+            const y0 = Math.min(bottom, top + inset);
+            const x1 = Math.max(x0, right - inset);
+            const y1 = Math.max(y0, bottom - inset);
+            const ringWidth = x1 - x0 + 1;
+            const ringHeight = y1 - y0 + 1;
+            const imgData = ctx.getImageData(x0, y0, ringWidth, ringHeight).data;
+
+            const samples = [];
+            const pushPixel = (px, py) => {
+                const offset = (py * ringWidth + px) * 4;
+                samples.push([imgData[offset], imgData[offset + 1], imgData[offset + 2]]);
+            };
+            const stepX = Math.max(1, Math.floor(ringWidth / 24));
+            const stepY = Math.max(1, Math.floor(ringHeight / 16));
+            for (let px = 0; px < ringWidth; px += stepX) {
+                pushPixel(px, 0);
+                if (ringHeight > 1) {
+                    pushPixel(px, ringHeight - 1);
+                }
+            }
+            for (let py = stepY; py < ringHeight - 1; py += stepY) {
+                pushPixel(0, py);
+                if (ringWidth > 1) {
+                    pushPixel(ringWidth - 1, py);
+                }
+            }
+            if (samples.length === 0) {
+                continue;
+            }
+
+            // Pick the dominant quantized bucket so anti-aliased text strokes cannot skew the background.
+            const buckets = new Map();
+            for (const [r, g, b] of samples) {
+                const key = `${Math.round(r / 8) * 8},${Math.round(g / 8) * 8},${Math.round(b / 8) * 8}`;
+                const entry = buckets.get(key) || { count: 0, sumR: 0, sumG: 0, sumB: 0 };
+                entry.count += 1;
+                entry.sumR += r;
+                entry.sumG += g;
+                entry.sumB += b;
+                buckets.set(key, entry);
+            }
+            let bestBucket = null;
+            for (const entry of buckets.values()) {
+                if (!bestBucket || entry.count > bestBucket.count) {
+                    bestBucket = entry;
+                }
+            }
+            const bgR = bestBucket.sumR / bestBucket.count;
+            const bgG = bestBucket.sumG / bestBucket.count;
+            const bgB = bestBucket.sumB / bestBucket.count;
+            const fgLum = luminance(item.fgRgb.r, item.fgRgb.g, item.fgRgb.b);
+            const bgLum = luminance(bgR, bgG, bgB);
+            const contrast = Math.round(contrastRatio(fgLum, bgLum) * 100) / 100;
+            results.push({
+                role: item.role,
+                text: item.text,
+                contrast,
+                threshold: item.threshold,
+                passed: contrast >= item.threshold,
+                bgHex: toHex(bgR, bgG, bgB),
+                fgHex: toHex(item.fgRgb.r, item.fgRgb.g, item.fgRgb.b),
+            });
+        }
+        return results;
+    }, payload);
+}
+
+async function stitchStateStrip(compositor, stateFiles, outputPath) {
     const entries = stateFiles.map((item) => ({
         label: item.label,
         dataUrl: imageFileToDataUrl(item.filePath),
     }));
-    return renderCanvasToPng(
-        browser,
+    return compositor.renderToPng(
         async (items) => {
             const loaded = await Promise.all(
                 items.map(
@@ -366,10 +587,9 @@ async function stitchStateStrip(browser, stateFiles, outputPath) {
     );
 }
 
-async function renderEdgeRulerImage(browser, sourceImagePath, outputPath) {
+async function renderEdgeRulerImage(compositor, sourceImagePath, outputPath) {
     const dataUrl = imageFileToDataUrl(sourceImagePath);
-    return renderCanvasToPng(
-        browser,
+    return compositor.renderToPng(
         async (imageSource) => {
             const image = await new Promise((resolve, reject) => {
                 const element = new Image();
@@ -428,7 +648,7 @@ async function renderEdgeRulerImage(browser, sourceImagePath, outputPath) {
     );
 }
 
-async function renderProofSheet(browser, tiles, titleText, outputPath) {
+async function renderProofSheet(compositor, tiles, titleText, outputPath) {
     const payload = {
         title: titleText,
         tiles: tiles.map((tile) => ({
@@ -437,8 +657,7 @@ async function renderProofSheet(browser, tiles, titleText, outputPath) {
             dataUrl: imageFileToDataUrl(tile.filePath),
         })),
     };
-    return renderCanvasToPng(
-        browser,
+    return compositor.renderToPng(
         async ({ title, tiles: items }) => {
             const loaded = await Promise.all(
                 items.map(
@@ -533,62 +752,144 @@ async function renderProofSheet(browser, tiles, titleText, outputPath) {
     );
 }
 
-async function renderDiffPair(browser, beforeImagePath, afterImagePath, outputPath) {
+async function renderDiffPair(compositor, beforeImagePath, afterImagePath, outputPath) {
     const payload = {
         beforeUrl: imageFileToDataUrl(beforeImagePath),
         afterUrl: imageFileToDataUrl(afterImagePath),
     };
-    return renderCanvasToPng(
-        browser,
-        async ({ beforeUrl, afterUrl }) => {
-            function loadImage(source) {
-                return new Promise((resolve, reject) => {
-                    const image = new Image();
-                    image.onload = () => resolve(image);
-                    image.onerror = () => reject(new Error("Failed to decode diff image"));
-                    image.src = source;
-                });
+    const result = await compositor.evaluate(async ({ beforeUrl, afterUrl }) => {
+        function loadImage(source) {
+            return new Promise((resolve, reject) => {
+                const image = new Image();
+                image.onload = () => resolve(image);
+                image.onerror = () => reject(new Error("Failed to decode diff image"));
+                image.src = source;
+            });
+        }
+        const [beforeImage, afterImage] = await Promise.all([loadImage(beforeUrl), loadImage(afterUrl)]);
+        const padding = 24;
+        const gap = 16;
+        const labelHeight = 30;
+        const tileMaxWidth = 640;
+
+        const targetWidth = Math.min(
+            tileMaxWidth,
+            Math.max(beforeImage.naturalWidth, afterImage.naturalWidth)
+        );
+        const beforeHeight = Math.round((beforeImage.naturalHeight * targetWidth) / beforeImage.naturalWidth);
+        const afterHeight = Math.round((afterImage.naturalHeight * targetWidth) / afterImage.naturalWidth);
+        const compareHeight = Math.max(beforeHeight, afterHeight);
+
+        const beforeCanvas = document.createElement("canvas");
+        beforeCanvas.width = targetWidth;
+        beforeCanvas.height = compareHeight;
+        const beforeCtx = beforeCanvas.getContext("2d", { willReadFrequently: true });
+        beforeCtx.fillStyle = "#18181b";
+        beforeCtx.fillRect(0, 0, targetWidth, compareHeight);
+        beforeCtx.drawImage(beforeImage, 0, 0, targetWidth, beforeHeight);
+
+        const afterCanvas = document.createElement("canvas");
+        afterCanvas.width = targetWidth;
+        afterCanvas.height = compareHeight;
+        const afterCtx = afterCanvas.getContext("2d", { willReadFrequently: true });
+        afterCtx.fillStyle = "#18181b";
+        afterCtx.fillRect(0, 0, targetWidth, compareHeight);
+        afterCtx.drawImage(afterImage, 0, 0, targetWidth, afterHeight);
+
+        const beforeData = beforeCtx.getImageData(0, 0, targetWidth, compareHeight).data;
+        const afterData = afterCtx.getImageData(0, 0, targetWidth, compareHeight).data;
+
+        const heatCanvas = document.createElement("canvas");
+        heatCanvas.width = targetWidth;
+        heatCanvas.height = compareHeight;
+        const heatCtx = heatCanvas.getContext("2d");
+        const heatImage = heatCtx.createImageData(targetWidth, compareHeight);
+        const heatData = heatImage.data;
+
+        let changedPixels = 0;
+        let maxDelta = 0;
+        const totalPixels = targetWidth * compareHeight;
+        for (let offset = 0; offset < totalPixels * 4; offset += 4) {
+            const diffR = Math.abs(beforeData[offset] - afterData[offset]);
+            const diffG = Math.abs(beforeData[offset + 1] - afterData[offset + 1]);
+            const diffB = Math.abs(beforeData[offset + 2] - afterData[offset + 2]);
+            const delta = Math.max(diffR, diffG, diffB);
+            if (delta > maxDelta) {
+                maxDelta = delta;
             }
-            const [beforeImage, afterImage] = await Promise.all([loadImage(beforeUrl), loadImage(afterUrl)]);
-            const padding = 24;
-            const gap = 20;
-            const labelHeight = 30;
-            const tileMaxWidth = 880;
-            const beforeScale = Math.min(1, tileMaxWidth / beforeImage.naturalWidth);
-            const afterScale = Math.min(1, tileMaxWidth / afterImage.naturalWidth);
-            const beforeWidth = Math.round(beforeImage.naturalWidth * beforeScale);
-            const beforeHeight = Math.round(beforeImage.naturalHeight * beforeScale);
-            const afterWidth = Math.round(afterImage.naturalWidth * afterScale);
-            const afterHeight = Math.round(afterImage.naturalHeight * afterScale);
-            const maxHeight = Math.max(beforeHeight, afterHeight);
+            if (delta > 16) {
+                changedPixels += 1;
+                heatData[offset] = 239;
+                heatData[offset + 1] = 68;
+                heatData[offset + 2] = 68;
+                heatData[offset + 3] = 230;
+            } else {
+                const gray = Math.round(
+                    (afterData[offset] * 0.2126 + afterData[offset + 1] * 0.7152 + afterData[offset + 2] * 0.0722) * 0.42
+                );
+                heatData[offset] = gray;
+                heatData[offset + 1] = gray;
+                heatData[offset + 2] = gray;
+                heatData[offset + 3] = 255;
+            }
+        }
+        heatCtx.putImageData(heatImage, 0, 0);
 
-            const canvas = document.createElement("canvas");
-            canvas.width = padding * 2 + beforeWidth + gap + afterWidth;
-            canvas.height = padding * 2 + labelHeight + maxHeight;
-            const ctx = canvas.getContext("2d");
-            ctx.fillStyle = "#0e0e11";
-            ctx.fillRect(0, 0, canvas.width, canvas.height);
+        const changedPercent = totalPixels > 0 ? Number(((changedPixels / totalPixels) * 100).toFixed(2)) : 0;
 
-            ctx.font = "600 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
-            ctx.textBaseline = "middle";
-            ctx.fillStyle = "#a1a1aa";
-            ctx.fillText("BEFORE", padding, padding + 12);
-            ctx.drawImage(beforeImage, padding, padding + labelHeight, beforeWidth, beforeHeight);
+        const canvas = document.createElement("canvas");
+        canvas.width = padding * 2 + targetWidth * 3 + gap * 2;
+        canvas.height = padding * 2 + labelHeight + compareHeight;
+        const ctx = canvas.getContext("2d");
+        ctx.fillStyle = "#0e0e11";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-            const afterX = padding + beforeWidth + gap;
-            ctx.fillStyle = "#f4f4f5";
-            ctx.fillText("AFTER", afterX, padding + 12);
-            ctx.drawImage(afterImage, afterX, padding + labelHeight, afterWidth, afterHeight);
+        ctx.font = "600 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+        ctx.textBaseline = "middle";
 
-            ctx.strokeStyle = "rgba(255,255,255,0.16)";
-            ctx.lineWidth = 1;
-            ctx.strokeRect(padding + 0.5, padding + labelHeight + 0.5, beforeWidth - 1, beforeHeight - 1);
-            ctx.strokeRect(afterX + 0.5, padding + labelHeight + 0.5, afterWidth - 1, afterHeight - 1);
-            return canvas.toDataURL("image/png");
-        },
-        payload,
-        outputPath
-    );
+        ctx.fillStyle = "#a1a1aa";
+        ctx.fillText("BEFORE", padding, padding + 12);
+        ctx.drawImage(beforeCanvas, padding, padding + labelHeight);
+
+        const afterX = padding + targetWidth + gap;
+        ctx.fillStyle = "#f4f4f5";
+        ctx.fillText("AFTER", afterX, padding + 12);
+        ctx.drawImage(afterCanvas, afterX, padding + labelHeight);
+
+        const heatX = afterX + targetWidth + gap;
+        ctx.fillStyle = changedPixels > 0 ? "#f87171" : "#86efac";
+        ctx.fillText(`DIFF (${changedPercent}% changed)`, heatX, padding + 12);
+        ctx.drawImage(heatCanvas, heatX, padding + labelHeight);
+
+        ctx.strokeStyle = "rgba(255,255,255,0.16)";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(padding + 0.5, padding + labelHeight + 0.5, targetWidth - 1, compareHeight - 1);
+        ctx.strokeRect(afterX + 0.5, padding + labelHeight + 0.5, targetWidth - 1, compareHeight - 1);
+        ctx.strokeRect(heatX + 0.5, padding + labelHeight + 0.5, targetWidth - 1, compareHeight - 1);
+
+        return {
+            dataUrl: canvas.toDataURL("image/png"),
+            changedPixels,
+            totalPixels,
+            changedPercent,
+            maxDelta,
+            identical: changedPixels === 0,
+        };
+    }, payload);
+
+    if (!result || !result.dataUrl) {
+        return null;
+    }
+    const base64 = result.dataUrl.replace(/^data:image\/png;base64,/, "");
+    fs.writeFileSync(outputPath, Buffer.from(base64, "base64"));
+    return {
+        path: outputPath,
+        changedPixels: result.changedPixels,
+        totalPixels: result.totalPixels,
+        changedPercent: result.changedPercent,
+        maxDelta: result.maxDelta,
+        identical: result.identical,
+    };
 }
 
 function escapeHtml(text) {
@@ -599,7 +900,7 @@ function escapeHtml(text) {
         .replaceAll('"', "&quot;");
 }
 
-function buildReviewHtml(targetUrl, relativeFiles, dpr) {
+function buildReviewHtml(targetUrl, relativeFiles, dpr, pixelDiff) {
     const entries = [];
     if (relativeFiles.desktopLight) {
         entries.push({ key: "1", id: "desktop-light", label: "Desktop Light", file: relativeFiles.desktopLight });
@@ -661,7 +962,7 @@ function buildReviewHtml(targetUrl, relativeFiles, dpr) {
 <body>
 <div class="stage">
   <div class="meta">
-    <div><strong id="view-label">Proof</strong> <span>${escapeHtml(targetUrl)} (${dpr}x DPR)</span></div>
+    <div><strong id="view-label">Proof</strong> <span>${escapeHtml(targetUrl)} (${dpr}x DPR${pixelDiff ? ` | diff ${pixelDiff.changedPercent}%` : ""})</span></div>
     <div>Keys: L/D Light/Dark, M Mobile Dark, F Mobile Full, B/A Before/After, 1-7 Views, Z Fit/1:1</div>
   </div>
   <div id="frame" class="frame"><img id="preview" alt="Proof view" /></div>
@@ -774,81 +1075,77 @@ export async function captureProofPack(browser, targetUrl, options = {}) {
 
     const primaryTheme = themes.includes("light") ? "light" : themes[0];
     const hasDarkTheme = themes.includes("dark");
-
-    const desktopContext = await browser.newContext({
-        viewport: { width: desktop.width, height: desktop.height },
-        deviceScaleFactor: dpr,
-        colorScheme: primaryTheme,
-    });
+    const needSeparateDark = hasDarkTheme && primaryTheme !== "dark";
 
     const tempStatePaths = [];
-    try {
-        const page = await desktopContext.newPage();
-        await navigateSettled(page, targetUrl);
-        await waitForPageSettled(page, options);
+    let stateStripEntries = null;
+    let desktopPrimaryTargets = [];
+    let desktopDarkTargets = [];
 
-        await applyTheme(page, primaryTheme);
-        const primaryDesktopKey = primaryTheme === "dark" ? "desktopDark" : "desktopLight";
-        const primaryDesktopFile = primaryTheme === "dark" ? "desktop-dark.png" : "desktop-light.png";
-        await page.screenshot({ path: registerFile(primaryDesktopKey, primaryDesktopFile) });
+    const captureDesktopPrimary = async () => {
+        const desktopContext = await browser.newContext({
+            viewport: { width: desktop.width, height: desktop.height },
+            deviceScaleFactor: dpr,
+            colorScheme: primaryTheme,
+        });
+        try {
+            const page = await desktopContext.newPage();
+            await navigateSettled(page, targetUrl);
+            await waitForPageSettled(page, options);
 
-        const boxes = await findRegionBoxes(page);
-        const heroClip = clampClip(boxes.heroBox, desktop, 32, 900, 520);
-        if (heroClip) {
-            await page.screenshot({ path: registerFile("cropHero", "crop-hero.png"), clip: heroClip });
-        }
-        const controlsClip = clampClip(boxes.controlsBox, desktop, 24, 900, 360);
-        if (controlsClip) {
-            await page.screenshot({ path: registerFile("cropControls", "crop-controls.png"), clip: controlsClip });
-        }
+            await applyTheme(page, primaryTheme);
+            const primaryDesktopKey = primaryTheme === "dark" ? "desktopDark" : "desktopLight";
+            const primaryDesktopFile = primaryTheme === "dark" ? "desktop-dark.png" : "desktop-light.png";
+            await page.screenshot({ path: registerFile(primaryDesktopKey, primaryDesktopFile) });
+            desktopPrimaryTargets = await collectPixelContrastTargets(page);
 
-        if (boxes.stateCandidateIndex >= 0 && boxes.stateCandidateBox) {
-            const stateClip = clampClip(boxes.stateCandidateBox, desktop, 16, 480, 180);
-            if (stateClip) {
-                const restPath = path.join(proofDirectory, "__state-rest.png");
-                const hoverPath = path.join(proofDirectory, "__state-hover.png");
-                const focusPath = path.join(proofDirectory, "__state-focus.png");
-                tempStatePaths.push(restPath, hoverPath, focusPath);
+            const boxes = await findRegionBoxes(page);
+            const heroClip = clampClip(boxes.heroBox, desktop, 32, 900, 520);
+            if (heroClip) {
+                await page.screenshot({ path: registerFile("cropHero", "crop-hero.png"), clip: heroClip });
+            }
+            const controlsClip = clampClip(boxes.controlsBox, desktop, 24, 900, 360);
+            if (controlsClip) {
+                await page.screenshot({ path: registerFile("cropControls", "crop-controls.png"), clip: controlsClip });
+            }
 
-                await page.screenshot({ path: restPath, clip: stateClip });
+            if (boxes.stateCandidateIndex >= 0 && boxes.stateCandidateBox) {
+                const stateClip = clampClip(boxes.stateCandidateBox, desktop, 16, 480, 180);
+                if (stateClip) {
+                    const restPath = path.join(proofDirectory, "__state-rest.png");
+                    const hoverPath = path.join(proofDirectory, "__state-hover.png");
+                    const focusPath = path.join(proofDirectory, "__state-focus.png");
+                    tempStatePaths.push(restPath, hoverPath, focusPath);
 
-                const candidateLocator = page.locator("button:not([disabled]), a[href]").nth(boxes.stateCandidateIndex);
-                await candidateLocator.hover({ force: true }).catch(() => {});
-                await settleFrames(page);
-                await page.screenshot({ path: hoverPath, clip: stateClip });
+                    await page.screenshot({ path: restPath, clip: stateClip });
 
-                await page.mouse.move(0, 0).catch(() => {});
-                await candidateLocator.evaluate((element) => {
-                    element.focus({ focusVisible: true });
-                }).catch(() => {});
-                await settleFrames(page);
-                await page.screenshot({ path: focusPath, clip: stateClip });
+                    const candidateLocator = page.locator("button:not([disabled]), a[href]").nth(boxes.stateCandidateIndex);
+                    await candidateLocator.hover({ force: true }).catch(() => {});
+                    await settleFrames(page);
+                    await page.screenshot({ path: hoverPath, clip: stateClip });
 
-                await stitchStateStrip(
-                    browser,
-                    [
+                    await page.mouse.move(0, 0).catch(() => {});
+                    await candidateLocator
+                        .evaluate((element) => {
+                            element.focus({ focusVisible: true });
+                        })
+                        .catch(() => {});
+                    await settleFrames(page);
+                    await page.screenshot({ path: focusPath, clip: stateClip });
+
+                    stateStripEntries = [
                         { label: "REST", filePath: restPath },
                         { label: "HOVER", filePath: hoverPath },
                         { label: "FOCUS", filePath: focusPath },
-                    ],
-                    registerFile("statesStrip", "states-strip.png")
-                );
-            }
-        }
-    } finally {
-        await desktopContext.close();
-        for (const tempPath of tempStatePaths) {
-            try {
-                if (fs.existsSync(tempPath)) {
-                    fs.unlinkSync(tempPath);
+                    ];
                 }
-            } catch {
-                // ignore temp cleanup error
             }
+        } finally {
+            await desktopContext.close();
         }
-    }
+    };
 
-    if (hasDarkTheme && primaryTheme !== "dark") {
+    const captureDesktopDark = async () => {
         const desktopDarkContext = await browser.newContext({
             viewport: { width: desktop.width, height: desktop.height },
             deviceScaleFactor: dpr,
@@ -860,61 +1157,68 @@ export async function captureProofPack(browser, targetUrl, options = {}) {
             await waitForPageSettled(desktopDarkPage, options);
             await applyTheme(desktopDarkPage, "dark");
             await desktopDarkPage.screenshot({ path: registerFile("desktopDark", "desktop-dark.png") });
+            desktopDarkTargets = await collectPixelContrastTargets(desktopDarkPage);
         } finally {
             await desktopDarkContext.close();
         }
-    }
+    };
 
-    const tabletContext = await browser.newContext({
-        viewport: { width: tablet.width, height: tablet.height },
-        deviceScaleFactor: dpr,
-        colorScheme: primaryTheme,
-        hasTouch: true,
-        isMobile: false,
-    });
-    try {
-        const tabletPage = await tabletContext.newPage();
-        await navigateSettled(tabletPage, targetUrl);
-        await waitForPageSettled(tabletPage, options);
-        await applyTheme(tabletPage, primaryTheme);
-        await tabletPage.screenshot({ path: registerFile("tabletLight", "tablet-light.png") });
-    } finally {
-        await tabletContext.close();
-    }
-
-    const mobileContext = await browser.newContext({
-        viewport: { width: mobile.width, height: mobile.height },
-        deviceScaleFactor: dpr,
-        colorScheme: primaryTheme,
-        hasTouch: true,
-        isMobile: false,
-    });
-    try {
-        const mobilePage = await mobileContext.newPage();
-        await navigateSettled(mobilePage, targetUrl);
-        await waitForPageSettled(mobilePage, options);
-        await applyTheme(mobilePage, primaryTheme);
-        await mobilePage.screenshot({ path: registerFile("mobileLight", "mobile-light.png") });
-
-        const scrollHeight = await mobilePage.evaluate(() => Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight || 0));
-        const cappedHeight = Math.min(Math.max(scrollHeight, mobile.height), 6000);
-        if (cappedHeight > mobile.height + 80) {
-            await mobilePage.screenshot({
-                path: registerFile("mobileFull", "mobile-full.png"),
-                fullPage: true,
-                clip: { x: 0, y: 0, width: mobile.width, height: cappedHeight },
-            });
-        } else {
-            await mobilePage.screenshot({
-                path: registerFile("mobileFull", "mobile-full.png"),
-                fullPage: true,
-            });
+    const captureTabletLight = async () => {
+        const tabletContext = await browser.newContext({
+            viewport: { width: tablet.width, height: tablet.height },
+            deviceScaleFactor: dpr,
+            colorScheme: primaryTheme,
+            hasTouch: true,
+            isMobile: false,
+        });
+        try {
+            const tabletPage = await tabletContext.newPage();
+            await navigateSettled(tabletPage, targetUrl);
+            await waitForPageSettled(tabletPage, options);
+            await applyTheme(tabletPage, primaryTheme);
+            await tabletPage.screenshot({ path: registerFile("tabletLight", "tablet-light.png") });
+        } finally {
+            await tabletContext.close();
         }
-    } finally {
-        await mobileContext.close();
-    }
+    };
 
-    if (hasDarkTheme && primaryTheme !== "dark") {
+    const captureMobilePrimary = async () => {
+        const mobileContext = await browser.newContext({
+            viewport: { width: mobile.width, height: mobile.height },
+            deviceScaleFactor: dpr,
+            colorScheme: primaryTheme,
+            hasTouch: true,
+            isMobile: false,
+        });
+        try {
+            const mobilePage = await mobileContext.newPage();
+            await navigateSettled(mobilePage, targetUrl);
+            await waitForPageSettled(mobilePage, options);
+            await applyTheme(mobilePage, primaryTheme);
+            await mobilePage.screenshot({ path: registerFile("mobileLight", "mobile-light.png") });
+
+            const scrollHeight = await mobilePage.evaluate(() =>
+                Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight || 0)
+            );
+            const cappedHeight = Math.min(Math.max(scrollHeight, mobile.height), 6000);
+            if (cappedHeight > mobile.height + 80) {
+                await mobilePage.screenshot({
+                    path: registerFile("mobileFull", "mobile-full.png"),
+                    fullPage: true,
+                    clip: { x: 0, y: 0, width: mobile.width, height: cappedHeight },
+                });
+            } else {
+                await mobilePage.screenshot({
+                    path: registerFile("mobileFull", "mobile-full.png"),
+                    fullPage: true,
+                });
+            }
+        } finally {
+            await mobileContext.close();
+        }
+    };
+
+    const captureMobileDark = async () => {
         const mobileDarkContext = await browser.newContext({
             viewport: { width: mobile.width, height: mobile.height },
             deviceScaleFactor: dpr,
@@ -931,62 +1235,124 @@ export async function captureProofPack(browser, targetUrl, options = {}) {
         } finally {
             await mobileDarkContext.close();
         }
+    };
+
+    const captureTasks = [captureDesktopPrimary(), captureTabletLight(), captureMobilePrimary()];
+    if (needSeparateDark) {
+        captureTasks.push(captureDesktopDark(), captureMobileDark());
     }
 
-    const gridSourcePath = absoluteFiles.desktopLight || absoluteFiles.desktopDark;
-    if (gridSourcePath) {
-        await renderEdgeRulerImage(
-            browser,
-            gridSourcePath,
-            registerFile("desktopLightGrid", "desktop-light-grid.png")
-        );
-    }
+    const compositor = createCompositor(browser);
+    let pixelDiff = null;
+    const pixelContrast = {};
 
-    const beforeImagePath = resolveBeforeImagePath(options.beforePath);
-    if (beforeImagePath && gridSourcePath) {
-        const copiedBeforePath = registerFile("before", `before${path.extname(beforeImagePath) || ".png"}`);
-        if (path.resolve(beforeImagePath) !== path.resolve(copiedBeforePath)) {
-            fs.copyFileSync(beforeImagePath, copiedBeforePath);
+    try {
+        await Promise.all(captureTasks);
+
+        if (stateStripEntries) {
+            await stitchStateStrip(compositor, stateStripEntries, registerFile("statesStrip", "states-strip.png"));
         }
-        await renderDiffPair(browser, beforeImagePath, gridSourcePath, registerFile("diffPair", "diff-pair.png"));
-    }
 
-    const sheetTiles = [];
-    if (absoluteFiles.desktopLight) {
-        sheetTiles.push({ label: `DESKTOP LIGHT (${desktop.width}x${desktop.height} @${dpr}x)`, filePath: absoluteFiles.desktopLight, colSpan: 1 });
-    }
-    if (absoluteFiles.desktopDark) {
-        sheetTiles.push({ label: `DESKTOP DARK (${desktop.width}x${desktop.height} @${dpr}x)`, filePath: absoluteFiles.desktopDark, colSpan: 1 });
-    }
-    if (absoluteFiles.tabletLight) {
-        sheetTiles.push({ label: `TABLET (${tablet.width}x${tablet.height} @${dpr}x touch)`, filePath: absoluteFiles.tabletLight, colSpan: 1 });
-    }
-    if (absoluteFiles.mobileLight) {
-        sheetTiles.push({ label: `MOBILE (${mobile.width}x${mobile.height} @${dpr}x touch)`, filePath: absoluteFiles.mobileLight, colSpan: 1 });
-    }
-    if (absoluteFiles.mobileDark) {
-        sheetTiles.push({ label: `MOBILE DARK (${mobile.width}x${mobile.height} @${dpr}x touch)`, filePath: absoluteFiles.mobileDark, colSpan: 1 });
-    }
-    if (absoluteFiles.cropHero) {
-        sheetTiles.push({ label: "HERO 1:1 CROP", filePath: absoluteFiles.cropHero, colSpan: 1 });
-    }
-    if (absoluteFiles.cropControls) {
-        sheetTiles.push({ label: "CONTROLS 1:1 CROP", filePath: absoluteFiles.cropControls, colSpan: 1 });
-    }
-    if (absoluteFiles.statesStrip) {
-        sheetTiles.push({ label: "STATES (REST / HOVER / FOCUS)", filePath: absoluteFiles.statesStrip, colSpan: 1 });
-    }
-    if (sheetTiles.length > 0) {
-        await renderProofSheet(
-            browser,
-            sheetTiles,
-            `loupe Proof Pack | ${targetUrl} | ${dpr}x DPR`,
-            registerFile("proofSheet", "proof-sheet.png")
-        );
+        const gridSourcePath = absoluteFiles.desktopLight || absoluteFiles.desktopDark;
+        if (gridSourcePath) {
+            await renderEdgeRulerImage(compositor, gridSourcePath, registerFile("desktopLightGrid", "desktop-light-grid.png"));
+        }
+
+        const beforeImagePath = resolveBeforeImagePath(options.beforePath);
+        if (beforeImagePath && gridSourcePath) {
+            const copiedBeforePath = registerFile("before", `before${path.extname(beforeImagePath) || ".png"}`);
+            if (path.resolve(beforeImagePath) !== path.resolve(copiedBeforePath)) {
+                fs.copyFileSync(beforeImagePath, copiedBeforePath);
+            }
+            const diffStats = await renderDiffPair(
+                compositor,
+                beforeImagePath,
+                gridSourcePath,
+                registerFile("diffPair", "diff-pair.png")
+            );
+            if (diffStats) {
+                pixelDiff = {
+                    changedPixels: diffStats.changedPixels,
+                    totalPixels: diffStats.totalPixels,
+                    changedPercent: diffStats.changedPercent,
+                    maxDelta: diffStats.maxDelta,
+                    identical: diffStats.identical,
+                };
+            }
+        }
+
+        if (primaryTheme === "dark") {
+            pixelContrast.desktopDark = await measurePixelContrast(
+                compositor,
+                absoluteFiles.desktopDark,
+                desktopPrimaryTargets,
+                dpr
+            );
+        } else {
+            pixelContrast.desktopLight = await measurePixelContrast(
+                compositor,
+                absoluteFiles.desktopLight,
+                desktopPrimaryTargets,
+                dpr
+            );
+            if (absoluteFiles.desktopDark && desktopDarkTargets.length > 0) {
+                pixelContrast.desktopDark = await measurePixelContrast(
+                    compositor,
+                    absoluteFiles.desktopDark,
+                    desktopDarkTargets,
+                    dpr
+                );
+            }
+        }
+
+        const sheetTiles = [];
+        if (absoluteFiles.desktopLight) {
+            sheetTiles.push({ label: `DESKTOP LIGHT (${desktop.width}x${desktop.height} @${dpr}x)`, filePath: absoluteFiles.desktopLight, colSpan: 1 });
+        }
+        if (absoluteFiles.desktopDark) {
+            sheetTiles.push({ label: `DESKTOP DARK (${desktop.width}x${desktop.height} @${dpr}x)`, filePath: absoluteFiles.desktopDark, colSpan: 1 });
+        }
+        if (absoluteFiles.tabletLight) {
+            sheetTiles.push({ label: `TABLET (${tablet.width}x${tablet.height} @${dpr}x touch)`, filePath: absoluteFiles.tabletLight, colSpan: 1 });
+        }
+        if (absoluteFiles.mobileLight) {
+            sheetTiles.push({ label: `MOBILE (${mobile.width}x${mobile.height} @${dpr}x touch)`, filePath: absoluteFiles.mobileLight, colSpan: 1 });
+        }
+        if (absoluteFiles.mobileDark) {
+            sheetTiles.push({ label: `MOBILE DARK (${mobile.width}x${mobile.height} @${dpr}x touch)`, filePath: absoluteFiles.mobileDark, colSpan: 1 });
+        }
+        if (absoluteFiles.cropHero) {
+            sheetTiles.push({ label: "HERO 1:1 CROP", filePath: absoluteFiles.cropHero, colSpan: 1 });
+        }
+        if (absoluteFiles.cropControls) {
+            sheetTiles.push({ label: "CONTROLS 1:1 CROP", filePath: absoluteFiles.cropControls, colSpan: 1 });
+        }
+        if (absoluteFiles.statesStrip) {
+            sheetTiles.push({ label: "STATES (REST / HOVER / FOCUS)", filePath: absoluteFiles.statesStrip, colSpan: 1 });
+        }
+        if (sheetTiles.length > 0) {
+            await renderProofSheet(
+                compositor,
+                sheetTiles,
+                `loupe Proof Pack | ${targetUrl} | ${dpr}x DPR`,
+                registerFile("proofSheet", "proof-sheet.png")
+            );
+        }
+    } finally {
+        await compositor.close();
+        for (const tempPath of tempStatePaths) {
+            try {
+                if (fs.existsSync(tempPath)) {
+                    fs.unlinkSync(tempPath);
+                }
+            } catch {
+                // ignore temp cleanup error
+            }
+        }
     }
 
     const reviewPath = registerFile("reviewHtml", "review.html");
-    fs.writeFileSync(reviewPath, buildReviewHtml(targetUrl, relativeFiles, dpr), "utf8");
+    fs.writeFileSync(reviewPath, buildReviewHtml(targetUrl, relativeFiles, dpr, pixelDiff), "utf8");
 
     const portableManifest = {
         url: targetUrl,
@@ -994,6 +1360,8 @@ export async function captureProofPack(browser, targetUrl, options = {}) {
         dpr,
         themes,
         viewports: { desktop, tablet, mobile },
+        ...(pixelDiff ? { pixelDiff } : {}),
+        ...(Object.keys(pixelContrast).length > 0 ? { pixelContrast } : {}),
         files: relativeFiles,
     };
     const manifestPath = registerFile("manifest", "manifest.json");
