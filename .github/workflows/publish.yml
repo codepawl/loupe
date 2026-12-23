@@ -1,0 +1,52 @@
+name: Publish npm package
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Ensure Chromium is available
+        run: |
+          if [ ! -x /usr/bin/google-chrome ]; then
+            pnpm exec playwright-core install chromium
+          fi
+
+      - name: Run unit and Playwright integration tests
+        env:
+          LOUPE_CHROME_PATH: /usr/bin/google-chrome
+        run: pnpm test
+
+      - name: Run loupe-bench quality gate
+        env:
+          LOUPE_CHROME_PATH: /usr/bin/google-chrome
+        run: pnpm run bench
+
+      - name: Publish @codepawlhq/loupe
+        run: |
+          npm --version
+          tgz=$(pnpm pack | tail -n 1)
+          npm publish "$tgz" --access public --provenance
