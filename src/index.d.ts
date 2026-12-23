@@ -8,7 +8,7 @@ export interface ViewportSpec {
     isMobile?: boolean;
 }
 
-export type ViewportPresetName = "desktop-lg" | "desktop" | "tablet" | "tablet-landscape" | "narrow" | "mobile" | "reflow";
+export type ViewportPresetName = "desktop-xl" | "desktop-lg" | "desktop" | "tablet" | "tablet-landscape" | "narrow" | "mobile" | "reflow";
 export type ProbePresetName = "default" | "responsive" | "app" | "landing" | "strict";
 export type OutputFormat = "text" | "agent" | "json";
 

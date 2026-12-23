@@ -223,18 +223,20 @@ test("taste bank API, CLI, and variant review harness round-trip cleanly with PO
 
 test("responsive preset enables touch emulation on tablet/mobile/reflow and triggers pointer: coarse", async () => {
     const parsed = parseArguments(["--url", "http://127.0.0.1:5173", "--preset", "responsive"]);
-    assert.equal(parsed.viewports.length, 4);
+    assert.equal(parsed.viewports.length, 5);
     assert.equal(parsed.viewports[0].width, 1440);
     assert.equal(parsed.viewports[0].touch, false);
-    assert.equal(parsed.viewports[1].width, 768);
-    assert.equal(parsed.viewports[1].touch, true);
-    assert.equal(parsed.viewports[1].isMobile, false);
-    assert.equal(parsed.viewports[2].width, 390);
+    assert.equal(parsed.viewports[1].width, 1920);
+    assert.equal(parsed.viewports[1].touch, false);
+    assert.equal(parsed.viewports[2].width, 768);
     assert.equal(parsed.viewports[2].touch, true);
     assert.equal(parsed.viewports[2].isMobile, false);
-    assert.equal(parsed.viewports[3].width, 320);
+    assert.equal(parsed.viewports[3].width, 390);
     assert.equal(parsed.viewports[3].touch, true);
     assert.equal(parsed.viewports[3].isMobile, false);
+    assert.equal(parsed.viewports[4].width, 320);
+    assert.equal(parsed.viewports[4].touch, true);
+    assert.equal(parsed.viewports[4].isMobile, false);
 
     const tempDir = makeTempDir("loupe-touch-test-");
     try {

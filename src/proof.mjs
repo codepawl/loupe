@@ -478,7 +478,7 @@ async function renderProofSheet(browser, tiles, titleText, outputPath) {
             const rowLayouts = rows.map((row) => {
                 const placed = row.map((item) => {
                     const boxWidth = item.span === 2 ? canvasWidth - padding * 2 : halfWidth;
-                    const maxTileHeight = item.span === 2 ? 520 : 480;
+                    const maxTileHeight = item.span === 2 ? 600 : 560;
                     const scale = Math.min(boxWidth / item.image.naturalWidth, maxTileHeight / item.image.naturalHeight, 1);
                     const drawWidth = Math.round(item.image.naturalWidth * scale);
                     const drawHeight = Math.round(item.image.naturalHeight * scale);
@@ -517,11 +517,11 @@ async function renderProofSheet(browser, tiles, titleText, outputPath) {
                     const imageX = cursorX + Math.round((item.boxWidth - item.drawWidth) / 2);
                     const imageY = cursorY + labelHeight;
                     ctx.fillStyle = "#18181b";
-                    ctx.fillRect(cursorX, imageY, item.boxWidth, row.rowHeight - labelHeight);
+                    ctx.fillRect(imageX, imageY, item.drawWidth, item.drawHeight);
                     ctx.drawImage(item.image, imageX, imageY, item.drawWidth, item.drawHeight);
                     ctx.strokeStyle = "rgba(255,255,255,0.12)";
                     ctx.lineWidth = 1;
-                    ctx.strokeRect(cursorX + 0.5, imageY + 0.5, item.boxWidth - 1, row.rowHeight - labelHeight - 1);
+                    ctx.strokeRect(imageX + 0.5, imageY + 0.5, item.drawWidth - 1, item.drawHeight - 1);
                     cursorX += item.boxWidth + gap;
                 }
                 cursorY += row.rowHeight + gap;

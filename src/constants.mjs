@@ -1,6 +1,7 @@
 export const VIEWPORT_PRESETS = Object.freeze({
     // Keep isMobile false across presets: Chromium mobile mode auto-expands window.innerWidth on overflow,
     // hiding real horizontal-overflow bugs. hasTouch alone triggers (pointer: coarse) and (hover: none).
+    "desktop-xl": { name: "desktop-1920x1080", width: 1920, height: 1080, touch: false, isMobile: false },
     "desktop-lg": { name: "desktop-1440x900", width: 1440, height: 900, touch: false, isMobile: false },
     desktop: { name: "desktop-1280x720", width: 1280, height: 720, touch: false, isMobile: false },
     tablet: { name: "tablet-768x1024", width: 768, height: 1024, touch: true, isMobile: false },
@@ -20,6 +21,7 @@ export const PROBE_PRESETS = Object.freeze({
     responsive: Object.freeze({
         viewports: [
             VIEWPORT_PRESETS["desktop-lg"],
+            VIEWPORT_PRESETS["desktop-xl"],
             VIEWPORT_PRESETS.tablet,
             VIEWPORT_PRESETS.mobile,
             VIEWPORT_PRESETS.reflow,

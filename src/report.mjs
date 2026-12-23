@@ -16,6 +16,7 @@ const FIX_HINTS = Object.freeze({
     "action-overload": "Group secondary actions into a menu and keep a single high-emphasis primary CTA.",
     "placeholder-copy": "Replace leaked fallback tokens or guard null/NaN formatting before rendering.",
     "distorted-image": "Set object-fit: cover or object-fit: contain instead of object-fit: fill.",
+    "backdrop-gap": "Use inset-inline: 0; width: 100%; and object-fit: cover on full-bleed backdrops instead of capping width (for example max-width or min(1680px, 100vw)).",
     "broken-image": "Verify the image URL/path exists and returns HTTP 200.",
     "missing-alt-text": 'Add descriptive alt text, or alt="" for decorative images.',
     "unlabeled-control": "Add visible text, aria-label, title, or aria-labelledby to the button.",

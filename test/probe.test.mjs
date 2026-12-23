@@ -1971,3 +1971,86 @@ test("ignores asymmetric-sibling-alignment drift caused by CSS transform scale o
         assert.equal(result.passed, true, formatSummary(result));
     });
 });
+
+test("backdrop-gap catches capped wrappers and object-fit: contain media while ignoring full-bleed, rounded cards, and blur orbs", async () => {
+    const cappedHtml = `<!doctype html>
+    <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <style>
+      body { margin: 0; background: #111114; color: #fff; font-family: system-ui, sans-serif; }
+      .cp-hero-backdrop {
+        position: absolute; top: 0; left: 50%; transform: translateX(-50%);
+        width: min(1680px, 100vw); height: 760px; pointer-events: none; z-index: 0;
+        background: linear-gradient(135deg, #1b243a, #3b261b);
+      }
+      main { position: relative; z-index: 1; padding: 120px 24px; text-align: center; }
+    </style></head>
+    <body>
+      <div class="cp-hero-backdrop" aria-hidden="true"></div>
+      <main><h1>Wide desktop hero</h1></main>
+    </body></html>`;
+    await withFixture(cappedHtml, async (filePath) => {
+        const result = await runWithSharedBrowser({
+            file: filePath,
+            viewports: [VIEWPORT_PRESETS["desktop-xl"]],
+            crawl: false,
+            noScreenshots: true,
+        });
+        const findings = result.viewports[0].base.findings.filter((item) => item.kind === "backdrop-gap");
+        assert.equal(findings.length, 1, formatSummary(result));
+        assert.match(findings[0].message, /120px left \/ 120px right gap/);
+    });
+
+    const containDataUri =
+        "data:image/svg+xml," +
+        encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="800" height="600"><rect width="800" height="600" fill="#234"/></svg>');
+    const containHtml = `<!doctype html>
+    <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <style>
+      body { margin: 0; background: #111114; color: #fff; font-family: system-ui, sans-serif; }
+      .hero-bg { position: absolute; inset: 0 0 auto 0; width: 100%; height: 600px; pointer-events: none; z-index: 0; }
+      .hero-bg img { display: block; width: 100%; height: 100%; object-fit: contain; }
+      main { position: relative; z-index: 1; padding: 120px 24px; text-align: center; }
+    </style></head>
+    <body>
+      <div class="hero-bg" aria-hidden="true"><img src="${containDataUri}" alt="" /></div>
+      <main><h1>Letterboxed backdrop image</h1></main>
+    </body></html>`;
+    await withFixture(containHtml, async (filePath) => {
+        const result = await runWithSharedBrowser({
+            file: filePath,
+            viewports: [VIEWPORT_PRESETS["desktop-xl"]],
+            crawl: false,
+            noScreenshots: true,
+        });
+        const findings = result.viewports[0].base.findings.filter((item) => item.kind === "backdrop-gap");
+        assert.equal(findings.length, 1, formatSummary(result));
+        assert.match(findings[0].message, /object-fit: contain/);
+    });
+
+    const cleanFullBleedHtml = `<!doctype html>
+    <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <style>
+      body { margin: 0; background: #111114; color: #fff; font-family: system-ui, sans-serif; }
+      .cp-hero-backdrop { position: absolute; inset: 0 0 auto 0; width: 100%; height: 760px; pointer-events: none; z-index: 0; overflow: hidden; }
+      .cp-hero-backdrop img { display: block; width: 100%; height: 100%; object-fit: cover; }
+      .glow-orb { position: absolute; top: 80px; left: 50%; transform: translateX(-50%); width: 1100px; height: 420px; background: radial-gradient(#345, transparent); filter: blur(60px); pointer-events: none; z-index: 0; }
+      .decor-card { position: absolute; top: 120px; left: 50%; transform: translateX(-50%); width: 1100px; height: 320px; border-radius: 16px; background: #1f1f24; pointer-events: none; z-index: 0; }
+      main { position: relative; z-index: 1; padding: 120px 24px; text-align: center; }
+    </style></head>
+    <body>
+      <div class="cp-hero-backdrop" aria-hidden="true"><img src="${containDataUri}" alt="" /></div>
+      <div class="glow-orb" aria-hidden="true"></div>
+      <div class="decor-card" aria-hidden="true"></div>
+      <main><h1>Clean full-bleed hero</h1></main>
+    </body></html>`;
+    await withFixture(cleanFullBleedHtml, async (filePath) => {
+        const result = await runWithSharedBrowser({
+            file: filePath,
+            viewports: [VIEWPORT_PRESETS["desktop-xl"]],
+            crawl: false,
+            noScreenshots: true,
+        });
+        const findings = result.viewports[0].base.findings.filter((item) => item.kind === "backdrop-gap");
+        assert.equal(findings.length, 0, formatSummary(result));
+    });
+});

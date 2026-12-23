@@ -2021,6 +2021,196 @@ export async function inspectPageState(page) {
             }
         }
 
+        // backdrop-gap: capped/letterboxed full-bleed decorative backdrop wrappers or unfitted media children
+        // Note: decorative backdrops routinely carry aria-hidden="true", so scan raw DOM elements when no modal is open.
+        const isRenderedBackdrop = (element) => {
+            if (!element || element.closest('[hidden], [hidden="until-found"]')) {
+                return false;
+            }
+            const style = getStyle(element);
+            if (style.display === "none" || style.visibility === "hidden" || parseFloat(style.opacity) === 0) {
+                return false;
+            }
+            const box = getRect(element);
+            return box.width > 1 && box.height > 1;
+        };
+        const flaggedBackdrops = new WeakSet();
+        const isInsideFlaggedBackdrop = (element) => {
+            for (let ancestor = element.parentElement; ancestor; ancestor = ancestor.parentElement) {
+                if (flaggedBackdrops.has(ancestor)) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        const parseBackdropColor = (value) => {
+            const match = String(value || "").match(/rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[,/\s]+([\d.]+))?/i);
+            if (!match) {
+                return null;
+            }
+            const red = Number(match[1]);
+            const green = Number(match[2]);
+            const blue = Number(match[3]);
+            const alpha = match[4] === undefined ? 1 : Number(match[4]);
+            if (![red, green, blue, alpha].every(Number.isFinite)) {
+                return null;
+            }
+            return { red, green, blue, alpha };
+        };
+        const hasRoundedCorner = (style) => {
+            const corners = [
+                style.borderTopLeftRadius,
+                style.borderTopRightRadius,
+                style.borderBottomRightRadius,
+                style.borderBottomLeftRadius,
+            ];
+            return corners.some((value) => parseFloat(value) >= 8);
+        };
+        const bodyBgRaw = getStyle(document.body || document.documentElement).backgroundColor;
+        const bodyBg = parseBackdropColor(bodyBgRaw);
+        const backdropNamePattern =
+            /\b(backdrop|background|hero[-_]?bg|bg[-_]?(layer|image|media|wrap|canvas|video)|ambient|hero[-_]?wave)\b/i;
+
+        const backdropCandidates = activeModal ? [] : Array.from(document.body ? document.body.querySelectorAll("*") : []);
+        for (const element of backdropCandidates) {
+            if (element.closest("svg, canvas, script, style, noscript")) {
+                continue;
+            }
+            if (isInsideFlaggedBackdrop(element) || !isRenderedBackdrop(element)) {
+                continue;
+            }
+            if (element.matches("html, body")) {
+                continue;
+            }
+            const style = getStyle(element);
+            if (style.position !== "absolute" && style.position !== "fixed") {
+                continue;
+            }
+            const numericZ = style.zIndex === "auto" ? NaN : Number(style.zIndex);
+            if (getFloatingLayer(element) !== null && !(Number.isFinite(numericZ) && numericZ <= 0)) {
+                continue;
+            }
+            if (element.querySelector("button, a[href], input, select, textarea") !== null) {
+                continue;
+            }
+            const classText = typeof element.className === "string" ? element.className : "";
+            const isDecorative =
+                style.pointerEvents === "none" ||
+                element.getAttribute("aria-hidden") === "true" ||
+                (Number.isFinite(numericZ) && numericZ <= 0) ||
+                backdropNamePattern.test(`${element.id || ""} ${classText}`);
+            if (!isDecorative) {
+                continue;
+            }
+            if (hasRoundedCorner(style) || (style.filter && style.filter.includes("blur("))) {
+                continue;
+            }
+            const rect = getRect(element);
+            if (rect.height < 160 || rect.width < Math.max(400, viewportWidth * 0.5)) {
+                continue;
+            }
+            const elementArea = rect.width * rect.height;
+            const mediaNodes = Array.from(element.querySelectorAll("img, picture, video, canvas, svg")).filter(isRenderedBackdrop);
+            const hasCoveringMedia = mediaNodes.some((media) => {
+                const mediaRect = getRect(media);
+                return mediaRect.width * mediaRect.height >= elementArea * 0.7;
+            });
+            const ownBg = parseBackdropColor(style.backgroundColor);
+            const hasDistinctBg =
+                Boolean(ownBg && ownBg.alpha > 0.08) &&
+                (!bodyBg ||
+                    bodyBg.alpha <= 0.08 ||
+                    Math.abs(ownBg.red - bodyBg.red) +
+                        Math.abs(ownBg.green - bodyBg.green) +
+                        Math.abs(ownBg.blue - bodyBg.blue) >
+                        12);
+            const paintsBackdrop = style.backgroundImage !== "none" || hasCoveringMedia || hasDistinctBg;
+            if (!paintsBackdrop) {
+                continue;
+            }
+            const offsetParent = element.offsetParent || document.documentElement;
+            const parentRect =
+                offsetParent === document.body || offsetParent === document.documentElement
+                    ? { left: 0, right: viewportWidth, width: viewportWidth }
+                    : getRect(offsetParent);
+            if (parentRect.width < viewportWidth - 8) {
+                continue;
+            }
+
+            if (rect.width >= Math.max(400, viewportWidth * 0.55) && rect.width <= viewportWidth - 32) {
+                const leftGap = Math.round(rect.left - parentRect.left);
+                const rightGap = Math.round(parentRect.right - rect.right);
+                if (
+                    (leftGap >= 16 && rightGap >= 16) ||
+                    (Math.max(leftGap, rightGap) >= 32 && Math.min(leftGap, rightGap) >= -2)
+                ) {
+                    flaggedBackdrops.add(element);
+                    findings.push({
+                        kind: "backdrop-gap",
+                        element: describeElement(element),
+                        message: `Backdrop leaves ${leftGap}px left / ${rightGap}px right gap (${Math.round(rect.width)}px wide in ${Math.round(parentRect.width)}px viewport)`,
+                    });
+                    highlightBoxes.push({ label: "BACKDROP-GAP", ...boxOf(rect) });
+                    continue;
+                }
+            }
+
+            if (rect.width >= viewportWidth - 8) {
+                const mediaChildren = Array.from(element.querySelectorAll("img, video, canvas")).filter(isRenderedBackdrop);
+                for (const media of mediaChildren) {
+                    const mediaRect = getRect(media);
+                    if (mediaRect.height < 160) {
+                        continue;
+                    }
+                    const mediaStyle = getStyle(media);
+                    const childLeftGap = Math.round(mediaRect.left - rect.left);
+                    const childRightGap = Math.round(rect.right - mediaRect.right);
+                    let reportedMedia = false;
+
+                    if (
+                        media.tagName === "IMG" &&
+                        mediaStyle.objectFit === "contain" &&
+                        media.complete &&
+                        media.naturalWidth > 0 &&
+                        media.naturalHeight > 0
+                    ) {
+                        const naturalRatio = media.naturalWidth / media.naturalHeight;
+                        const renderedRatio = mediaRect.width / mediaRect.height;
+                        if (naturalRatio < renderedRatio) {
+                            const drawnWidth = mediaRect.height * naturalRatio;
+                            const sideGap = Math.round((mediaRect.width - drawnWidth) / 2);
+                            if (sideGap >= 16) {
+                                flaggedBackdrops.add(media);
+                                findings.push({
+                                    kind: "backdrop-gap",
+                                    element: describeElement(media),
+                                    message: `Backdrop image uses object-fit: contain and leaves ${sideGap}px left / ${sideGap}px right gap (${Math.round(drawnWidth)}px drawn in ${Math.round(mediaRect.width)}px box)`,
+                                });
+                                highlightBoxes.push({ label: "BACKDROP-GAP", ...boxOf(mediaRect) });
+                                reportedMedia = true;
+                            }
+                        }
+                    }
+
+                    if (
+                        !reportedMedia &&
+                        mediaRect.width >= viewportWidth * 0.5 &&
+                        mediaRect.width <= viewportWidth - 32 &&
+                        childLeftGap >= 16 &&
+                        childRightGap >= 16
+                    ) {
+                        flaggedBackdrops.add(media);
+                        findings.push({
+                            kind: "backdrop-gap",
+                            element: describeElement(media),
+                            message: `Backdrop media leaves ${childLeftGap}px left / ${childRightGap}px right gap (${Math.round(mediaRect.width)}px wide in ${Math.round(rect.width)}px backdrop)`,
+                        });
+                        highlightBoxes.push({ label: "BACKDROP-GAP", ...boxOf(mediaRect) });
+                    }
+                }
+            }
+        }
+
         const enrichWithLocation = (entry) => {
             const targetKey = entry.first || entry.element || "";
             const next = { ...entry };
