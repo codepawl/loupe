@@ -79,6 +79,105 @@ export async function checkFocusVisibility(page, maxSamples = 6) {
                     return parts.join(" > ");
                 };
 
+                const normalizeSourceLocation = (rawFile, rawLine) => {
+                    if (!rawFile || typeof rawFile !== "string") {
+                        return "";
+                    }
+                    let cleaned = rawFile.trim();
+                    if (!cleaned) {
+                        return "";
+                    }
+                    cleaned = cleaned.replace(/^https?:\/\/[^/]+/i, "").replace(/^file:\/\/\//i, "").replace(/^\/@fs\//i, "/").split("?")[0].split("#")[0];
+                    let embeddedLine = "";
+                    const lineSuffix = /:(\d+)(?::\d+)?$/.exec(cleaned);
+                    if (lineSuffix) {
+                        embeddedLine = lineSuffix[1];
+                        cleaned = cleaned.slice(0, lineSuffix.index);
+                    }
+                    cleaned = cleaned.replace(/\\/g, "/");
+                    if (!cleaned || cleaned.includes("node_modules/")) {
+                        return "";
+                    }
+                    const srcMarker = /(?:^|\/)(src\/.+)$/i.exec(cleaned);
+                    const rootMarker = srcMarker || /(?:^|\/)((?:app|pages|components|lib)\/.+)$/i.exec(cleaned);
+                    if (rootMarker) {
+                        cleaned = rootMarker[1];
+                    } else {
+                        const segments = cleaned.split("/").filter(Boolean);
+                        cleaned = segments.length > 2 ? segments.slice(-2).join("/") : segments.join("/");
+                    }
+                    const lineNumber = rawLine !== undefined && rawLine !== null && String(rawLine).trim() !== ""
+                        ? String(rawLine).trim().split(":")[0]
+                        : embeddedLine;
+                    return cleaned ? (lineNumber && /^\d+$/.test(lineNumber) ? `${cleaned}:${lineNumber}` : cleaned) : "";
+                };
+
+                const resolveSourceLocation = (element) => {
+                    try {
+                        let current = element;
+                        for (let depth = 0; current && current.nodeType === 1 && current !== document.body && depth < 6; depth += 1) {
+                            const astroFile = current.getAttribute("data-astro-source-file");
+                            if (astroFile) {
+                                const resolved = normalizeSourceLocation(astroFile, current.getAttribute("data-astro-source-loc"));
+                                if (resolved) {
+                                    return resolved;
+                                }
+                            }
+                            for (const attrName of ["data-source-loc", "data-loc", "data-source", "data-vite-dev-id"]) {
+                                const attrValue = current.getAttribute(attrName);
+                                if (attrValue) {
+                                    const resolved = normalizeSourceLocation(attrValue, null);
+                                    if (resolved) {
+                                        return resolved;
+                                    }
+                                }
+                            }
+                            const dataFile = current.getAttribute("data-file");
+                            if (dataFile) {
+                                const resolved = normalizeSourceLocation(dataFile, current.getAttribute("data-line"));
+                                if (resolved) {
+                                    return resolved;
+                                }
+                            }
+                            const svelteLoc = current.__svelte_meta?.loc;
+                            if (svelteLoc?.file) {
+                                const line = typeof svelteLoc.line === "number" ? svelteLoc.line + 1 : svelteLoc.line;
+                                const resolved = normalizeSourceLocation(svelteLoc.file, line);
+                                if (resolved) {
+                                    return resolved;
+                                }
+                            }
+                            const fiberKey = Object.getOwnPropertyNames(current).find(
+                                (key) => key.startsWith("__reactFiber$") || key.startsWith("__reactInternalInstance$")
+                            );
+                            if (fiberKey) {
+                                let fiber = current[fiberKey];
+                                for (let hop = 0; fiber && hop < 8; hop += 1) {
+                                    const source = fiber._debugSource || fiber._debugOwner?._debugSource;
+                                    if (source?.fileName) {
+                                        const resolved = normalizeSourceLocation(source.fileName, source.lineNumber);
+                                        if (resolved) {
+                                            return resolved;
+                                        }
+                                    }
+                                    fiber = fiber.return;
+                                }
+                            }
+                            const vueFile = current.__vueParentComponent?.type?.__file;
+                            if (vueFile) {
+                                const resolved = normalizeSourceLocation(vueFile, null);
+                                if (resolved) {
+                                    return resolved;
+                                }
+                            }
+                            current = current.parentElement;
+                        }
+                    } catch {
+                        return "";
+                    }
+                    return "";
+                };
+
                 const pickProps = (style) => ({
                     outlineStyle: style.outlineStyle,
                     outlineWidth: style.outlineWidth,
@@ -165,6 +264,7 @@ export async function checkFocusVisibility(page, maxSamples = 6) {
                     skip: false,
                     element: buildKey(active),
                     selector: buildSelector(active),
+                    source: resolveSourceLocation(active),
                     box: {
                         left: Math.round(rect.left),
                         top: Math.round(rect.top),
@@ -188,13 +288,17 @@ export async function checkFocusVisibility(page, maxSamples = 6) {
             }
             sampledCount += 1;
             if (!probe.ok) {
-                warnings.push({
+                const warning = {
                     kind: "focus-visible",
                     element: probe.element,
                     selector: probe.selector,
                     box: probe.box,
                     message: `No visible focus indicator on ${probe.element} when tabbed (outline: ${probe.outlineStyle} ${probe.outlineWidth}, no visual style change)`,
-                });
+                };
+                if (probe.source) {
+                    warning.source = probe.source;
+                }
+                warnings.push(warning);
             }
         }
     } finally {
@@ -288,12 +392,52 @@ export async function checkModalFocusTrap(page, triggerLabel) {
             return element.tagName.toLowerCase() + (classes.length > 0 ? `.${classes.join(".")}` : "");
         };
 
+        const resolveSourceLocation = (element) => {
+            try {
+                let current = element;
+                for (let depth = 0; current && current.nodeType === 1 && current !== document.body && depth < 6; depth += 1) {
+                    const raw =
+                        current.getAttribute("data-astro-source-file") ||
+                        current.getAttribute("data-source-loc") ||
+                        current.getAttribute("data-loc") ||
+                        current.getAttribute("data-source") ||
+                        current.getAttribute("data-file") ||
+                        current.__svelte_meta?.loc?.file ||
+                        current.__vueParentComponent?.type?.__file ||
+                        "";
+                    if (raw) {
+                        const cleaned = String(raw)
+                            .replace(/^https?:\/\/[^/]+/i, "")
+                            .replace(/^file:\/\/\//i, "")
+                            .replace(/^\/@fs\//i, "/")
+                            .split("?")[0]
+                            .split("#")[0]
+                            .replace(/\\/g, "/");
+                        const srcMarker = /(?:^|\/)(src\/.+)$/i.exec(cleaned);
+                        const rootMarker = srcMarker || /(?:^|\/)((?:app|pages|components|lib)\/.+)$/i.exec(cleaned);
+                        const shortPath = rootMarker ? rootMarker[1] : cleaned.split("/").filter(Boolean).slice(-2).join("/");
+                        const lineAttr = current.getAttribute("data-astro-source-loc") || current.getAttribute("data-line") || "";
+                        const svelteLine = typeof current.__svelte_meta?.loc?.line === "number" ? String(current.__svelte_meta.loc.line + 1) : "";
+                        const line = lineAttr ? lineAttr.split(":")[0] : svelteLine;
+                        if (shortPath && !shortPath.includes("node_modules/")) {
+                            return line && /^\d+$/.test(line) && !/:\d+$/.test(shortPath) ? `${shortPath}:${line}` : shortPath;
+                        }
+                    }
+                    current = current.parentElement;
+                }
+            } catch {
+                return "";
+            }
+            return "";
+        };
+
         return {
             shouldCheck: true,
             modalId,
             insideCount: inside.length,
             isNativeModal,
             selector: buildSelector(modal),
+            source: resolveSourceLocation(modal),
             box: {
                 left: Math.round(rect.left),
                 top: Math.round(rect.top),
@@ -331,13 +475,17 @@ export async function checkModalFocusTrap(page, triggerLabel) {
                 return `${active.tagName.toLowerCase()}${idPart}${classPart ? "." + classPart : ""}${label ? ` "${label}"` : ""}`;
             }, setup.modalId);
             if (escaped) {
-                findings.push({
+                const finding = {
                     kind: "focus-trap",
                     element: setup.selector,
                     selector: setup.selector,
                     box: setup.box,
                     message: `Tab focus escaped modal opened by "${triggerLabel}" to ${escaped}`,
-                });
+                };
+                if (setup.source) {
+                    finding.source = setup.source;
+                }
+                findings.push(finding);
                 boxes.push({ label: "FOCUS-TRAP", ...setup.box });
                 break;
             }

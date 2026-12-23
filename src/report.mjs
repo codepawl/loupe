@@ -94,7 +94,8 @@ export function formatSummary(result) {
 
         const shownFindings = report.base.findings.slice(0, 8);
         for (const finding of shownFindings) {
-            lines.push(`    - [${finding.kind}] ${formatFindingDetail(finding)}`);
+            const sourceSuffix = finding.source ? ` (${finding.source})` : "";
+            lines.push(`    - [${finding.kind}] ${formatFindingDetail(finding)}${sourceSuffix}`);
         }
         const baseFindingsTotal = Math.max(report.base.findingsTotal, report.base.findings.length);
         const findingsOverflow = formatTruncationLine(baseFindingsTotal, shownFindings.length, "findings", "    ");
@@ -115,7 +116,8 @@ export function formatSummary(result) {
             const stateFindings = state.findings || [];
             const shownStateFindings = stateFindings.slice(0, 5);
             for (const finding of shownStateFindings) {
-                lines.push(`      - [${finding.kind}] ${formatFindingDetail(finding)}`);
+                const sourceSuffix = finding.source ? ` (${finding.source})` : "";
+                lines.push(`      - [${finding.kind}] ${formatFindingDetail(finding)}${sourceSuffix}`);
             }
             const stateOverflow = formatTruncationLine(stateFindings.length, shownStateFindings.length, "state findings", "      ");
             if (stateOverflow) {
@@ -143,7 +145,8 @@ export function formatSummary(result) {
                 warning.message ||
                 warning.size ||
                 (warning.scrollWidth != null ? `${warning.scrollWidth}px > ${warning.clientWidth}px` : "");
-            lines.push(`    warning [${warning.kind}]: ${warning.element}${detail ? ` (${detail})` : ""}`);
+            const sourceSuffix = warning.source ? ` (${warning.source})` : "";
+            lines.push(`    warning [${warning.kind}]: ${warning.element}${detail ? ` (${detail})` : ""}${sourceSuffix}`);
         }
         const baseWarningsTotal = Math.max(report.base.warningsTotal, report.base.warnings.length);
         const warningsOverflow = formatTruncationLine(baseWarningsTotal, shownWarnings.length, "warnings", "    ");
@@ -156,7 +159,11 @@ export function formatSummary(result) {
 
 function formatLocationLine(item) {
     const parts = [];
-    if (item.selector) {
+    if (item.source && item.selector) {
+        parts.push(`${item.source} (${item.selector})`);
+    } else if (item.source) {
+        parts.push(item.source);
+    } else if (item.selector) {
         parts.push(item.selector);
     }
     if (item.box) {

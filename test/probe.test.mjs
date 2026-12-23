@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import readline from "node:readline";
 import test, { after, before } from "node:test";
+import { fileURLToPath } from "node:url";
 import { launchBrowser, loadPlaywright, collectSearchRoots } from "../src/browser.mjs";
 import {
     VIEWPORT_PRESETS,
+    formatAgentSummary,
     formatSummary,
     getDaemonStatePath,
     getDaemonStatus,
@@ -1744,6 +1748,196 @@ test("saveBaselinePath and baselinePath diff regressions end-to-end and over dae
             delete process.env.LOUPE_DAEMON_STATE_PATH;
         } else {
             process.env.LOUPE_DAEMON_STATE_PATH = previousStatePath;
+        }
+        fs.rmSync(tempDirectory, { recursive: true, force: true });
+    }
+});
+
+test("extracts normalized dev-mode file:line source locations across Astro, React 18/19, Vue, and Svelte", async () => {
+    const html = `<!doctype html>
+    <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <style>
+      body { margin: 0; padding: 16px; display: flex; gap: 12px; }
+      button { width: 32px; height: 32px; }
+    </style></head>
+    <body>
+      <button id="astro-btn" type="button" data-astro-source-file="D:\\workspace\\project\\src\\components\\AstroBar.astro" data-astro-source-loc="19:5"></button>
+      <button id="react18-btn" type="button"></button>
+      <button id="react19-btn" type="button"></button>
+      <button id="vue-btn" type="button"></button>
+      <button id="svelte-btn" type="button"></button>
+      <script>
+        document.getElementById("react18-btn").__reactFiber$test = {
+          _debugSource: { fileName: "/Users/alice/app/src/ui/ReactBtn.tsx", lineNumber: 42 },
+          return: null
+        };
+        document.getElementById("react19-btn").__reactFiber$test = {
+          _debugStack: { stack: "Error\\n    at React19 (http://localhost:5173/src/ui/React19.tsx?t=123:77:9)" },
+          return: null
+        };
+        document.getElementById("vue-btn").__vueParentComponent = {
+          type: { __file: "/home/alice/web/src/components/VueCard.vue" },
+          parent: null
+        };
+        document.getElementById("svelte-btn").__svelte_meta = {
+          loc: { file: "src/routes/SvelteBtn.svelte", line: 10, column: 2 }
+        };
+      </script>
+    </body></html>`;
+    await withFixture(html, async (filePath) => {
+        const result = await runWithSharedBrowser({
+            file: filePath,
+            viewports: [VIEWPORT_PRESETS.desktop],
+            crawl: false,
+            noScreenshots: true,
+        });
+        const sources = new Map(
+            result.viewports[0].base.findings
+                .filter((finding) => finding.kind === "unlabeled-control")
+                .map((finding) => [finding.element, finding.source])
+        );
+        assert.equal(sources.get("button#astro-btn"), "src/components/AstroBar.astro:19");
+        assert.equal(sources.get("button#react18-btn"), "src/ui/ReactBtn.tsx:42");
+        assert.equal(sources.get("button#react19-btn"), "src/ui/React19.tsx:77");
+        assert.equal(sources.get("button#vue-btn"), "src/components/VueCard.vue");
+        assert.equal(sources.get("button#svelte-btn"), "src/routes/SvelteBtn.svelte:11");
+
+        const agentOutput = formatAgentSummary(result);
+        assert.match(agentOutput, /src\/ui\/ReactBtn\.tsx:42/);
+        assert.doesNotMatch(agentOutput, /Users\/alice|home\/alice/);
+    });
+});
+
+test("loupe mcp serves JSON-RPC tools over stdio using warm daemon and exits cleanly on stdin close", async () => {
+    const tempDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "loupe-mcp-e2e-"));
+    const statePath = path.join(tempDirectory, "daemon.json");
+    const htmlPath = path.join(tempDirectory, "page.html");
+    const baselinePath = path.join(tempDirectory, "baseline.json");
+    fs.writeFileSync(
+        htmlPath,
+        `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><h1>MCP Check</h1><p>Clean page served through daemon.</p></body></html>`,
+        "utf8"
+    );
+    const binPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "bin", "loupe.mjs");
+    const child = spawn(process.execPath, [binPath, "mcp"], {
+        stdio: ["pipe", "pipe", "pipe"],
+        env: { ...process.env, LOUPE_DAEMON_STATE_PATH: statePath },
+    });
+
+    const responses = [];
+    const waiters = new Map();
+    const reader = readline.createInterface({ input: child.stdout, crlfDelay: Infinity });
+    reader.on("line", (line) => {
+        const parsed = JSON.parse(line);
+        responses.push(parsed);
+        const resolver = waiters.get(parsed.id);
+        if (resolver) {
+            waiters.delete(parsed.id);
+            resolver(parsed);
+        }
+    });
+
+    const sendRpc = (payload) => {
+        child.stdin.write(JSON.stringify(payload) + "\n");
+        if (payload.id === undefined) {
+            return Promise.resolve(null);
+        }
+        return new Promise((resolve, reject) => {
+            const timer = setTimeout(() => reject(new Error(`MCP response timeout for id=${payload.id}`)), 30000);
+            waiters.set(payload.id, (message) => {
+                clearTimeout(timer);
+                resolve(message);
+            });
+        });
+    };
+
+    try {
+        const initResponse = await sendRpc({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "initialize",
+            params: { protocolVersion: "2024-11-05" },
+        });
+        assert.equal(initResponse.result.serverInfo.name, "loupe");
+
+        await sendRpc({ jsonrpc: "2.0", method: "notifications/initialized" });
+
+        const listResponse = await sendRpc({ jsonrpc: "2.0", id: 2, method: "tools/list" });
+        assert.equal(listResponse.result.tools.length, 3);
+
+        const probeResponse = await sendRpc({
+            jsonrpc: "2.0",
+            id: 3,
+            method: "tools/call",
+            params: {
+                name: "probe_ui",
+                arguments: {
+                    file: htmlPath,
+                    viewports: ["desktop"],
+                    crawl: false,
+                    noScreenshots: true,
+                    saveBaselinePath: baselinePath,
+                    useDaemon: true,
+                },
+            },
+        });
+        assert.equal(probeResponse.result.isError, false);
+        assert.match(probeResponse.result.content[0].text, /loupe PASS/);
+        assert.equal(fs.existsSync(baselinePath), true);
+
+        const diffResponse = await sendRpc({
+            jsonrpc: "2.0",
+            id: 4,
+            method: "tools/call",
+            params: {
+                name: "diff_ui_baseline",
+                arguments: {
+                    file: htmlPath,
+                    baselinePath,
+                    viewports: ["desktop"],
+                    crawl: false,
+                    noScreenshots: true,
+                    useDaemon: true,
+                },
+            },
+        });
+        assert.equal(diffResponse.result.isError, false);
+        assert.match(diffResponse.result.content[0].text, /baseline: OK/);
+
+        const stopResponse = await sendRpc({
+            jsonrpc: "2.0",
+            id: 5,
+            method: "tools/call",
+            params: { name: "loupe_daemon", arguments: { action: "stop" } },
+        });
+        assert.equal(stopResponse.result.isError, false);
+        assert.match(stopResponse.result.content[0].text, /"stopped":true/);
+        assert.equal(responses.length, 5);
+
+        const exitCode = await new Promise((resolve, reject) => {
+            const timer = setTimeout(() => {
+                child.kill();
+                reject(new Error("loupe mcp did not exit after stdin close"));
+            }, 5000);
+            child.once("exit", (code) => {
+                clearTimeout(timer);
+                resolve(code);
+            });
+            child.stdin.end();
+        });
+        assert.equal(exitCode, 0);
+    } finally {
+        reader.close();
+        if (!child.killed && child.exitCode === null) {
+            child.kill();
+        }
+        const prevState = process.env.LOUPE_DAEMON_STATE_PATH;
+        process.env.LOUPE_DAEMON_STATE_PATH = statePath;
+        await stopDaemon().catch(() => {});
+        if (prevState === undefined) {
+            delete process.env.LOUPE_DAEMON_STATE_PATH;
+        } else {
+            process.env.LOUPE_DAEMON_STATE_PATH = prevState;
         }
         fs.rmSync(tempDirectory, { recursive: true, force: true });
     }

@@ -101,6 +101,23 @@ console.log(formatSummary(result));
 
 You can also probe multiple targets on one shared browser instance with `runProbeBatch([{ url }, { file }], options)`, or pass an existing Playwright `browser` instance via `runProbe({ url, browser })`. TypeScript declarations are bundled in `src/index.d.ts`.
 
+## MCP Server (`loupe-mcp`)
+
+Run `loupe mcp` (or the `loupe-mcp` binary) over stdio to expose `probe_ui`, `diff_ui_baseline`, and `loupe_daemon` to MCP-compatible coding agents. Tool calls default to `--format agent` and reuse the warm browser daemon.
+
+```json
+{
+  "mcpServers": {
+    "loupe": {
+      "command": "loupe",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+When running against a local dev server (React, Vue, Svelte, or Astro), `loupe` also extracts normalized `file:line` component locations (for example `src/components/Topbar.tsx:42`) alongside CSS selectors when findings occur.
+
 ## Checks
 
 Findings fail the run:

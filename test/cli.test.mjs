@@ -7,6 +7,7 @@ import {
     PROBE_PRESETS,
     VIEWPORT_PRESETS,
     compareProbeWithBaseline,
+    createMcpHandler,
     formatAgentBatchSummary,
     formatAgentSummary,
     formatBatchSummary,
@@ -567,4 +568,140 @@ test("compareProbeWithBaseline detects new/resolved findings and chrome/button/p
     assert.match(textOut, /\[stress 1\.5x\]/);
     assert.match(textOut, /baseline: REGRESSED/);
     assert.match(textOut, /\[baseline-bloat\]/);
+});
+
+test("formatAgentSummary and formatSummary render dev-mode file:line source attribution", () => {
+    const sample = {
+        url: "http://127.0.0.1:5173/",
+        durationMs: 320,
+        passed: false,
+        totalFindings: 1,
+        totalWarnings: 0,
+        viewports: [
+            {
+                viewport: "desktop-1280x720",
+                runtimeErrors: [],
+                base: {
+                    interactiveCount: 2,
+                    findingsTotal: 1,
+                    warningsTotal: 0,
+                    findings: [
+                        {
+                            kind: "unlabeled-control",
+                            element: "button.icon",
+                            selector: "header > button.icon",
+                            source: "src/components/Topbar.tsx:42",
+                            box: { left: 10, top: 8, width: 28, height: 28 },
+                        },
+                    ],
+                    warnings: [],
+                    screenshot: null,
+                    screenshotCrop: null,
+                },
+                deadControls: [],
+                statesWithNewIssues: [],
+            },
+        ],
+    };
+    const agentOutput = formatAgentSummary(sample);
+    assert.match(agentOutput, /where: src\/components\/Topbar\.tsx:42 \(header > button\.icon\) @ \(10,8 28x28\)/);
+    const textOutput = formatSummary(sample);
+    assert.match(textOutput, /\(src\/components\/Topbar\.tsx:42\)/);
+});
+
+test("createMcpHandler supports initialize, notifications, ping, tools/list, tools/call, and errors", async () => {
+    const calls = [];
+    const fakeResult = {
+        url: "http://127.0.0.1:5173/",
+        durationMs: 120,
+        totalFindings: 1,
+        totalWarnings: 0,
+        passed: false,
+        viewports: [
+            {
+                viewport: "desktop-1280x720",
+                runtimeErrors: [],
+                base: {
+                    interactiveCount: 1,
+                    findingsTotal: 1,
+                    warningsTotal: 0,
+                    findings: [{ kind: "unlabeled-control", element: "button" }],
+                    warnings: [],
+                    screenshot: null,
+                    screenshotCrop: null,
+                },
+                deadControls: [],
+                statesWithNewIssues: [],
+            },
+        ],
+    };
+    const handler = createMcpHandler({
+        cwd: os.tmpdir(),
+        runProbeFn: async (payload) => {
+            calls.push({ via: "direct", payload });
+            return fakeResult;
+        },
+        runViaDaemonFn: async (payload, endpoint) => {
+            calls.push({ via: "daemon", endpoint, payload });
+            return fakeResult;
+        },
+        daemonControl: {
+            status: async () => ({ running: false }),
+            start: async () => ({ running: true, pid: 123 }),
+            stop: async () => ({ stopped: true }),
+        },
+    });
+
+    const init = await handler.handleMessage({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: { protocolVersion: "2024-11-05" },
+    });
+    assert.equal(init.result.protocolVersion, "2024-11-05");
+    assert.equal(init.result.serverInfo.name, "loupe");
+
+    const notification = await handler.handleMessage({
+        jsonrpc: "2.0",
+        method: "notifications/initialized",
+    });
+    assert.equal(notification, null);
+
+    const ping = await handler.handleMessage({ jsonrpc: "2.0", id: 2, method: "ping" });
+    assert.deepEqual(ping.result, {});
+
+    const toolList = await handler.handleMessage({ jsonrpc: "2.0", id: 3, method: "tools/list" });
+    const toolNames = toolList.result.tools.map((tool) => tool.name);
+    assert.deepEqual(toolNames, ["probe_ui", "diff_ui_baseline", "loupe_daemon"]);
+
+    const probeCall = await handler.handleMessage({
+        jsonrpc: "2.0",
+        id: 4,
+        method: "tools/call",
+        params: { name: "probe_ui", arguments: { url: "http://127.0.0.1:5173/" } },
+    });
+    assert.equal(probeCall.result.isError, false);
+    assert.match(probeCall.result.content[0].text, /loupe FAIL/);
+    assert.equal(calls[0].via, "daemon");
+
+    const missingBaseline = await handler.handleMessage({
+        jsonrpc: "2.0",
+        id: 5,
+        method: "tools/call",
+        params: { name: "diff_ui_baseline", arguments: { url: "http://127.0.0.1:5173/" } },
+    });
+    assert.equal(missingBaseline.result.isError, true);
+    assert.match(missingBaseline.result.content[0].text, /baselinePath/);
+
+    const daemonCall = await handler.handleMessage({
+        jsonrpc: "2.0",
+        id: 6,
+        method: "tools/call",
+        params: { name: "loupe_daemon", arguments: { action: "status" } },
+    });
+    assert.equal(daemonCall.result.isError, false);
+    assert.match(daemonCall.result.content[0].text, /"running":false/);
+
+    const unknownMethod = await handler.handleMessage({ jsonrpc: "2.0", id: 7, method: "nope/method" });
+    assert.equal(unknownMethod.error.code, -32601);
 });

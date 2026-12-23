@@ -105,6 +105,8 @@ export interface LoadedConfigFile {
 export interface ProbeFinding {
     kind: string;
     element?: string;
+    selector?: string;
+    source?: string;
     first?: string;
     second?: string;
     overlap?: string;
@@ -118,9 +120,12 @@ export interface ProbeFinding {
 export interface ProbeWarning {
     kind: string;
     element: string;
+    selector?: string;
+    source?: string;
     size?: string;
     scrollWidth?: number;
     clientWidth?: number;
+    box?: { left: number; top: number; width: number; height: number };
     message?: string;
 }
 
@@ -273,6 +278,23 @@ export function compareBatchWithBaseline(
     baselineBatch: BatchProbeResult,
     options?: { baselinePath?: string; strictWarnings?: boolean }
 ): BaselineDiffSummary;
+export interface McpHandler {
+    handleMessage(message: Record<string, unknown>): Promise<Record<string, unknown> | null>;
+}
+
+export function createMcpHandler(dependencies?: {
+    runProbeFn?: typeof runProbe;
+    runViaDaemonFn?: typeof runViaDaemon;
+    daemonControl?: {
+        status?: typeof getDaemonStatus;
+        start?: typeof startDaemon;
+        stop?: typeof stopDaemon;
+    };
+}): McpHandler;
+export function runMcpServer(
+    inputStream?: NodeJS.ReadableStream,
+    outputStream?: NodeJS.WritableStream
+): Promise<void>;
 export function formatFindingDetail(finding: ProbeFinding): string;
 export function formatSummary(result: ProbeResult): string;
 export function formatAgentSummary(result: ProbeResult): string;

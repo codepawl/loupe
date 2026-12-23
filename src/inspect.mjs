@@ -6,6 +6,7 @@ export async function inspectPageState(page) {
         const overlayCache = new WeakMap();
         const descriptionCache = new WeakMap();
         const selectorCache = new WeakMap();
+        const sourceCache = new WeakMap();
         const floatingLayerCache = new WeakMap();
 
         const getStyle = (element) => {
@@ -139,6 +140,165 @@ export async function inspectPageState(page) {
         };
 
         const descriptionToSelector = new Map();
+        const descriptionToSource = new Map();
+
+        const normalizeSourceLocation = (rawFile, rawLine) => {
+            if (!rawFile || typeof rawFile !== "string") {
+                return "";
+            }
+            let cleaned = rawFile.trim();
+            if (!cleaned) {
+                return "";
+            }
+            cleaned = cleaned.replace(/^https?:\/\/[^/]+/i, "");
+            cleaned = cleaned.replace(/^file:\/\/\//i, "");
+            cleaned = cleaned.replace(/^\/@fs\//i, "/");
+            cleaned = cleaned.split("?")[0].split("#")[0];
+            let embeddedLine = "";
+            const lineSuffix = /:(\d+)(?::\d+)?$/.exec(cleaned);
+            if (lineSuffix) {
+                embeddedLine = lineSuffix[1];
+                cleaned = cleaned.slice(0, lineSuffix.index);
+            }
+            cleaned = cleaned.replace(/\\/g, "/");
+            if (!cleaned || cleaned.includes("node_modules/")) {
+                return "";
+            }
+            const srcMarker = /(?:^|\/)(src\/.+)$/i.exec(cleaned);
+            const rootMarker = srcMarker || /(?:^|\/)((?:app|pages|components|lib)\/.+)$/i.exec(cleaned);
+            if (rootMarker) {
+                cleaned = rootMarker[1];
+            } else {
+                const segments = cleaned.split("/").filter(Boolean);
+                if (segments.length > 2) {
+                    cleaned = segments.slice(-2).join("/");
+                } else {
+                    cleaned = segments.join("/");
+                }
+            }
+            if (!cleaned) {
+                return "";
+            }
+            const lineNumber = rawLine !== undefined && rawLine !== null && String(rawLine).trim() !== ""
+                ? String(rawLine).trim().split(":")[0]
+                : embeddedLine;
+            return lineNumber && /^\d+$/.test(lineNumber) ? `${cleaned}:${lineNumber}` : cleaned;
+        };
+
+        const extractReactDebugSource = (node) => {
+            try {
+                const ownKeys = Object.getOwnPropertyNames(node);
+                const fiberKey = ownKeys.find(
+                    (key) => key.startsWith("__reactFiber$") || key.startsWith("__reactInternalInstance$")
+                );
+                if (!fiberKey) {
+                    return "";
+                }
+                let fiber = node[fiberKey];
+                for (let hop = 0; fiber && hop < 8; hop += 1) {
+                    const source = fiber._debugSource || fiber._debugOwner?._debugSource;
+                    if (source?.fileName) {
+                        const normalized = normalizeSourceLocation(source.fileName, source.lineNumber);
+                        if (normalized) {
+                            return normalized;
+                        }
+                    }
+                    const debugStack = fiber._debugStack;
+                    if (debugStack && typeof debugStack.stack === "string") {
+                        const lines = debugStack.stack.split("\n");
+                        for (const line of lines) {
+                            if (/node_modules|react-dom|react\.development|react\.production/i.test(line)) {
+                                continue;
+                            }
+                            const frameMatch = /(?:\(|at\s+)((?:https?:\/\/|file:\/\/\/|\/|[A-Za-z]:\\)[^()\s?]+?\.[a-zA-Z0-9]+)(?:\?[^:\s)]*)?:(\d+)(?::\d+)?\)?/.exec(line);
+                            if (frameMatch) {
+                                const normalized = normalizeSourceLocation(frameMatch[1], frameMatch[2]);
+                                if (normalized) {
+                                    return normalized;
+                                }
+                            }
+                        }
+                    }
+                    fiber = fiber.return;
+                }
+            } catch {
+                return "";
+            }
+            return "";
+        };
+
+        const resolveSourceLocation = (element) => {
+            if (!element || element.nodeType !== 1) {
+                return "";
+            }
+            if (sourceCache.has(element)) {
+                return sourceCache.get(element);
+            }
+            let resolved = "";
+            try {
+                let current = element;
+                for (let depth = 0; current && current.nodeType === 1 && current !== document.body && depth < 6; depth += 1) {
+                    const astroFile = current.getAttribute("data-astro-source-file");
+                    if (astroFile) {
+                        resolved = normalizeSourceLocation(astroFile, current.getAttribute("data-astro-source-loc"));
+                        if (resolved) {
+                            break;
+                        }
+                    }
+                    for (const attrName of ["data-source-loc", "data-loc", "data-source", "data-vite-dev-id"]) {
+                        const attrValue = current.getAttribute(attrName);
+                        if (attrValue) {
+                            resolved = normalizeSourceLocation(attrValue, null);
+                            if (resolved) {
+                                break;
+                            }
+                        }
+                    }
+                    if (resolved) {
+                        break;
+                    }
+                    const dataFile = current.getAttribute("data-file");
+                    if (dataFile) {
+                        resolved = normalizeSourceLocation(dataFile, current.getAttribute("data-line"));
+                        if (resolved) {
+                            break;
+                        }
+                    }
+                    const svelteLoc = current.__svelte_meta?.loc;
+                    if (svelteLoc?.file) {
+                        const line = typeof svelteLoc.line === "number" ? svelteLoc.line + 1 : svelteLoc.line;
+                        resolved = normalizeSourceLocation(svelteLoc.file, line);
+                        if (resolved) {
+                            break;
+                        }
+                    }
+                    const reactSource = extractReactDebugSource(current);
+                    if (reactSource) {
+                        resolved = reactSource;
+                        break;
+                    }
+                    let vueComponent = current.__vueParentComponent;
+                    for (let hop = 0; vueComponent && hop < 4; hop += 1) {
+                        const vueFile = vueComponent.type?.__file;
+                        if (vueFile) {
+                            resolved = normalizeSourceLocation(vueFile, null);
+                            if (resolved) {
+                                break;
+                            }
+                        }
+                        vueComponent = vueComponent.parent;
+                    }
+                    if (resolved) {
+                        break;
+                    }
+                    current = current.parentElement;
+                }
+            } catch {
+                resolved = "";
+            }
+            sourceCache.set(element, resolved);
+            return resolved;
+        };
 
         const boxOf = (box) => ({
             left: Math.round(box.left),
@@ -1842,14 +2002,15 @@ export async function inspectPageState(page) {
         }
 
         const enrichWithLocation = (entry) => {
-            if (entry.selector && entry.box) {
-                return entry;
-            }
             const targetKey = entry.first || entry.element || "";
-            if (targetKey && descriptionToSelector.has(targetKey)) {
-                return { ...entry, selector: descriptionToSelector.get(targetKey) };
+            const next = { ...entry };
+            if (!next.selector && targetKey && descriptionToSelector.has(targetKey)) {
+                next.selector = descriptionToSelector.get(targetKey);
             }
-            return entry;
+            if (!next.source && targetKey && descriptionToSource.has(targetKey)) {
+                next.source = descriptionToSource.get(targetKey);
+            }
+            return next;
         };
 
         const attachSelectorMap = () => {
@@ -1857,6 +2018,12 @@ export async function inspectPageState(page) {
                 const desc = describeElement(element);
                 if (!descriptionToSelector.has(desc)) {
                     descriptionToSelector.set(desc, buildCssSelector(element));
+                }
+                if (!descriptionToSource.has(desc)) {
+                    const sourceLocation = resolveSourceLocation(element);
+                    if (sourceLocation) {
+                        descriptionToSource.set(desc, sourceLocation);
+                    }
                 }
             }
         };

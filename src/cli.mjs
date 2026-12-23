@@ -3,6 +3,7 @@ import path from "node:path";
 import { findConfigFile, loadConfigFile, mergeConfigWithCli } from "./config.mjs";
 import { PROBE_PRESETS, createDefaultOptions, parseViewportToken } from "./constants.mjs";
 import { getDaemonStatus, runViaDaemon, serveDaemon, startDaemon, stopDaemon } from "./daemon.mjs";
+import { runMcpServer } from "./mcp.mjs";
 import { runProbe, runProbeBatch } from "./probe.mjs";
 import {
     formatAgentBatchSummary,
@@ -51,6 +52,7 @@ export function printUsage() {
         "  loupe <url-or-file>... [options]",
         "  loupe (--url <url> | --file <html-path>)... [options]",
         "  loupe daemon <start|status|stop>",
+        "  loupe mcp",
         "",
         "Examples:",
         "  npx @codepawlhq/loupe http://127.0.0.1:5173",
@@ -356,6 +358,10 @@ export async function runCli(argv) {
     try {
         if (argv[0] === "daemon") {
             await handleDaemonCommand(argv[1]);
+            return;
+        }
+        if (argv[0] === "mcp") {
+            await runMcpServer();
             return;
         }
         const options = resolveCliOptions(argv, process.cwd());

@@ -12,6 +12,7 @@ export {
     saveBaselineFile,
     warningSignature,
 } from "./diff.mjs";
+export { createMcpHandler, runMcpServer } from "./mcp.mjs";
 export { runProbe, runProbeBatch } from "./probe.mjs";
 export {
     formatAgentBatchSummary,
