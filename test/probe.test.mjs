@@ -2054,3 +2054,123 @@ test("backdrop-gap catches capped wrappers and object-fit: contain media while i
         assert.equal(findings.length, 0, formatSummary(result));
     });
 });
+
+test("cramped-spacing catches tight bordered containers, squeezed pills, and cramped heading rows while ignoring clean spacing", async () => {
+    const crampedCardHtml = `<!doctype html>
+    <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <style>
+      * { box-sizing: border-box; }
+      body { margin: 0; padding: 24px; background: #fff; color: #111; font-family: system-ui, sans-serif; }
+      .tight-box { width: 320px; padding: 2px 4px; border: 1px solid #d4d4d8; border-radius: 12px; background: #fff; font-size: 14px; line-height: 1.4; }
+    </style></head>
+    <body>
+      <div class="tight-box">npm install @codepawlhq/crucible --save-exact</div>
+    </body></html>`;
+    await withFixture(crampedCardHtml, async (filePath) => {
+        const result = await runWithSharedBrowser({
+            file: filePath,
+            viewports: [VIEWPORT_PRESETS.desktop],
+            crawl: false,
+            noScreenshots: true,
+        });
+        const findings = result.viewports[0].base.findings.filter((item) => item.kind === "cramped-spacing");
+        assert.ok(findings.length >= 1, formatSummary(result));
+    });
+
+    const crampedPillHtml = `<!doctype html>
+    <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <style>
+      * { box-sizing: border-box; }
+      body { margin: 0; padding: 24px; background: #fff; color: #111; font-family: system-ui, sans-serif; }
+      .tight-pill { display: inline-flex; align-items: center; padding: 1px 3px; border: 1px solid #333; border-radius: 999px; background: #fff; font-size: 14px; line-height: 1.2; }
+    </style></head>
+    <body>
+      <button type="button" class="tight-pill">pnpm</button>
+    </body></html>`;
+    await withFixture(crampedPillHtml, async (filePath) => {
+        const result = await runWithSharedBrowser({
+            file: filePath,
+            viewports: [VIEWPORT_PRESETS.desktop],
+            crawl: false,
+            noScreenshots: true,
+        });
+        const hits = [
+            ...result.viewports[0].base.findings.filter((item) => item.kind === "cramped-spacing"),
+            ...result.viewports[0].base.warnings.filter((item) => item.kind === "cramped-spacing"),
+        ];
+        assert.ok(hits.length >= 1, formatSummary(result));
+    });
+
+    const crampedHeadingRowHtml = `<!doctype html>
+    <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <style>
+      * { box-sizing: border-box; }
+      body { margin: 0; padding: 24px; background: #fff; color: #111; font-family: system-ui, sans-serif; }
+      .head-row { display: flex; align-items: center; gap: 2px; }
+      h3 { margin: 0; font-size: 18px; }
+      .group { display: flex; gap: 8px; }
+      .group button { padding: 8px 14px; border: 1px solid #333; border-radius: 999px; background: #fff; }
+    </style></head>
+    <body>
+      <div class="head-row">
+        <h3>JavaScript SDK</h3>
+        <div class="group"><button type="button">npm</button><button type="button">pnpm</button></div>
+      </div>
+    </body></html>`;
+    await withFixture(crampedHeadingRowHtml, async (filePath) => {
+        const result = await runWithSharedBrowser({
+            file: filePath,
+            viewports: [VIEWPORT_PRESETS.desktop],
+            crawl: false,
+            noScreenshots: true,
+        });
+        const warnings = result.viewports[0].base.warnings.filter((item) => item.kind === "cramped-spacing");
+        assert.ok(warnings.length >= 1, formatSummary(result));
+    });
+
+    const coverSvg =
+        "data:image/svg+xml," +
+        encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="400" height="200"><rect width="400" height="200" fill="#18181b"/></svg>');
+    const cleanHtml = `<!doctype html>
+    <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <style>
+      * { box-sizing: border-box; }
+      body { margin: 0; padding: 32px; background: #f4f4f5; color: #111; font-family: system-ui, sans-serif; }
+      .card { width: 420px; border: 1px solid #d4d4d8; border-radius: 12px; background: #fff; overflow: hidden; margin-bottom: 24px; }
+      .card img { display: block; width: 100%; height: 180px; object-fit: cover; }
+      .card-body { padding: 24px; }
+      .card-body h3 { margin: 0 0 8px; }
+      .card-body p { margin: 0 0 16px; color: #52525b; }
+      .pill { display: inline-flex; align-items: center; min-height: 36px; padding: 8px 16px; border: 1px solid #333; border-radius: 999px; background: #181818; color: #fff; font-size: 14px; }
+      .command { display: flex; align-items: stretch; width: 480px; border-radius: 12px; background: #17171c; color: #f4f4f6; overflow: hidden; }
+      .command code { flex: 1; padding: 16px 18px; font: 500 13px/1.6 ui-monospace, monospace; color: #f4f4f6; }
+      .copy { width: 48px; border: 0; background: transparent; color: #f4f4f6; }
+    </style></head>
+    <body>
+      <div class="card">
+        <img src="${coverSvg}" alt="Cover" />
+        <div class="card-body">
+          <h3>Comfortable card</h3>
+          <p>Plenty of breathing room between text and every container border.</p>
+          <button type="button" class="pill">Open showcase</button>
+        </div>
+      </div>
+      <div class="command">
+        <code>npm install @codepawlhq/crucible</code>
+        <button type="button" class="copy" aria-label="Copy command">C</button>
+      </div>
+    </body></html>`;
+    await withFixture(cleanHtml, async (filePath) => {
+        const result = await runWithSharedBrowser({
+            file: filePath,
+            viewports: [VIEWPORT_PRESETS.desktop],
+            crawl: false,
+            noScreenshots: true,
+        });
+        const hits = [
+            ...result.viewports[0].base.findings.filter((item) => item.kind === "cramped-spacing"),
+            ...result.viewports[0].base.warnings.filter((item) => item.kind === "cramped-spacing"),
+        ];
+        assert.equal(hits.length, 0, formatSummary(result));
+    });
+});
