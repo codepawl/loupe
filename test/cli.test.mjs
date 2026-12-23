@@ -728,3 +728,24 @@ test("slopCopy flag, landing preset, and .louperc.json precedence", () => {
         fs.rmSync(tempDirectory, { recursive: true, force: true });
     }
 });
+
+test("a11y flag and .louperc.json precedence", () => {
+    assert.equal(parseArguments(["https://a.test"]).a11y, false);
+    assert.equal(parseArguments(["https://a.test", "--a11y"]).a11y, true);
+    assert.equal(parseArguments(["https://a.test", "--a11y", "--no-a11y"]).a11y, false);
+
+    const tempDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "loupe-a11y-cfg-"));
+    try {
+        const configPath = path.join(tempDirectory, ".louperc.json");
+        fs.writeFileSync(
+            configPath,
+            JSON.stringify({ targets: ["https://site.test"], a11y: true }),
+            "utf8"
+        );
+        assert.equal(loadConfigFile(configPath).a11y, true);
+        assert.equal(resolveCliOptions([], tempDirectory).a11y, true);
+        assert.equal(resolveCliOptions(["--no-a11y"], tempDirectory).a11y, false);
+    } finally {
+        fs.rmSync(tempDirectory, { recursive: true, force: true });
+    }
+});

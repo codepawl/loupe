@@ -44,6 +44,8 @@ async function runFixture(browser, tempRoot, fixture) {
         viewports: fixture.viewports,
         crawl: fixture.crawl,
         stress: Boolean(fixture.stress),
+        slopCopy: Boolean(fixture.slopCopy),
+        a11y: Boolean(fixture.a11y),
         waitMilliseconds: fixture.name === "broken-media-and-copy" ? 80 : 0,
         noScreenshots: true,
     });

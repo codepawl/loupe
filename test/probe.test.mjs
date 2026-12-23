@@ -2251,3 +2251,81 @@ test("slop-copy warning is opt-in, enabled by landing preset, skips code, and re
         assert.equal(result.viewports[0].base.warnings.filter((item) => item.kind === "slop-copy").length, 0);
     });
 });
+
+test("opt-in --a11y runs axe-core, catches ARIA errors, respects ignoreRules, and stays silent by default", async () => {
+    const brokenA11yHtml = `<!doctype html>
+    <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <style>body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; color: #111; background: #fff; }</style></head>
+    <body>
+      <main>
+        <h1>Accessibility check</h1>
+        <div role="madeup">Invalid ARIA role</div>
+        <button type="button" aria-hidden="true">Focusable hidden button</button>
+      </main>
+    </body></html>`;
+
+    await withFixture(brokenA11yHtml, async (filePath) => {
+        const defaultResult = await runWithSharedBrowser({
+            file: filePath,
+            viewports: [VIEWPORT_PRESETS.desktop],
+            crawl: false,
+            noScreenshots: true,
+        });
+        assert.equal(defaultResult.viewports[0].base.findings.filter((item) => item.kind === "a11y").length, 0);
+
+        const a11yResult = await runWithSharedBrowser({
+            file: filePath,
+            a11y: true,
+            viewports: [VIEWPORT_PRESETS.desktop],
+            crawl: false,
+            noScreenshots: true,
+        });
+        const a11yFindings = a11yResult.viewports[0].base.findings.filter((item) => item.kind === "a11y");
+        assert.ok(a11yFindings.length >= 2, formatSummary(a11yResult));
+        assert.ok(a11yFindings.some((item) => item.ruleId === "aria-roles"), formatSummary(a11yResult));
+        assert.ok(a11yFindings.some((item) => item.ruleId === "html-has-lang"), formatSummary(a11yResult));
+
+        const ignoreOne = await runWithSharedBrowser({
+            file: filePath,
+            a11y: true,
+            ignoreRules: ["a11y:aria-roles"],
+            viewports: [VIEWPORT_PRESETS.desktop],
+            crawl: false,
+            noScreenshots: true,
+        });
+        const ignoreOneFindings = ignoreOne.viewports[0].base.findings.filter((item) => item.kind === "a11y");
+        assert.equal(ignoreOneFindings.some((item) => item.ruleId === "aria-roles"), false);
+        assert.ok(ignoreOneFindings.some((item) => item.ruleId === "html-has-lang"));
+
+        const ignoreAll = await runWithSharedBrowser({
+            file: filePath,
+            a11y: true,
+            ignoreRules: ["a11y"],
+            viewports: [VIEWPORT_PRESETS.desktop],
+            crawl: false,
+            noScreenshots: true,
+        });
+        assert.equal(ignoreAll.viewports[0].base.findings.filter((item) => item.kind === "a11y").length, 0);
+    });
+
+    const cleanA11yHtml = `<!doctype html>
+    <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Clean A11y</title>
+    <style>body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; color: #111; background: #fff; }</style></head>
+    <body>
+      <main>
+        <h1>Accessible page</h1>
+        <p>Proper language, landmark, title, heading order, and contrast.</p>
+      </main>
+    </body></html>`;
+
+    await withFixture(cleanA11yHtml, async (filePath) => {
+        const result = await runWithSharedBrowser({
+            file: filePath,
+            a11y: true,
+            viewports: [VIEWPORT_PRESETS.desktop],
+            crawl: false,
+            noScreenshots: true,
+        });
+        assert.equal(result.viewports[0].base.findings.filter((item) => item.kind === "a11y").length, 0, formatSummary(result));
+    });
+});

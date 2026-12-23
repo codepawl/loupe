@@ -1,5 +1,6 @@
 import os from "node:os";
 import path from "node:path";
+import { runAxeAudit } from "./a11y.mjs";
 import { collectSearchRoots, launchBrowser, loadPlaywright } from "./browser.mjs";
 import { normalizeProbeOptions } from "./constants.mjs";
 import {
@@ -249,6 +250,7 @@ async function probeViewport(browser, targetUrl, viewport, options, screenshotsD
         viewport: { width: viewport.width, height: viewport.height },
         deviceScaleFactor: options.dpr || 1,
         hasTouch: Boolean(viewport.touch),
+        ...(options.a11y ? { bypassCSP: true } : {}),
     });
     try {
         const page = await context.newPage();
@@ -282,6 +284,21 @@ async function probeViewport(browser, targetUrl, viewport, options, screenshotsD
             warnings: filteredBaseWarnings,
             warningsTotal: filteredBaseWarnings.length,
         };
+        if (options.a11y) {
+            const axeResult = await runAxeAudit(page, {
+                ignoreRuleSet,
+                searchRoots: collectSearchRoots(process.cwd()),
+            });
+            if (axeResult.findings.length > 0) {
+                baseResult.findings = [...baseResult.findings, ...axeResult.findings];
+                baseResult.findingsTotal += axeResult.findings.length;
+                baseResult.highlightBoxes = [...(baseResult.highlightBoxes || []), ...axeResult.highlightBoxes].slice(0, 20);
+            }
+            if (axeResult.warnings.length > 0) {
+                baseResult.warnings = [...baseResult.warnings, ...axeResult.warnings];
+                baseResult.warningsTotal += axeResult.warnings.length;
+            }
+        }
         let baseScreenshot = null;
         let baseScreenshotCrop = null;
         if (!options.noScreenshots && baseResult.findingsTotal > 0) {

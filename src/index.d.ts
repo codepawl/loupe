@@ -48,6 +48,7 @@ export interface ProbeOptions {
     beforePath?: string;
     strictWarnings?: boolean;
     slopCopy?: boolean;
+    a11y?: boolean;
     stress?: boolean;
     baselinePath?: string;
     saveBaselinePath?: string;
@@ -82,6 +83,7 @@ export interface ParsedArguments extends Omit<ProbeOptions, "browser" | "onProgr
     beforePath: string;
     strictWarnings: boolean;
     slopCopy: boolean;
+    a11y: boolean;
     stress: boolean;
     baselinePath: string;
     saveBaselinePath: string;
@@ -111,6 +113,7 @@ export interface LoadedConfigFile {
     beforePath?: string;
     strictWarnings?: boolean;
     slopCopy?: boolean;
+    a11y?: boolean;
     stress?: boolean;
     baselinePath?: string;
     saveBaselinePath?: string;

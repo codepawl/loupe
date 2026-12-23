@@ -36,9 +36,20 @@
     "start": "node bin/loupe.mjs",
     "test": "node --test test/cli.test.mjs test/probe.test.mjs test/proof-taste.test.mjs",
     "test:unit": "node --test test/cli.test.mjs",
+    "typecheck": "tsc --noEmit",
     "bench": "node bench/run-bench.mjs"
+  },
+  "peerDependenciesMeta": {
+    "axe-core": {
+      "optional": true
+    }
   },
   "dependencies": {
     "playwright-core": "^1.52.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "axe-core": "^4.14.1",
+    "typescript": "^7.1.2"
   }
 }

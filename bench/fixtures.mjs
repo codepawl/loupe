@@ -414,6 +414,314 @@ const count = Number.isNaN(value) ? 0 : value;</code></pre>
           </section>
         </body></html>`,
     },
+    {
+        name: "sticky-footer-cta-bar",
+        viewports: ["desktop"],
+        crawl: false,
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          * { box-sizing: border-box; }
+          body { margin: 0; font-family: system-ui, sans-serif; color: #111114; background: #fff; padding-bottom: 84px; }
+          main { max-width: 680px; margin: 0 auto; padding: 36px 24px; }
+          h1 { font-size: 32px; margin: 0 0 12px; }
+          p { font-size: 16px; line-height: 1.6; }
+          footer.bar { position: fixed; bottom: 0; left: 0; right: 0; height: 56px; padding: 0 24px; background: #fff; border-top: 1px solid #e4e4e7; display: flex; align-items: center; justify-content: space-between; }
+          button { height: 36px; padding: 0 16px; border: 0; border-radius: 999px; background: #111114; color: #fff; font-weight: 500; }
+        </style></head>
+        <body>
+          <main><h1>Release checklist</h1><p>Compact single bottom bar stays well inside the desktop chrome budget.</p></main>
+          <footer class="bar"><span>Draft ready</span><button type="button">Continue</button></footer>
+        </body></html>`,
+    },
+    {
+        name: "icon-toolbar-uniform",
+        viewports: ["desktop"],
+        crawl: false,
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          * { box-sizing: border-box; }
+          body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; }
+          [role="toolbar"] { display: inline-flex; gap: 8px; padding: 6px; border: 1px solid #e4e4e7; border-radius: 10px; background: #fff; }
+          [role="toolbar"] button { width: 36px; height: 36px; display: grid; place-items: center; border: 1px solid transparent; border-radius: 8px; background: #f4f4f5; color: #18181b; }
+        </style></head>
+        <body>
+          <div role="toolbar" aria-label="Editor tools">
+            <button type="button" aria-label="Bold"><svg width="16" height="16"><rect width="12" height="12" x="2" y="2" fill="currentColor"/></svg></button>
+            <button type="button" aria-label="Italic"><svg width="16" height="16"><circle cx="8" cy="8" r="5" fill="currentColor"/></svg></button>
+            <button type="button" aria-label="Code"><svg width="16" height="16"><path d="M2 8h12" stroke="currentColor" stroke-width="2"/></svg></button>
+          </div>
+        </body></html>`,
+    },
+    {
+        name: "bento-feature-grid",
+        viewports: ["desktop", "tablet"],
+        crawl: false,
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          * { box-sizing: border-box; }
+          body { margin: 0; padding: 32px 24px; font-family: system-ui, sans-serif; color: #111114; background: #fafafa; }
+          main { max-width: 960px; margin: 0 auto; }
+          h1 { font-size: 28px; margin: 0 0 20px; }
+          .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+          .tile { min-width: 0; padding: 20px; border: 1px solid #e4e4e7; border-radius: 10px; background: #fff; }
+          .tile h2 { font-size: 18px; margin: 0 0 8px; }
+          .tile p { font-size: 14px; line-height: 1.5; margin: 0; color: #3f3f46; }
+        </style></head>
+        <body>
+          <main>
+            <h1>Core modules</h1>
+            <div class="grid">
+              <article class="tile"><h2>Layout</h2><p>Checks bounding boxes and wrapping.</p></article>
+              <article class="tile"><h2>Visual</h2><p>Measures contrast and card nesting.</p></article>
+              <article class="tile"><h2>Spacing</h2><p>Detects tight borders and backdrop gaps.</p></article>
+              <article class="tile"><h2>Focus</h2><p>Verifies modal traps and focus rings.</p></article>
+            </div>
+          </main>
+        </body></html>`,
+    },
+    {
+        name: "data-table-scrollable",
+        viewports: ["desktop", "mobile"],
+        crawl: false,
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          * { box-sizing: border-box; }
+          body { margin: 0; padding: 24px 16px; font-family: system-ui, sans-serif; color: #111114; background: #fff; }
+          .table-wrap { max-width: 100%; overflow-x: auto; border: 1px solid #e4e4e7; border-radius: 8px; }
+          table { width: 100%; min-width: 560px; border-collapse: collapse; }
+          th, td { text-align: left; padding: 10px 14px; border-bottom: 1px solid #e4e4e7; font-size: 14px; }
+        </style></head>
+        <body>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Service</th><th>Region</th><th>p50</th><th>Status</th></tr></thead>
+              <tbody><tr><td>api</td><td>sin1</td><td>18ms</td><td>Healthy</td></tr></tbody>
+            </table>
+          </div>
+        </body></html>`,
+    },
+    {
+        name: "dropdown-menu-dismissible",
+        viewports: ["desktop"],
+        crawl: true,
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          * { box-sizing: border-box; }
+          body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; }
+          button { height: 34px; padding: 0 12px; border: 1px solid #d4d4d8; border-radius: 8px; background: #fff; color: #111114; }
+          .menu { position: fixed; top: 64px; left: 24px; padding: 8px; border: 1px solid #d4d4d8; border-radius: 8px; background: #fff; display: flex; flex-direction: column; gap: 6px; }
+          .menu[hidden] { display: none; }
+        </style></head>
+        <body>
+          <button type="button" id="trigger" aria-expanded="false">Options</button>
+          <div id="menu" role="menu" class="menu" hidden>
+            <button type="button" role="menuitem">Rename</button>
+            <button type="button" role="menuitem">Duplicate</button>
+          </div>
+          <script>
+            const trigger = document.getElementById("trigger");
+            const menu = document.getElementById("menu");
+            trigger.addEventListener("click", () => {
+              const open = menu.hidden;
+              menu.hidden = !open;
+              trigger.setAttribute("aria-expanded", String(open));
+            });
+            document.addEventListener("click", (event) => {
+              if (!trigger.contains(event.target) && !menu.contains(event.target)) {
+                menu.hidden = true;
+                trigger.setAttribute("aria-expanded", "false");
+              }
+            });
+          </script>
+        </body></html>`,
+    },
+    {
+        name: "segmented-theme-tabs",
+        viewports: ["desktop"],
+        crawl: true,
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          * { box-sizing: border-box; }
+          body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; }
+          [role="tablist"] { display: inline-flex; gap: 4px; padding: 4px; border-radius: 999px; background: #f4f4f5; }
+          [role="tab"] { height: 32px; padding: 0 14px; border: 0; border-radius: 999px; background: transparent; color: #3f3f46; }
+          [role="tab"][aria-selected="true"] { background: #111114; color: #fff; }
+        </style></head>
+        <body>
+          <div role="tablist" aria-label="View">
+            <button type="button" role="tab" aria-selected="true" id="tab-a">Overview</button>
+            <button type="button" role="tab" aria-selected="false" id="tab-b">Metrics</button>
+          </div>
+          <p id="panel">Overview content</p>
+          <script>
+            const tabA = document.getElementById("tab-a");
+            const tabB = document.getElementById("tab-b");
+            const panel = document.getElementById("panel");
+            tabA.addEventListener("click", () => { tabA.setAttribute("aria-selected", "true"); tabB.setAttribute("aria-selected", "false"); panel.textContent = "Overview content"; });
+            tabB.addEventListener("click", () => { tabB.setAttribute("aria-selected", "true"); tabA.setAttribute("aria-selected", "false"); panel.textContent = "Metrics content"; });
+          </script>
+        </body></html>`,
+    },
+    {
+        name: "hero-picture-dark",
+        viewports: ["desktop"],
+        crawl: false,
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          * { box-sizing: border-box; }
+          body { margin: 0; font-family: system-ui, sans-serif; background: #111114; color: #f4f4f5; }
+          .hero { position: relative; min-height: 360px; display: flex; flex-direction: column; justify-content: center; padding: 48px; }
+          h1 { font-size: 36px; margin: 0 0 12px; color: #ffffff; }
+          p { font-size: 16px; margin: 0; color: #d4d4d8; max-width: 56ch; }
+        </style></head>
+        <body>
+          <section class="hero">
+            <h1>Dark canvas</h1>
+            <p>High-contrast foreground copy on a clean dark background surface.</p>
+          </section>
+        </body></html>`,
+    },
+    {
+        name: "badge-metadata-row",
+        viewports: ["desktop"],
+        crawl: false,
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          * { box-sizing: border-box; }
+          body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; color: #111114; background: #fff; }
+          .card { max-width: 420px; padding: 20px; border: 1px solid #e4e4e7; border-radius: 10px; }
+          h2 { font-size: 20px; margin: 0 0 8px; }
+          .meta { display: flex; gap: 12px; font-size: 13px; color: #52525b; }
+          .tag { padding: 4px 10px; border-radius: 999px; background: #f4f4f5; color: #18181b; }
+        </style></head>
+        <body>
+          <article class="card">
+            <h2>Changelog note</h2>
+            <div class="meta"><span class="tag">v0.1.1</span><span>Dec 2026</span></div>
+          </article>
+        </body></html>`,
+    },
+    {
+        name: "dialog-native-modal",
+        viewports: ["desktop"],
+        crawl: true,
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; }
+          button { height: 34px; padding: 0 14px; border: 1px solid #d4d4d8; border-radius: 8px; background: #fff; }
+          dialog { border: 1px solid #d4d4d8; border-radius: 12px; padding: 20px; }
+        </style></head>
+        <body>
+          <button type="button" id="open">Open modal</button>
+          <dialog id="dlg"><p>Clean native modal dialog.</p><button type="button" id="close">Close</button></dialog>
+          <script>
+            const dlg = document.getElementById("dlg");
+            document.getElementById("open").addEventListener("click", () => dlg.showModal());
+            document.getElementById("close").addEventListener("click", () => dlg.close());
+          </script>
+        </body></html>`,
+    },
+    {
+        name: "code-block-with-slop-words",
+        viewports: ["desktop"],
+        crawl: false,
+        slopCopy: true,
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; color: #111114; background: #fff; }
+          h1 { font-size: 28px; margin: 0 0 12px; }
+          pre { padding: 14px 16px; border-radius: 8px; background: #18181b; color: #fafafa; }
+        </style></head>
+        <body>
+          <h1>Measure DOM geometry directly</h1>
+          <p>Runs headless Chromium and reports selector coordinates in milliseconds.</p>
+          <pre><code>// Example bad phrase: Elevate your workflow seamlessly</code></pre>
+        </body></html>`,
+    },
+    {
+        name: "avatar-object-cover",
+        viewports: ["desktop"],
+        crawl: false,
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; }
+          img { width: 64px; height: 64px; object-fit: cover; border-radius: 999px; display: block; }
+        </style></head>
+        <body>
+          <img alt="Member avatar" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAYAAAB/qH1jAAAADklEQVQIHWNgYGD4zwABAAwAA//xH8kAAAAASUVORK5CYII=">
+        </body></html>`,
+    },
+    {
+        name: "split-two-column-docs",
+        viewports: ["desktop"],
+        crawl: false,
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          * { box-sizing: border-box; }
+          body { margin: 0; font-family: system-ui, sans-serif; color: #111114; background: #fff; display: grid; grid-template-columns: 240px minmax(0, 1fr); min-height: 100vh; }
+          aside { border-right: 1px solid #e4e4e7; padding: 20px; display: flex; flex-direction: column; gap: 8px; }
+          aside a { color: #3f3f46; text-decoration: none; padding: 8px 10px; border-radius: 6px; }
+          main { padding: 36px 40px; max-width: 66ch; }
+          h1 { font-size: 30px; margin: 0 0 12px; }
+          p { font-size: 16px; line-height: 1.6; }
+        </style></head>
+        <body>
+          <aside><a href="#intro">Introduction</a><a href="#cli">CLI flags</a></aside>
+          <main><h1>Documentation</h1><p>Two-column documentation layout with readable prose measure and uniform links.</p></main>
+        </body></html>`,
+    },
+    {
+        name: "tablet-grid-768",
+        viewports: ["tablet"],
+        crawl: false,
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          * { box-sizing: border-box; }
+          body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; color: #111114; background: #fff; }
+          .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+          .card { padding: 18px; border: 1px solid #e4e4e7; border-radius: 10px; }
+          button { height: 40px; padding: 0 16px; border-radius: 8px; border: 1px solid #d4d4d8; background: #fff; }
+        </style></head>
+        <body>
+          <div class="grid">
+            <div class="card"><p>First card copy.</p><button type="button">Inspect</button></div>
+            <div class="card"><p>Second card copy.</p><button type="button">Compare</button></div>
+          </div>
+        </body></html>`,
+    },
+    {
+        name: "mobile-stacked-actions",
+        viewports: ["mobile"],
+        crawl: false,
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          * { box-sizing: border-box; }
+          body { margin: 0; padding: 20px; font-family: system-ui, sans-serif; color: #111114; background: #fff; }
+          h1 { font-size: 24px; margin: 0 0 12px; }
+          .actions { display: flex; flex-direction: column; gap: 10px; }
+          button, a { display: flex; align-items: center; justify-content: center; width: 100%; height: 44px; border-radius: 10px; font-size: 15px; text-decoration: none; }
+          button { border: 0; background: #111114; color: #fff; }
+          a { border: 1px solid #d4d4d8; background: #fff; color: #111114; }
+        </style></head>
+        <body>
+          <h1>Mobile actions</h1>
+          <div class="actions"><button type="button">Start probe</button><a href="#docs">Read docs</a></div>
+        </body></html>`,
+    },
 ];
 
 export const BROKEN_FIXTURES = [
@@ -797,6 +1105,254 @@ export const BROKEN_FIXTURES = [
         </style></head>
         <body>
           <div class="tight-card"><p>Text pressed too tightly against the card border on all sides.</p></div>
+        </body></html>`,
+    },
+    {
+        name: "text-collision-heading",
+        viewports: ["desktop"],
+        crawl: false,
+        expectedFindings: ["text-collision"],
+        expectedWarnings: [],
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          body { margin: 0; font-family: system-ui, sans-serif; color: #111; background: #fff; }
+          .a { position: absolute; left: 24px; top: 24px; font-size: 24px; margin: 0; }
+          .b { position: absolute; left: 44px; top: 28px; font-size: 20px; margin: 0; }
+        </style></head>
+        <body>
+          <h1 class="a">Primary Headline</h1>
+          <p class="b">Colliding subtitle</p>
+        </body></html>`,
+    },
+    {
+        name: "bad-nav-wrap-multiline",
+        viewports: ["desktop"],
+        crawl: false,
+        expectedFindings: ["bad-control-wrap"],
+        expectedWarnings: [],
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          body { margin: 0; font-family: system-ui, sans-serif; }
+          nav { display: flex; padding: 12px; border-bottom: 1px solid #e4e4e7; }
+          nav a { width: 72px; line-height: 1.25; text-decoration: none; color: #111; }
+        </style></head>
+        <body>
+          <nav><a href="#settings">Account Settings Overview</a></nav>
+        </body></html>`,
+    },
+    {
+        name: "low-contrast-dark-card",
+        viewports: ["desktop"],
+        crawl: false,
+        expectedFindings: ["contrast-check"],
+        expectedWarnings: [],
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; background: #111114; }
+          p { font-size: 16px; color: #26262b; margin: 0; }
+        </style></head>
+        <body><p>Barely visible dark grey text on dark background.</p></body></html>`,
+    },
+    {
+        name: "chrome-budget-stacked-bars",
+        viewports: ["desktop"],
+        crawl: false,
+        expectedFindings: ["chrome-budget"],
+        expectedWarnings: [],
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          body { margin: 0; font-family: system-ui, sans-serif; height: 1400px; }
+          .top { position: fixed; top: 0; left: 0; right: 0; height: 160px; background: #18181b; color: #fff; }
+          .bottom { position: fixed; bottom: 0; left: 0; right: 0; height: 100px; background: #27272a; color: #fff; }
+        </style></head>
+        <body>
+          <header class="top">Oversized fixed header</header>
+          <footer class="bottom">Oversized fixed bar</footer>
+        </body></html>`,
+    },
+    {
+        name: "badge-sprawl-card",
+        viewports: ["desktop"],
+        crawl: false,
+        expectedFindings: [],
+        expectedWarnings: ["badge-pill-sprawl"],
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; }
+          .badges { display: flex; flex-wrap: wrap; gap: 8px; }
+          .pill { padding: 4px 10px; border-radius: 999px; background: #f4f4f5; font-size: 12px; color: #18181b; }
+        </style></head>
+        <body>
+          <div class="badges">
+            <span class="pill">Fast</span>
+            <span class="pill">Smart</span>
+            <span class="pill">Beta</span>
+            <span class="pill">New</span>
+            <span class="pill">AI</span>
+          </div>
+        </body></html>`,
+    },
+    {
+        name: "toolbar-action-overload",
+        viewports: ["desktop"],
+        crawl: false,
+        expectedFindings: [],
+        expectedWarnings: ["action-overload"],
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; }
+          [role="toolbar"] { display: flex; gap: 8px; }
+          button { height: 34px; padding: 0 12px; border: 1px solid #d4d4d8; border-radius: 6px; background: #fff; }
+        </style></head>
+        <body>
+          <div role="toolbar" aria-label="Many actions">
+            <button type="button">One</button><button type="button">Two</button>
+            <button type="button">Three</button><button type="button">Four</button>
+            <button type="button">Five</button><button type="button">Six</button>
+            <button type="button">Seven</button><button type="button">Eight</button>
+          </div>
+        </body></html>`,
+    },
+    {
+        name: "stretched-hero-image",
+        viewports: ["desktop"],
+        crawl: false,
+        expectedFindings: ["distorted-image"],
+        expectedWarnings: [],
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          body { margin: 0; padding: 24px; }
+          img { width: 320px; height: 80px; object-fit: fill; display: block; }
+        </style></head>
+        <body>
+          <img alt="Stretched sample" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAYAAAB/qH1jAAAADklEQVQIHWNgYGD4zwABAAwAA//xH8kAAAAASUVORK5CYII=">
+        </body></html>`,
+    },
+    {
+        name: "missing-alt-photo",
+        viewports: ["desktop"],
+        crawl: false,
+        expectedFindings: [],
+        expectedWarnings: ["missing-alt-text"],
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          body { margin: 0; padding: 24px; }
+          img { width: 80px; height: 40px; display: block; }
+        </style></head>
+        <body>
+          <img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAYAAAB/qH1jAAAADklEQVQIHWNgYGD4zwABAAwAA//xH8kAAAAASUVORK5CYII=">
+        </body></html>`,
+    },
+    {
+        name: "silent-ellipsis-no-title",
+        viewports: ["desktop"],
+        crawl: false,
+        expectedFindings: [],
+        expectedWarnings: ["silent-truncation"],
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; }
+          .clip { width: 120px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 14px; }
+        </style></head>
+        <body><div class="clip">Extremely long title clipped without any tooltip attribute</div></body></html>`,
+    },
+    {
+        name: "duplicate-search-bars",
+        viewports: ["desktop"],
+        crawl: false,
+        expectedFindings: [],
+        expectedWarnings: ["duplicate-control"],
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; display: flex; gap: 16px; }
+          input { height: 34px; padding: 0 10px; }
+        </style></head>
+        <body>
+          <input type="search" aria-label="Search header">
+          <input type="search" aria-label="Search body">
+        </body></html>`,
+    },
+    {
+        name: "nested-overlay-scroll",
+        viewports: ["desktop"],
+        crawl: false,
+        expectedFindings: ["nested-scroll"],
+        expectedWarnings: [],
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          body { margin: 0; font-family: system-ui, sans-serif; }
+          .outer { position: fixed; top: 20px; left: 20px; width: 280px; height: 180px; overflow-y: auto; border: 1px solid #d4d4d8; background: #fff; padding: 12px; }
+          .inner { height: 90px; overflow-y: auto; border: 1px solid #e4e4e7; padding: 8px; }
+          .tall { height: 400px; }
+        </style></head>
+        <body>
+          <div role="dialog" class="outer">
+            <div class="inner"><div class="tall">Inner scroll area</div></div>
+            <div class="tall">Outer scroll spacer</div>
+          </div>
+        </body></html>`,
+    },
+    {
+        name: "all-disabled-context-menu",
+        viewports: ["desktop"],
+        crawl: false,
+        expectedFindings: ["all-disabled-menu"],
+        expectedWarnings: [],
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          body { margin: 0; font-family: system-ui, sans-serif; }
+          [role="menu"] { position: fixed; top: 20px; left: 20px; width: 180px; border: 1px solid #d4d4d8; background: #fff; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+          button { height: 32px; }
+        </style></head>
+        <body>
+          <div role="menu">
+            <button type="button" role="menuitem" disabled>Cut</button>
+            <button type="button" role="menuitem" disabled>Paste</button>
+          </div>
+        </body></html>`,
+    },
+    {
+        name: "slop-marketing-hero",
+        viewports: ["desktop"],
+        crawl: false,
+        slopCopy: true,
+        expectedFindings: [],
+        expectedWarnings: ["slop-copy"],
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; color: #111; background: #fff; }</style></head>
+        <body>
+          <h1>Unlock the full potential of your workflow</h1>
+          <p>In today's fast-paced world, this platform ships faster.</p>
+        </body></html>`,
+    },
+    {
+        name: "a11y-broken-aria-role",
+        viewports: ["desktop"],
+        crawl: false,
+        a11y: true,
+        expectedFindings: ["a11y"],
+        expectedWarnings: [],
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Broken ARIA</title>
+        <style>body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; color: #111; background: #fff; }</style></head>
+        <body>
+          <main>
+            <h1>ARIA fixture</h1>
+            <div role="madeup">Invalid role value</div>
+          </main>
         </body></html>`,
     },
 ];

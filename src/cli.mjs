@@ -49,6 +49,8 @@ const KNOWN_FLAGS = new Set([
     "--strict-warnings",
     "--slop-copy",
     "--no-slop-copy",
+    "--a11y",
+    "--no-a11y",
     "--stress",
     "--baseline",
     "--save-baseline",
@@ -95,6 +97,8 @@ export function printUsage() {
         "  --strict-warnings       Exit with code 1 on warnings as well as findings",
         "  --slop-copy             Warn on AI marketing clichés in headings/paragraphs (on in landing preset)",
         "  --no-slop-copy          Disable slop-copy warnings (overrides landing preset)",
+        "  --a11y                  Run opt-in axe-core accessibility audit (requires optional axe-core)",
+        "  --no-a11y               Disable axe-core accessibility audit",
         "  --stress                Expand visible UI text by 1.5x to stress wrapping and overflow",
         "  --baseline <path>       Compare against a saved loupe JSON baseline (fails on new/bloat)",
         "  --save-baseline <path>  Save current JSON result as a baseline file",
@@ -295,6 +299,12 @@ function parseArgumentsInternal(argv) {
         } else if (flag === "--no-slop-copy") {
             options.slopCopy = false;
             providedFlags.add("slopCopy");
+        } else if (flag === "--a11y") {
+            options.a11y = true;
+            providedFlags.add("a11y");
+        } else if (flag === "--no-a11y") {
+            options.a11y = false;
+            providedFlags.add("a11y");
         } else if (flag === "--stress") {
             options.stress = true;
             providedFlags.add("stress");

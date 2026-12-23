@@ -16,6 +16,7 @@ const FIX_HINTS = Object.freeze({
     "action-overload": "Group secondary actions into a menu and keep a single high-emphasis primary CTA.",
     "placeholder-copy": "Replace leaked fallback tokens or guard null/NaN formatting before rendering.",
     "slop-copy": "Replace generic AI marketing slogans with concrete product facts, numbers, or actions.",
+    a11y: "Fix the reported axe-core accessibility violation (ARIA role, label, lang, or semantics).",
     "distorted-image": "Set object-fit: cover or object-fit: contain instead of object-fit: fill.",
     "backdrop-gap": "Use inset-inline: 0; width: 100%; and object-fit: cover on full-bleed backdrops instead of capping width (for example max-width or min(1680px, 100vw)).",
     "cramped-spacing": "Increase inner padding or gap between text and borders (or remove redundant nested borders) so content has comfortable breathing room.",

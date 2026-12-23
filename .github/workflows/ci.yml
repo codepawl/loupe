@@ -29,6 +29,9 @@ jobs:
             pnpm exec playwright-core install chromium
           fi
 
+      - name: Typecheck public declarations
+        run: pnpm run typecheck
+
       - name: Run unit and Playwright integration tests
         env:
           LOUPE_CHROME_PATH: /usr/bin/google-chrome

@@ -6,11 +6,19 @@
 
 Requires Node 20 or later. Works with `npm`, `pnpm`, or `npx`.
 
-From npm (once published):
+```bash
+npx -y @codepawlhq/loupe http://127.0.0.1:5173 --format agent
+```
+
+## For AI Coding Agents
+
+Give your agent this repo link or install the bundled skill (`skills/loupe/SKILL.md`):
 
 ```bash
-npx @codepawlhq/loupe http://127.0.0.1:5173
+npx skills add codepawl/loupe
 ```
+
+When shell access is available, calling `npx -y @codepawlhq/loupe <url-or-file> --format agent` directly avoids keeping MCP tool schemas in context every turn. For clients without shell access, use the optional MCP server below.
 
 From a local clone:
 
@@ -68,6 +76,8 @@ Options:
 - `--strict-warnings`: Return exit code `1` on warnings as well as findings.
 - `--slop-copy`: Warn on generic AI marketing clichés in visible headings and paragraphs (auto-enabled in `--preset landing`).
 - `--no-slop-copy`: Disable `slop-copy` warnings (overrides `--preset landing`).
+- `--a11y`: Run opt-in `axe-core` accessibility audit (lazy-loaded, requires optional `axe-core` package). Critical/serious violations fail as `a11y` findings; moderate/minor log as warnings. Filter with `--ignore-rule a11y` or `--ignore-rule a11y:<rule-id>`.
+- `--no-a11y`: Disable `axe-core` audit (overrides `.louperc.json`).
 - `--stress`: Expand visible UI text by `1.5x` using each node's own words to stress wrapping and overflow.
 - `--baseline <path>`: Compare against a saved loupe JSON baseline and fail on new findings or bloat (`chromeHeightPx`, `buttonCount`, `pillCount`).
 - `--save-baseline <path>`: Save the current JSON result as a baseline file.
@@ -129,8 +139,8 @@ Run `loupe mcp` (or the `loupe-mcp` binary) over stdio to expose `probe_ui` (wit
 {
   "mcpServers": {
     "loupe": {
-      "command": "loupe",
-      "args": ["mcp"]
+      "command": "npx",
+      "args": ["-y", "@codepawlhq/loupe", "mcp"]
     }
   }
 }
@@ -195,11 +205,12 @@ When a dialog is open (`dialog[open]`, `[role="dialog"]`, `[role="alertdialog"]`
 ## Tests & Benchmark
 
 ```bash
+pnpm run typecheck
 pnpm test
 pnpm run bench
 ```
 
-`test/cli.test.mjs` covers argument parsing, `.louperc.json` validation, presets, ignore filters, and summary formatting. `test/probe.test.mjs` runs real headless browser checks against temporary HTML fixtures across layout, overlay dismissal, state diffing, and peer control sizing rules. `bench/run-bench.mjs` runs the `loupe-bench` quality gate across 16 clean and 16 broken fixtures (fails when Precision `< 95%` or Recall `< 100%`).
+`src/inspect.mjs` composes modular browser detectors from `src/detectors/{context,layout,visual,spacing}.mjs` into a single CSP-safe function (no in-page `eval`). `test/types.test-d.ts` checks public TypeScript declarations with `tsc --noEmit`. `test/cli.test.mjs` covers argument parsing, `.louperc.json` validation, presets, ignore filters, and summary formatting. `test/probe.test.mjs` runs real headless browser checks across layout, overlay dismissal, state diffing, optional `--a11y`, and peer control sizing rules. `bench/run-bench.mjs` runs the `loupe-bench` quality gate across 30 clean and 30 broken fixtures (fails when Precision `< 95%` or Recall `< 100%`).
 
 ## License
 

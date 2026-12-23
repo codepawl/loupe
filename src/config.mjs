@@ -20,6 +20,7 @@ const ALLOWED_CONFIG_KEYS = new Set([
     "beforePath",
     "strictWarnings",
     "slopCopy",
+    "a11y",
     "stress",
     "baseline",
     "saveBaseline",
@@ -169,6 +170,9 @@ export function loadConfigFile(configPath) {
     if (parsed.slopCopy !== undefined) {
         normalized.slopCopy = Boolean(parsed.slopCopy);
     }
+    if (parsed.a11y !== undefined) {
+        normalized.a11y = Boolean(parsed.a11y);
+    }
     if (parsed.stress !== undefined) {
         normalized.stress = Boolean(parsed.stress);
     }
@@ -245,6 +249,7 @@ export function mergeConfigWithCli(configOptions, cliOptions, providedFlags = ne
         beforePath: pick("beforePath"),
         strictWarnings: pick("strictWarnings"),
         slopCopy: pick("slopCopy"),
+        a11y: pick("a11y"),
         stress: pick("stress"),
         baselinePath: pick("baselinePath"),
         saveBaselinePath: pick("saveBaselinePath"),
