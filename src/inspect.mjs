@@ -5,6 +5,7 @@ export async function inspectPageState(page) {
         const visibilityCache = new WeakMap();
         const overlayCache = new WeakMap();
         const descriptionCache = new WeakMap();
+        const selectorCache = new WeakMap();
         const floatingLayerCache = new WeakMap();
 
         const getStyle = (element) => {
@@ -95,6 +96,49 @@ export async function inspectPageState(page) {
             descriptionCache.set(element, description);
             return description;
         };
+
+        const buildCssSelector = (element) => {
+            if (!element || element.nodeType !== 1) {
+                return "";
+            }
+            if (selectorCache.has(element)) {
+                return selectorCache.get(element);
+            }
+            const escapeIdent = (value) => (typeof CSS !== "undefined" && CSS.escape ? CSS.escape(value) : value.replace(/[^a-zA-Z0-9_-]/g, "\\$&"));
+            const parts = [];
+            let current = element;
+            for (let depth = 0; current && current.nodeType === 1 && current !== document.body && depth < 4; depth += 1) {
+                if (current.id) {
+                    parts.unshift(`#${escapeIdent(current.id)}`);
+                    break;
+                }
+                const tag = current.tagName.toLowerCase();
+                const classes = [...current.classList]
+                    .filter((name) => name && !name.includes(":") && !name.includes("/"))
+                    .slice(0, 2)
+                    .map(escapeIdent);
+                let segment = tag + (classes.length > 0 ? `.${classes.join(".")}` : "");
+                const ariaLabel = (current.getAttribute("aria-label") || "").trim();
+                if (depth === 0 && ariaLabel && ariaLabel.length <= 32) {
+                    segment += `[aria-label="${ariaLabel.replace(/"/g, '\\"')}"]`;
+                } else if (current.parentElement) {
+                    const sameTagSiblings = [...current.parentElement.children].filter((sibling) => sibling.tagName === current.tagName);
+                    if (sameTagSiblings.length > 1) {
+                        segment += `:nth-of-type(${sameTagSiblings.indexOf(current) + 1})`;
+                    }
+                }
+                parts.unshift(segment);
+                if (current.matches("header, nav, main, aside, footer, section, article, form") && depth > 0) {
+                    break;
+                }
+                current = current.parentElement;
+            }
+            const selector = parts.join(" > ");
+            selectorCache.set(element, selector);
+            return selector;
+        };
+
+        const descriptionToSelector = new Map();
 
         const boxOf = (box) => ({
             left: Math.round(box.left),
@@ -1795,11 +1839,36 @@ export async function inspectPageState(page) {
             }
         }
 
+        const enrichWithLocation = (entry) => {
+            if (entry.selector && entry.box) {
+                return entry;
+            }
+            const targetKey = entry.first || entry.element || "";
+            if (targetKey && descriptionToSelector.has(targetKey)) {
+                return { ...entry, selector: descriptionToSelector.get(targetKey) };
+            }
+            return entry;
+        };
+
+        const attachSelectorMap = () => {
+            for (const element of allElements) {
+                const desc = describeElement(element);
+                if (!descriptionToSelector.has(desc)) {
+                    descriptionToSelector.set(desc, buildCssSelector(element));
+                }
+            }
+        };
+        if (findings.length > 0 || warnings.length > 0) {
+            attachSelectorMap();
+        }
+        const enrichedFindings = findings.slice(0, 30).map((entry) => enrichWithLocation(entry));
+        const enrichedWarnings = warnings.slice(0, 20).map((entry) => enrichWithLocation(entry));
+
         return {
             interactiveCount: interactive.length,
-            findings: findings.slice(0, 30),
+            findings: enrichedFindings,
             findingsTotal: findings.length,
-            warnings: warnings.slice(0, 20),
+            warnings: enrichedWarnings,
             warningsTotal: warnings.length,
             highlightBoxes: highlightBoxes.slice(0, 20),
         };

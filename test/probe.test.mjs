@@ -4,7 +4,17 @@ import os from "node:os";
 import path from "node:path";
 import test, { after, before } from "node:test";
 import { launchBrowser, loadPlaywright, collectSearchRoots } from "../src/browser.mjs";
-import { VIEWPORT_PRESETS, formatSummary, runProbe, runProbeBatch } from "../src/index.mjs";
+import {
+    VIEWPORT_PRESETS,
+    formatSummary,
+    getDaemonStatePath,
+    getDaemonStatus,
+    runProbe,
+    runProbeBatch,
+    runViaDaemon,
+    startDaemon,
+    stopDaemon,
+} from "../src/index.mjs";
 
 let sharedBrowser = null;
 
@@ -1369,5 +1379,74 @@ test("applies ignoreRules and ignoreUrls filters and runs batches on one shared 
         assert.ok(batchResult.totalFindings >= 1);
     } finally {
         fs.rmSync(directory, { recursive: true, force: true });
+    }
+});
+
+test("captures both numbered overview and cropped PNG for localized failures", async () => {
+    const html = `<!doctype html>
+    <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <style>
+      body { margin: 0; font-family: sans-serif; }
+      header { display: flex; align-items: center; gap: 6px; padding: 12px 16px; }
+      .lg { width: 28px; height: 28px; }
+      .sm { width: 24px; height: 24px; }
+      main { padding: 40px 16px; }
+    </style></head>
+    <body>
+      <header>
+        <button type="button" class="lg" aria-label="Toggle"><svg width="16" height="16"></svg></button>
+        <button type="button" class="sm" aria-label="Back"><svg width="14" height="14"></svg></button>
+      </header>
+      <main><h1>Localized mismatch</h1><p>Plenty of empty viewport space below.</p></main>
+    </body></html>`;
+    await withFixture(html, async (filePath, screenshotDirectory) => {
+        const result = await runWithSharedBrowser({
+            file: filePath,
+            viewports: [VIEWPORT_PRESETS.desktop],
+            crawl: false,
+            screenshotsDirectory: screenshotDirectory,
+        });
+        assert.equal(result.passed, false);
+        const base = result.viewports[0].base;
+        assert.ok(base.screenshot && fs.existsSync(base.screenshot));
+        assert.ok(base.screenshotCrop && fs.existsSync(base.screenshotCrop));
+        assert.ok(fs.statSync(base.screenshotCrop).size > 0);
+        assert.ok(base.findings[0].selector, "expected CSS selector on finding");
+    });
+});
+
+test("daemon starts, probes a fixture cleanly, reports status, and stops without stale state", async () => {
+    const html = `<!doctype html>
+    <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <style>body { margin: 0; padding: 16px; font-family: sans-serif; }</style></head>
+    <body><h1>Daemon check</h1><p>Served via persistent warm browser.</p></body></html>`;
+    const previousStatePath = process.env.LOUPE_DAEMON_STATE_PATH;
+    const tempDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "loupe-daemon-test-"));
+    process.env.LOUPE_DAEMON_STATE_PATH = path.join(tempDirectory, "daemon.json");
+    try {
+        await withFixture(html, async (filePath) => {
+            const started = await startDaemon();
+            assert.equal(started.running, true);
+            const status = await getDaemonStatus();
+            assert.equal(status.running, true);
+            const probeResult = await runViaDaemon({
+                file: filePath,
+                viewports: [VIEWPORT_PRESETS.desktop],
+                crawl: false,
+                noScreenshots: true,
+            });
+            assert.equal(probeResult.passed, true);
+            const stopped = await stopDaemon();
+            assert.equal(stopped.stopped, true);
+            assert.equal(fs.existsSync(getDaemonStatePath()), false);
+        });
+    } finally {
+        await stopDaemon().catch(() => {});
+        if (previousStatePath === undefined) {
+            delete process.env.LOUPE_DAEMON_STATE_PATH;
+        } else {
+            process.env.LOUPE_DAEMON_STATE_PATH = previousStatePath;
+        }
+        fs.rmSync(tempDirectory, { recursive: true, force: true });
     }
 });

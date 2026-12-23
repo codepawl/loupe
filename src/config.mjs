@@ -18,6 +18,8 @@ const ALLOWED_CONFIG_KEYS = new Set([
     "ignore",
     "ignoreRules",
     "ignoreUrls",
+    "format",
+    "daemon",
 ]);
 
 function normalizeTargetItem(entry, baseDirectory) {
@@ -156,6 +158,16 @@ export function loadConfigFile(configPath) {
     if (parsed.strictWarnings !== undefined) {
         normalized.strictWarnings = Boolean(parsed.strictWarnings);
     }
+    if (parsed.format !== undefined) {
+        const formatKey = String(parsed.format).trim().toLowerCase();
+        if (formatKey !== "text" && formatKey !== "agent" && formatKey !== "json") {
+            throw new Error(`Invalid "format" "${parsed.format}" in ${resolvedPath}. Expected text, agent, or json.`);
+        }
+        normalized.format = formatKey;
+    }
+    if (parsed.daemon !== undefined) {
+        normalized.daemon = Boolean(parsed.daemon);
+    }
     normalized.ignoreRules = dedupeStrings([parsed.ignoreRules, ignoreObject?.rules]);
     normalized.ignoreUrls = dedupeStrings([parsed.ignoreUrls, ignoreObject?.urls]);
     return normalized;
@@ -206,7 +218,19 @@ export function mergeConfigWithCli(configOptions, cliOptions, providedFlags = ne
         strictWarnings: pick("strictWarnings"),
         ignoreRules: dedupeStrings([configOptions.ignoreRules, cliOptions.ignoreRules]),
         ignoreUrls: dedupeStrings([configOptions.ignoreUrls, cliOptions.ignoreUrls]),
-        asJson: cliOptions.asJson,
+        format: providedFlags.has("format")
+            ? cliOptions.format
+            : configOptions.format !== undefined
+              ? configOptions.format
+              : defaults.format,
+        daemon: providedFlags.has("daemon")
+            ? cliOptions.daemon
+            : configOptions.daemon !== undefined
+              ? configOptions.daemon
+              : defaults.daemon,
+        asJson:
+            (providedFlags.has("format") ? cliOptions.format : configOptions.format || defaults.format) === "json" ||
+            cliOptions.asJson,
         help: cliOptions.help,
         version: cliOptions.version,
     };

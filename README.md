@@ -59,12 +59,14 @@ Options:
 - `--max-states <n>`: Maximum interactive controls to click per viewport. Defaults to `8`.
 - `--ready <js-expr>`: JavaScript expression to wait for before inspecting.
 - `--wait <ms>`: Extra settle delay after Smart Settle in milliseconds. Defaults to `0`.
-- `--screenshots <dir>`: Output folder for annotated failure PNGs.
+- `--screenshots <dir>`: Output folder for numbered overview PNGs plus localized `-crop.png` images.
 - `--no-screenshots`: Skip writing failure screenshots.
 - `--strict-warnings`: Return exit code `1` on warnings as well as findings.
 - `--ignore-rule <list>`: Comma-separated rule IDs to ignore (repeatable).
 - `--ignore-url <list>`: Comma-separated URL substrings or `*` wildcards to ignore for runtime errors (repeatable).
-- `--json`: Print the full JSON report.
+- `--format <mode>`: Output format (`text`, `agent`, `json`). `--format agent` keeps CSS selectors, 1-line fix hints, crop + overview paths, and collapses clean viewports.
+- `--daemon`: Reuse a persistent warm browser daemon (`loupe daemon start|status|stop`).
+- `--json`: Alias for `--format json`.
 - `-v, --version`: Print the package version.
 - `-h, --help`: Show usage help.
 

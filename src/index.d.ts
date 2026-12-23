@@ -8,6 +8,7 @@ export interface ViewportSpec {
 
 export type ViewportPresetName = "desktop" | "narrow" | "mobile";
 export type ProbePresetName = "default" | "app" | "landing" | "strict";
+export type OutputFormat = "text" | "agent" | "json";
 
 export interface ProbeTarget {
     url?: string;
@@ -41,6 +42,8 @@ export interface ProbeOptions {
     strictWarnings?: boolean;
     ignoreRules?: string[];
     ignoreUrls?: string[];
+    format?: OutputFormat;
+    daemon?: boolean;
     asJson?: boolean;
     help?: boolean;
     version?: boolean;
@@ -65,6 +68,8 @@ export interface ParsedArguments extends Omit<ProbeOptions, "browser" | "onProgr
     strictWarnings: boolean;
     ignoreRules: string[];
     ignoreUrls: string[];
+    format: OutputFormat;
+    daemon: boolean;
     asJson: boolean;
     help: boolean;
     version: boolean;
@@ -84,6 +89,8 @@ export interface LoadedConfigFile {
     strictWarnings?: boolean;
     ignoreRules: string[];
     ignoreUrls: string[];
+    format?: OutputFormat;
+    daemon?: boolean;
 }
 
 export interface ProbeFinding {
@@ -122,6 +129,7 @@ export interface StateIssueReport {
     warningsTotal?: number;
     newErrors?: RuntimeError[];
     screenshot?: string | null;
+    screenshotCrop?: string | null;
     clickError?: string;
 }
 
@@ -135,6 +143,7 @@ export interface ViewportReport {
         findings: ProbeFinding[];
         warnings: ProbeWarning[];
         screenshot: string | null;
+        screenshotCrop: string | null;
     };
     deadControls: string[];
     statesWithNewIssues: StateIssueReport[];
@@ -169,6 +178,23 @@ export function resolveCliOptions(argv: string[], cwd?: string): ParsedArguments
 export function runCli(argv: string[]): Promise<void>;
 export function runProbe(options: ProbeOptions): Promise<ProbeResult>;
 export function runProbeBatch(targets: ProbeTarget[], options?: ProbeOptions): Promise<BatchProbeResult>;
+export interface DaemonStatus {
+    running: boolean;
+    ok?: boolean;
+    pid?: number;
+    port?: number;
+    startedAt?: number;
+    requests?: number;
+    idleMs?: number;
+}
+
+export function getDaemonStatePath(): string;
+export function getDaemonStatus(): Promise<DaemonStatus>;
+export function startDaemon(): Promise<DaemonStatus>;
+export function stopDaemon(): Promise<{ stopped: boolean; pid?: number; stale?: boolean; reason?: string }>;
+export function runViaDaemon(payload: Record<string, unknown>, endpoint?: "/probe" | "/batch"): Promise<unknown>;
 export function formatFindingDetail(finding: ProbeFinding): string;
 export function formatSummary(result: ProbeResult): string;
+export function formatAgentSummary(result: ProbeResult): string;
 export function formatBatchSummary(batchResult: BatchProbeResult): string;
+export function formatAgentBatchSummary(batchResult: BatchProbeResult): string;

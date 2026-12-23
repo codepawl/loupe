@@ -162,9 +162,12 @@ async function crawlInteractiveStates(page, options, baseResult, runtimeErrors, 
             }
 
             let stateScreenshot = null;
+            let stateScreenshotCrop = null;
             if (!options.noScreenshots && newFindings.length > 0) {
-                stateScreenshot = buildStateScreenshotPath(screenshotsDirectory, viewport.name, candidate.label, stateIndex);
-                await saveAnnotatedScreenshot(page, stateInspection.highlightBoxes, stateScreenshot);
+                const shotPath = buildStateScreenshotPath(screenshotsDirectory, viewport.name, candidate.label, stateIndex);
+                const saved = await saveAnnotatedScreenshot(page, stateInspection.highlightBoxes, shotPath);
+                stateScreenshot = saved.overview;
+                stateScreenshotCrop = saved.crop;
             }
 
             const beforeOverlayState = {
@@ -190,8 +193,10 @@ async function crawlInteractiveStates(page, options, baseResult, runtimeErrors, 
                 }
                 if (!stateScreenshot && !options.noScreenshots) {
                     const combinedBoxes = [...dismissResult.stuckBoxes, ...stateInspection.highlightBoxes].slice(0, 20);
-                    stateScreenshot = buildStateScreenshotPath(screenshotsDirectory, viewport.name, candidate.label, stateIndex);
-                    await saveAnnotatedScreenshot(page, combinedBoxes, stateScreenshot);
+                    const shotPath = buildStateScreenshotPath(screenshotsDirectory, viewport.name, candidate.label, stateIndex);
+                    const saved = await saveAnnotatedScreenshot(page, combinedBoxes, shotPath);
+                    stateScreenshot = saved.overview;
+                    stateScreenshotCrop = saved.crop;
                 }
             }
             if (dismissResult.cleanupMode !== "none") {
@@ -206,6 +211,7 @@ async function crawlInteractiveStates(page, options, baseResult, runtimeErrors, 
                     warningsTotal: filteredWarnings.length,
                     newErrors,
                     screenshot: stateScreenshot,
+                    screenshotCrop: stateScreenshotCrop,
                 });
             }
         } catch (error) {
@@ -251,9 +257,12 @@ async function probeViewport(browser, targetUrl, viewport, options, screenshotsD
             warningsTotal: filteredBaseWarnings.length,
         };
         let baseScreenshot = null;
+        let baseScreenshotCrop = null;
         if (!options.noScreenshots && baseResult.findingsTotal > 0) {
-            baseScreenshot = path.join(screenshotsDirectory, `${viewport.name}-initial.png`);
-            await saveAnnotatedScreenshot(page, baseResult.highlightBoxes, baseScreenshot);
+            const shotPath = path.join(screenshotsDirectory, `${viewport.name}-initial.png`);
+            const saved = await saveAnnotatedScreenshot(page, baseResult.highlightBoxes, shotPath);
+            baseScreenshot = saved.overview;
+            baseScreenshotCrop = saved.crop;
         }
 
         const crawlResult = options.crawl
@@ -274,6 +283,7 @@ async function probeViewport(browser, targetUrl, viewport, options, screenshotsD
                 findings: baseResult.findings,
                 warnings: baseResult.warnings,
                 screenshot: baseScreenshot,
+                screenshotCrop: baseScreenshotCrop,
             },
             deadControls: crawlResult.deadControls,
             statesWithNewIssues: crawlResult.stateResults,

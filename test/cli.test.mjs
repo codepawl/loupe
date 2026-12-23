@@ -6,6 +6,8 @@ import test from "node:test";
 import {
     PROBE_PRESETS,
     VIEWPORT_PRESETS,
+    formatAgentBatchSummary,
+    formatAgentSummary,
     formatBatchSummary,
     formatFindingDetail,
     formatSummary,
@@ -320,6 +322,86 @@ test("formatBatchSummary aggregates multiple targets cleanly", () => {
     assert.match(output, /loupe FAIL \(2 targets, 1 findings, 0 warnings\) in 1\.4s/);
     assert.match(output, /https:\/\/clean\.test/);
     assert.match(output, /https:\/\/broken\.test/);
+});
+
+test("parseArguments supports --format agent/json, --daemon, and rejects invalid formats", () => {
+    const agentOptions = parseArguments(["https://example.com", "--format", "agent", "--daemon"]);
+    assert.equal(agentOptions.format, "agent");
+    assert.equal(agentOptions.asJson, false);
+    assert.equal(agentOptions.daemon, true);
+
+    const jsonOptions = parseArguments(["https://example.com", "--format=json"]);
+    assert.equal(jsonOptions.format, "json");
+    assert.equal(jsonOptions.asJson, true);
+
+    assert.throws(() => parseArguments(["--format", "xml"]), /Invalid value "xml" for --format/);
+});
+
+test("formatAgentSummary collapses clean viewports, keeps fix hints, selectors, and truncation notices", () => {
+    const manyFindings = Array.from({ length: 12 }, (_, index) => ({
+        kind: "orphan-wrap",
+        element: `div.row-${index}`,
+        selector: `main > div.row-${index}`,
+        box: { left: 10, top: 20 + index * 40, width: 320, height: 60 },
+        message: `Row ${index} wrapped 1 orphan item`,
+    }));
+    const output = formatAgentSummary({
+        url: "http://127.0.0.1:4173/",
+        durationMs: 920,
+        passed: false,
+        totalFindings: 12,
+        totalWarnings: 0,
+        viewports: [
+            {
+                viewport: "desktop-1280x720",
+                runtimeErrors: [],
+                base: {
+                    interactiveCount: 14,
+                    findingsTotal: 0,
+                    warningsTotal: 0,
+                    findings: [],
+                    warnings: [],
+                    screenshot: null,
+                    screenshotCrop: null,
+                },
+                deadControls: [],
+                statesWithNewIssues: [],
+            },
+            {
+                viewport: "mobile-390x844",
+                runtimeErrors: [],
+                base: {
+                    interactiveCount: 14,
+                    findingsTotal: 12,
+                    warningsTotal: 0,
+                    findings: manyFindings,
+                    warnings: [],
+                    screenshot: "/tmp/overview.png",
+                    screenshotCrop: "/tmp/overview-crop.png",
+                },
+                deadControls: [],
+                statesWithNewIssues: [],
+            },
+        ],
+    });
+    assert.match(output, /loupe FAIL \| http:\/\/127\.0\.0\.1:4173\/ \| 12 findings, 0 warnings \| 0\.9s/);
+    assert.match(output, /ok: desktop-1280x720 \(14 interactive\)/);
+    assert.match(output, /where: main > div\.row-0 @ \(10,20 320x60\)/);
+    assert.match(output, /fix: Shorten labels, switch to balanced grid columns/);
+    assert.match(output, /shots: crop=\/tmp\/overview-crop\.png overview=\/tmp\/overview\.png/);
+    assert.match(output, /\(\+2 more findings; pass --format json for full payload\)/);
+
+    const batchAgent = formatAgentBatchSummary({
+        passed: false,
+        durationMs: 1200,
+        totalFindings: 1,
+        totalWarnings: 0,
+        targets: [
+            { url: "https://a.test", durationMs: 400, totalFindings: 0, totalWarnings: 0, passed: true, viewports: [] },
+            { url: "https://b.test", durationMs: 800, totalFindings: 1, totalWarnings: 0, passed: false, viewports: [] },
+        ],
+    });
+    assert.match(batchAgent, /loupe FAIL \| 2 targets \| 1 findings, 0 warnings \| 1\.2s/);
 });
 
 test("formatSummary includes duration and truncation counts", () => {

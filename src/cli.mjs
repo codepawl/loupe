@@ -1,12 +1,20 @@
 import fs from "node:fs";
 import { findConfigFile, loadConfigFile, mergeConfigWithCli } from "./config.mjs";
 import { PROBE_PRESETS, createDefaultOptions, parseViewportToken } from "./constants.mjs";
+import { getDaemonStatus, runViaDaemon, serveDaemon, startDaemon, stopDaemon } from "./daemon.mjs";
 import { runProbe, runProbeBatch } from "./probe.mjs";
-import { formatBatchSummary, formatSummary } from "./report.mjs";
+import {
+    formatAgentBatchSummary,
+    formatAgentSummary,
+    formatBatchSummary,
+    formatSummary,
+} from "./report.mjs";
 
 const PACKAGE_VERSION = JSON.parse(
     fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")
 ).version;
+
+const VALID_FORMATS = new Set(["text", "agent", "json"]);
 
 const KNOWN_FLAGS = new Set([
     "--help",
@@ -28,6 +36,8 @@ const KNOWN_FLAGS = new Set([
     "--strict-warnings",
     "--ignore-rule",
     "--ignore-url",
+    "--format",
+    "--daemon",
     "--json",
 ]);
 
@@ -36,11 +46,12 @@ export function printUsage() {
         "Usage:",
         "  loupe <url-or-file>... [options]",
         "  loupe (--url <url> | --file <html-path>)... [options]",
+        "  loupe daemon <start|status|stop>",
         "",
         "Examples:",
         "  npx @codepawlhq/loupe http://127.0.0.1:5173",
-        "  loupe https://codepawl.com https://an.codepawl.com --no-screenshots",
-        "  loupe --preset app --ignore-rule orphan-wrap",
+        "  loupe https://codepawl.com https://an.codepawl.com --format agent",
+        "  loupe http://127.0.0.1:5173 --daemon --format agent",
         "",
         "Options:",
         "  --url <url>             Target HTTP(S) URL to probe (repeatable)",
@@ -54,12 +65,14 @@ export function printUsage() {
         "  --max-states <n>        Max interactive controls to click per viewport (default: 8)",
         "  --ready <js-expr>       JS expression to wait for before inspecting",
         "  --wait <ms>             Extra settle delay after Smart Settle in ms (default: 0)",
-        "  --screenshots <dir>     Output folder for annotated failure PNGs",
+        "  --screenshots <dir>     Output folder for annotated failure PNGs (+ cropped PNGs)",
         "  --no-screenshots        Skip writing failure screenshots",
         "  --strict-warnings       Exit with code 1 on warnings as well as findings",
         "  --ignore-rule <list>    Comma-separated rule IDs to ignore (repeatable)",
         "  --ignore-url <list>     Comma-separated URL substrings/wildcards to ignore (repeatable)",
-        "  --json                  Print full JSON report to stdout",
+        "  --format <mode>         Output format: text, agent, json (default: text)",
+        "  --daemon                Reuse persistent warm browser daemon",
+        "  --json                  Alias for --format json",
         "  -v, --version           Print version number",
         "  -h, --help              Show this help text",
         "",
@@ -223,8 +236,23 @@ function parseArgumentsInternal(argv) {
             const parsed = readOptionValue(argv, index, flag, inlineValue);
             pushListTokens(options.ignoreUrls, parsed.value);
             index = parsed.nextIndex;
+        } else if (flag === "--format") {
+            const parsed = readOptionValue(argv, index, flag, inlineValue);
+            const formatKey = parsed.value.trim().toLowerCase();
+            if (!VALID_FORMATS.has(formatKey)) {
+                throw new Error(`Invalid value "${parsed.value}" for --format. Expected text, agent, or json.`);
+            }
+            options.format = formatKey;
+            options.asJson = formatKey === "json";
+            providedFlags.add("format");
+            index = parsed.nextIndex;
+        } else if (flag === "--daemon") {
+            options.daemon = true;
+            providedFlags.add("daemon");
         } else if (flag === "--json") {
+            options.format = "json";
             options.asJson = true;
+            providedFlags.add("format");
         } else {
             throw new Error(`Unknown argument "${argument}". Pass --help for usage.`);
         }
@@ -247,9 +275,61 @@ export function resolveCliOptions(argv, cwd = process.cwd()) {
     return mergeConfigWithCli(configOptions, options, providedFlags);
 }
 
+async function handleDaemonCommand(subcommand) {
+    if (subcommand === "__serve") {
+        await serveDaemon();
+        return;
+    }
+    if (subcommand === "start") {
+        const status = await startDaemon();
+        process.stdout.write(`loupe daemon running (pid=${status.pid}, port=${status.port}, idleMs=${status.idleMs})\n`);
+        return;
+    }
+    if (subcommand === "status") {
+        const status = await getDaemonStatus();
+        if (status.running) {
+            process.stdout.write(`loupe daemon running (pid=${status.pid}, port=${status.port}, requests=${status.requests}, idleMs=${status.idleMs})\n`);
+        } else {
+            process.stdout.write("loupe daemon stopped\n");
+            process.exitCode = 1;
+        }
+        return;
+    }
+    if (subcommand === "stop") {
+        const result = await stopDaemon();
+        process.stdout.write(result.stopped ? "loupe daemon stopped\n" : "loupe daemon was not running\n");
+        return;
+    }
+    throw new Error(`Unknown daemon subcommand "${subcommand || ""}". Use start, status, or stop.`);
+}
+
+function renderSingleResult(result, format) {
+    if (format === "json") {
+        return JSON.stringify(result, null, 2) + "\n";
+    }
+    if (format === "agent") {
+        return formatAgentSummary(result);
+    }
+    return formatSummary(result);
+}
+
+function renderBatchResult(batchResult, format) {
+    if (format === "json") {
+        return JSON.stringify(batchResult, null, 2) + "\n";
+    }
+    if (format === "agent") {
+        return formatAgentBatchSummary(batchResult);
+    }
+    return formatBatchSummary(batchResult);
+}
+
 export async function runCli(argv) {
     let wroteProgress = false;
     try {
+        if (argv[0] === "daemon") {
+            await handleDaemonCommand(argv[1]);
+            return;
+        }
         const options = resolveCliOptions(argv, process.cwd());
         if (options.help) {
             printUsage();
@@ -262,7 +342,9 @@ export async function runCli(argv) {
         if (!options.targets || options.targets.length === 0) {
             throw new Error('Pass at least one <url-or-file>, --url, --file, or configure "targets" in .louperc.json.');
         }
-        const showProgress = !options.asJson && Boolean(process.stderr.isTTY);
+        const useDaemon = options.daemon || process.env.LOUPE_DAEMON === "1";
+        const effectiveFormat = options.asJson ? "json" : options.format || "text";
+        const showProgress = effectiveFormat !== "json" && Boolean(process.stderr.isTTY);
         const onProgress = showProgress
             ? (message) => {
                   wroteProgress = true;
@@ -271,34 +353,30 @@ export async function runCli(argv) {
             : null;
         if (options.targets.length === 1) {
             const singleTarget = options.targets[0];
-            const result = await runProbe({
+            const payload = {
                 ...options,
                 url: singleTarget.url || "",
                 file: singleTarget.file || "",
-                onProgress,
-            });
+            };
+            const result = useDaemon
+                ? await runViaDaemon(payload, "/probe")
+                : await runProbe({ ...payload, onProgress });
             if (wroteProgress) {
                 process.stderr.write("\r\x1b[2K");
                 wroteProgress = false;
             }
-            if (options.asJson) {
-                process.stdout.write(JSON.stringify(result, null, 2) + "\n");
-            } else {
-                process.stdout.write(formatSummary(result));
-            }
+            process.stdout.write(renderSingleResult(result, effectiveFormat));
             process.exitCode = result.passed ? 0 : 1;
             return;
         }
-        const batchResult = await runProbeBatch(options.targets, { ...options, onProgress });
+        const batchResult = useDaemon
+            ? await runViaDaemon({ targets: options.targets, options }, "/batch")
+            : await runProbeBatch(options.targets, { ...options, onProgress });
         if (wroteProgress) {
             process.stderr.write("\r\x1b[2K");
             wroteProgress = false;
         }
-        if (options.asJson) {
-            process.stdout.write(JSON.stringify(batchResult, null, 2) + "\n");
-        } else {
-            process.stdout.write(formatBatchSummary(batchResult));
-        }
+        process.stdout.write(renderBatchResult(batchResult, effectiveFormat));
         process.exitCode = batchResult.passed ? 0 : 1;
     } catch (error) {
         if (wroteProgress) {
