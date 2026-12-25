@@ -26,6 +26,13 @@ const ALLOWED_CONFIG_KEYS = new Set([
     "saveBaseline",
     "storageState",
     "extraHTTPHeaders",
+    "sweep",
+    "serve",
+    "serveTimeout",
+    "discover",
+    "projectDir",
+    "pixelContrast",
+    "vlmHandoff",
     "ignore",
     "ignoreRules",
     "ignoreUrls",
@@ -203,6 +210,33 @@ export function loadConfigFile(configPath) {
         }
         normalized.extraHTTPHeaders = headers;
     }
+    if (parsed.sweep !== undefined) {
+        normalized.sweep =
+            typeof parsed.sweep === "number" && Number.isInteger(parsed.sweep) && parsed.sweep > 0
+                ? parsed.sweep
+                : Boolean(parsed.sweep);
+    }
+    if (parsed.serve !== undefined) {
+        normalized.serve = String(parsed.serve);
+    }
+    if (parsed.serveTimeout !== undefined) {
+        normalized.serveTimeout = Number(parsed.serveTimeout);
+    }
+    if (parsed.discover !== undefined) {
+        normalized.discover =
+            typeof parsed.discover === "number" && Number.isInteger(parsed.discover) && parsed.discover > 0
+                ? parsed.discover
+                : Boolean(parsed.discover);
+    }
+    if (parsed.projectDir !== undefined) {
+        normalized.projectDir = parsed.projectDir ? path.resolve(baseDirectory, String(parsed.projectDir)) : "";
+    }
+    if (parsed.pixelContrast !== undefined) {
+        normalized.pixelContrast = Boolean(parsed.pixelContrast);
+    }
+    if (parsed.vlmHandoff !== undefined) {
+        normalized.vlmHandoff = Boolean(parsed.vlmHandoff);
+    }
     if (parsed.format !== undefined) {
         const formatKey = String(parsed.format).trim().toLowerCase();
         if (!["text", "agent", "json", "github", "sarif"].includes(formatKey)) {
@@ -275,6 +309,13 @@ export function mergeConfigWithCli(configOptions, cliOptions, providedFlags = ne
             ...(configOptions.extraHTTPHeaders || {}),
             ...(cliOptions.extraHTTPHeaders || {}),
         },
+        sweep: pick("sweep"),
+        serve: pick("serve"),
+        serveTimeout: pick("serveTimeout"),
+        discover: pick("discover"),
+        projectDir: pick("projectDir"),
+        pixelContrast: pick("pixelContrast"),
+        vlmHandoff: pick("vlmHandoff"),
         ignoreRules: dedupeStrings([configOptions.ignoreRules, cliOptions.ignoreRules]),
         ignoreUrls: dedupeStrings([configOptions.ignoreUrls, cliOptions.ignoreUrls]),
         format: providedFlags.has("format")

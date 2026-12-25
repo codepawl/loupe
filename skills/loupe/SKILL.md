@@ -23,6 +23,13 @@ Exit codes: `0` pass, `1` findings (or warnings with `--strict-warnings`), `2` i
 - `--preset responsive`: tests `1440x900`, `1920x1080`, `768x1024` (touch), `390x844` (touch), and `320x568` (touch).
 - `--proof [dir] [--out <dir>] [--before <prev>] [--themes light,dark] [--dpr 2]`: writes HiDPI crops, state strip, `proof-sheet.png`, `diff-pair.png` (`pixelDiff`), `manifest.json` (`pixelContrast`), and `review.html` (auto temp dir if `[dir]` is omitted).
 - `--storage-state <file>` / `--header "Key: Value"`: probes authenticated pages and custom API headers.
+- `--sweep [N]`: extracts `@media` breakpoint edges from CSS and sweeps up to `N` critical widths (default `6`).
+- `--serve <cmd> [--serve-timeout <ms>]`: boots a local dev server, waits for localhost URL readiness, probes it, and stops the full process tree on exit.
+- `--discover [N] [--project-dir <dir>]`: discovers same-origin routes via `sitemap.xml`, crawled links, and static framework routes (Next App/Pages, Astro, SvelteKit) with `login-wall` warnings.
+- `--no-pixel-contrast`: skips default-pass dual-capture pixel contrast over media/gradients.
+- `--vlm-handoff`: attaches a calibrated VLM craft-review escalation packet gated strictly on deterministic PASS.
+- `loupe storybook <url-or-dir> [--filter <pattern>] [--limit <N>]`: discovers Storybook stories from `index.json`/`stories.json` and probes them on one shared browser.
+- `@codepawlhq/loupe/playwright`: exports `auditPage(page)` and `withLoupe(test)` for Playwright Test suites.
 - `--format agent|text|json|github|sarif`: emits compact agent output (with CDP `css:` winning rule blame on failures), GitHub PR annotations, or SARIF 2.1.0.
 - `--a11y`: runs opt-in `axe-core` audit (install optional `axe-core` devDep). Ignore individual rules with `--ignore-rule a11y:<rule-id>`.
 - `--slop-copy`: warns on generic AI marketing clichés (auto-enabled in `--preset landing`).
@@ -47,4 +54,4 @@ For sandboxed clients without shell access, configure `loupe mcp`:
 }
 ```
 
-Tools exposed: `probe_ui`, `diff_ui_baseline`, `taste_bank`, `loupe_daemon`.
+Tools exposed: `probe_ui`, `diff_ui_baseline`, `discover_routes`, `vlm_handoff`, `taste_bank`, `loupe_daemon`.

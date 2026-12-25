@@ -13,8 +13,16 @@ export {
     warningSignature,
 } from "./diff.mjs";
 export { createMcpHandler, runMcpServer } from "./mcp.mjs";
+export { decodePngBuffer, runDualCapturePixelContrast } from "./pixel-contrast.mjs";
+export { auditPage, withLoupe } from "./playwright-bridge.mjs";
 export { runProbe, runProbeBatch } from "./probe.mjs";
 export { captureProofPack } from "./proof.mjs";
+export { detectLoginWall, discoverFrameworkRoutes, discoverRoutes, discoverSitemapRoutes } from "./routes.mjs";
+export { startManagedServer } from "./serve.mjs";
+export { startStaticDirectoryServer, startStaticFileServer } from "./server.mjs";
+export { discoverStorybookStories, runStorybookProbe } from "./storybook.mjs";
+export { extractBreakpointViewports } from "./sweep.mjs";
+export { buildVlmHandoff } from "./vlm-handoff.mjs";
 export {
     addTasteEntry,
     buildVariantReviewHtml,

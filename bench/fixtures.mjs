@@ -750,6 +750,73 @@ const count = Number.isNaN(value) ? 0 : value;</code></pre>
           <a href="#deferred-section" data-loupe-ignore="broken-anchor-link">Deferred link</a>
         </body></html>`,
     },
+    {
+        name: "media-contrast-ok",
+        viewports: ["desktop"],
+        crawl: false,
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          body { margin: 0; font-family: system-ui, sans-serif; }
+          .hero { height: 260px; background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%); display: flex; align-items: center; justify-content: center; }
+          h1 { color: #f8fafc; font-size: 32px; margin: 0; }
+        </style></head>
+        <body><section class="hero"><h1>Readable Hero</h1></section></body></html>`,
+    },
+    {
+        name: "transformed-fixed-clean",
+        viewports: ["desktop"],
+        crawl: false,
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          body { margin: 0; padding-top: 60px; font-family: system-ui, sans-serif; }
+          header { position: fixed; top: 0; left: 0; right: 0; height: 48px; background: #111114; color: #fff; display: flex; align-items: center; padding: 0 20px; }
+          .card { transform: scale(1); margin: 20px; padding: 16px; border: 1px solid #e4e4e7; }
+        </style></head>
+        <body><header>Bar</header><div class="card">Independent card transform</div></body></html>`,
+    },
+    {
+        name: "reduced-motion-respected",
+        viewports: ["desktop"],
+        crawl: false,
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.6; } }
+          .dot { width: 24px; height: 24px; border-radius: 999px; background: #2563eb; animation: pulse 2s linear infinite; }
+          @media (prefers-reduced-motion: reduce) { .dot { animation: none; } }
+        </style></head>
+        <body style="margin:0;padding:24px;"><div class="dot" aria-label="Status"></div></body></html>`,
+    },
+    {
+        name: "sized-media-ok",
+        viewports: ["desktop"],
+        crawl: false,
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>body { margin: 0; padding: 24px; } img { display: block; object-fit: cover; border-radius: 8px; }</style></head>
+        <body><img width="240" height="140" alt="Sample cover" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="></body></html>`,
+    },
+    {
+        name: "glass-header-fixed-dropdown",
+        viewports: ["desktop", "mobile"],
+        crawl: false,
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          * { box-sizing: border-box; }
+          body { margin: 0; font-family: system-ui, sans-serif; color: #111114; background: #fff; }
+          header { position: sticky; top: 0; height: 56px; padding: 0 20px; display: flex; align-items: center; justify-content: space-between; background: rgba(255,255,255,0.8); backdrop-filter: blur(10px); overflow: visible; border-bottom: 1px solid #e4e4e7; }
+          .menu { position: fixed; top: 60px; right: 16px; width: 220px; padding: 12px; border: 1px solid #e4e4e7; border-radius: 10px; background: #fff; display: flex; flex-direction: column; gap: 6px; }
+          .menu a { color: #111114; text-decoration: none; padding: 8px 10px; }
+          main { padding: 32px 20px; }
+        </style></head>
+        <body>
+          <header><strong>Brand</strong><div class="menu" role="menu"><a href="#docs">Docs</a><a href="#pricing">Pricing</a></div></header>
+          <main><h1 id="docs">Docs</h1><p id="pricing">Clean dropdown anchored below glassmorphic header.</p></main>
+        </body></html>`,
+    },
 ];
 
 export const BROKEN_FIXTURES = [
@@ -1449,5 +1516,85 @@ export const BROKEN_FIXTURES = [
         <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
         <style>body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; }</style></head>
         <body><h1>App</h1><script>console.warn("[Vue warn]: Hydration class mismatch on div.hero");</script></body></html>`,
+    },
+    {
+        name: "pixel-contrast-over-photo",
+        viewports: ["desktop"],
+        crawl: false,
+        expectedFindings: ["pixel-contrast"],
+        expectedWarnings: [],
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          body { margin: 0; font-family: system-ui, sans-serif; }
+          .hero { height: 240px; background: linear-gradient(90deg, #f8fafc 0%, #e2e8f0 100%); display: flex; align-items: center; justify-content: center; }
+          h1 { color: #f1f5f9; font-size: 30px; margin: 0; }
+        </style></head>
+        <body><section class="hero"><h1>Hidden Headline</h1></section></body></html>`,
+    },
+    {
+        name: "transformed-fixed-trap",
+        viewports: ["desktop"],
+        crawl: false,
+        expectedFindings: ["transformed-fixed-trap"],
+        expectedWarnings: [],
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          body { margin: 0; padding: 24px; }
+          .outer { transform: translateZ(0); width: 300px; height: 180px; }
+          .fixed { position: fixed; inset: 0; background: rgba(0,0,0,0.1); }
+        </style></head>
+        <body><div class="outer"><div class="fixed" role="dialog" aria-label="Trapped"></div></div></body></html>`,
+    },
+    {
+        name: "stacking-context-clip",
+        viewports: ["desktop"],
+        crawl: false,
+        expectedFindings: ["stacking-context-clip"],
+        expectedWarnings: [],
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          body { margin: 0; padding: 24px; }
+          .wrap { width: 220px; height: 48px; overflow: hidden; position: relative; }
+          .menu { position: absolute; top: 8px; left: 8px; width: 160px; height: 140px; background: #fff; border: 1px solid #999; z-index: 20; }
+        </style></head>
+        <body><div class="wrap"><div class="menu" role="menu">Item</div></div></body></html>`,
+    },
+    {
+        name: "unsized-media-photo",
+        viewports: ["desktop"],
+        crawl: false,
+        expectedFindings: [],
+        expectedWarnings: ["unsized-media"],
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>body { margin: 0; padding: 24px; } img { width: 240px; height: 140px; display: block; }</style></head>
+        <body><img alt="External photo" src="http://127.0.0.1:9/unsized-photo.png"></body></html>`,
+    },
+    {
+        name: "reduced-motion-ignored",
+        viewports: ["desktop"],
+        crawl: false,
+        expectedFindings: [],
+        expectedWarnings: ["reduced-motion-ignored"],
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+          .dot { width: 28px; height: 28px; background: #2563eb; animation: spin 2s linear infinite; }
+        </style></head>
+        <body style="margin:0;padding:24px;"><div class="dot"></div></body></html>`,
+    },
+    {
+        name: "quirks-mode-page",
+        viewports: ["desktop"],
+        crawl: false,
+        expectedFindings: [],
+        expectedWarnings: ["quirks-mode"],
+        html: `<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; }</style></head>
+        <body><h1>Missing doctype</h1></body></html>`,
     },
 ];

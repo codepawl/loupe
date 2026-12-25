@@ -1155,4 +1155,139 @@ export function runLayoutDetectors(ctx) {
             highlightBoxes.push({ label: "BLOCKED", ...boxOf(box) });
         }
     }
+
+    // transformed-fixed-trap: position: fixed chrome/overlay trapped inside a transformed/filtered/contained ancestor
+    for (const element of allElements) {
+        const style = getStyle(element);
+        if (style.position !== "fixed") {
+            continue;
+        }
+        const rect = getRect(element);
+        if (rect.width < 24 || rect.height < 24) {
+            continue;
+        }
+        let trappingAncestor = null;
+        let trapReason = "";
+        for (let node = element.parentElement; node && node !== document.body && node !== document.documentElement; node = node.parentElement) {
+            const ancestorStyle = getStyle(node);
+            if (ancestorStyle.transform && ancestorStyle.transform !== "none") {
+                trappingAncestor = node;
+                trapReason = "transform";
+                break;
+            }
+            if (ancestorStyle.filter && ancestorStyle.filter !== "none") {
+                trappingAncestor = node;
+                trapReason = "filter";
+                break;
+            }
+            if (ancestorStyle.perspective && ancestorStyle.perspective !== "none") {
+                trappingAncestor = node;
+                trapReason = "perspective";
+                break;
+            }
+            if (ancestorStyle.backdropFilter && ancestorStyle.backdropFilter !== "none") {
+                trappingAncestor = node;
+                trapReason = "backdrop-filter";
+                break;
+            }
+            const containValue = ancestorStyle.contain || "";
+            if (/\b(paint|layout|strict|content)\b/.test(containValue)) {
+                trappingAncestor = node;
+                trapReason = `contain: ${containValue}`;
+                break;
+            }
+        }
+        if (!trappingAncestor) {
+            continue;
+        }
+        const ancestorRect = getRect(trappingAncestor);
+        const materiallySmallerOrOffset =
+            ancestorRect.width < viewportWidth - 20 ||
+            ancestorRect.height < viewportHeight - 20 ||
+            Math.abs(ancestorRect.top) > 10 ||
+            Math.abs(ancestorRect.left) > 10;
+        if (!materiallySmallerOrOffset) {
+            continue;
+        }
+        const isOverlayRole = element.matches(
+            'dialog, [role="dialog"], [role="alertdialog"], [aria-modal="true"], header, footer, nav, [role="banner"], .modal, .backdrop, .drawer, .toast'
+        );
+        const ancestorStyle = getStyle(trappingAncestor);
+        const ancestorClipsX = ancestorStyle.overflowX === "hidden" || ancestorStyle.overflowX === "clip";
+        const ancestorClipsY = ancestorStyle.overflowY === "hidden" || ancestorStyle.overflowY === "clip";
+        const spansAncestor =
+            rect.width >= ancestorRect.width * 0.85 && rect.height >= ancestorRect.height * 0.85;
+        const clippedByAncestor =
+            (ancestorClipsX && (rect.left < ancestorRect.left - 4 || rect.right > ancestorRect.right + 4)) ||
+            (ancestorClipsY && (rect.top < ancestorRect.top - 4 || rect.bottom > ancestorRect.bottom + 4));
+        const isDropdownInStickyHeader =
+            !isOverlayRole &&
+            !clippedByAncestor &&
+            !spansAncestor &&
+            trappingAncestor.matches("header, nav") &&
+            (ancestorStyle.position === "fixed" || ancestorStyle.position === "sticky");
+        if (isDropdownInStickyHeader) {
+            continue;
+        }
+        if (isOverlayRole || spansAncestor || clippedByAncestor) {
+            findings.push({
+                kind: "transformed-fixed-trap",
+                element: describeElement(element),
+                message: `Fixed element ${describeElement(element)} is trapped inside ${describeElement(trappingAncestor)} (${trapReason}), breaking viewport anchoring`,
+            });
+            highlightBoxes.push({ label: "FIXED-TRAP", ...boxOf(rect) });
+        }
+    }
+
+    // stacking-context-clip: floating popup/menu/dropdown/tooltip clipped >12px by overflow: hidden|clip ancestor
+    const seenClippedPopups = new WeakSet();
+    for (const element of allElements) {
+        if (seenClippedPopups.has(element)) {
+            continue;
+        }
+        const style = getStyle(element);
+        const zIndex = parseInt(style.zIndex, 10);
+        const matchesPopupRole = element.matches(
+            '[role="menu"], [role="listbox"], [role="tooltip"], [popover], .dropdown, .dropdown-menu, .popover'
+        );
+        const isPositionedOverlay =
+            (style.position === "absolute" || style.position === "fixed") && Number.isFinite(zIndex) && zIndex >= 10;
+        if (!matchesPopupRole && !isPositionedOverlay) {
+            continue;
+        }
+        const rect = getRect(element);
+        if (rect.height < 24 || rect.width < 24) {
+            continue;
+        }
+        if (style.position === "fixed" && rect.width >= viewportWidth - 4 && rect.height >= viewportHeight - 4) {
+            continue;
+        }
+        for (let node = element.parentElement; node && node !== document.body && node !== document.documentElement; node = node.parentElement) {
+            const ancestorStyle = getStyle(node);
+            const clipsX = ancestorStyle.overflowX === "hidden" || ancestorStyle.overflowX === "clip";
+            const clipsY = ancestorStyle.overflowY === "hidden" || ancestorStyle.overflowY === "clip";
+            if (!clipsX && !clipsY) {
+                continue;
+            }
+            const ancestorRect = getRect(node);
+            if (ancestorRect.width < 10 || ancestorRect.height < 10) {
+                continue;
+            }
+            const overflowBottom = clipsY ? rect.bottom - ancestorRect.bottom : 0;
+            const overflowTop = clipsY ? ancestorRect.top - rect.top : 0;
+            const overflowRight = clipsX ? rect.right - ancestorRect.right : 0;
+            const overflowLeft = clipsX ? ancestorRect.left - rect.left : 0;
+            const maxClip = Math.max(overflowBottom, overflowTop, overflowRight, overflowLeft);
+            if (maxClip > 12) {
+                seenClippedPopups.add(element);
+                findings.push({
+                    kind: "stacking-context-clip",
+                    element: describeElement(element),
+                    message: `Floating popup ${describeElement(element)} is clipped by ${Math.round(maxClip)}px inside overflow-hidden ancestor ${describeElement(node)}`,
+                });
+                highlightBoxes.push({ label: "CLIP-POP", ...boxOf(rect) });
+                break;
+            }
+        }
+    }
 }

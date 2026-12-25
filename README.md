@@ -85,6 +85,13 @@ Options:
 - `--save-baseline <path>`: Save the current JSON result as a baseline file.
 - `--storage-state <path>`: Playwright `storageState` JSON (cookies/localStorage) for authenticated pages.
 - `--header <Key: Value>`: Extra HTTP request header (repeatable).
+- `--sweep [N]`: Extract `@media` breakpoint edges from CSS and sweep up to `N` critical widths (default `6`).
+- `--serve <cmd>`: Start a local dev server command, wait for readiness, probe it, and terminate the full process tree cleanly on exit.
+- `--serve-timeout <ms>`: Startup timeout for `--serve`. Defaults to `30000`.
+- `--discover [N]`: Auto-discover up to `N` same-origin routes from `sitemap.xml`, crawled links, and static framework route files (Next App/Pages, Astro, SvelteKit). Defaults to `10`.
+- `--project-dir <dir>`: Project root used by `--discover` for static framework route scanning.
+- `--no-pixel-contrast`: Disable default-pass dual-capture pixel contrast for text over images, videos, canvases, gradients, or `backdrop-filter`.
+- `--vlm-handoff`: Attach a calibrated VLM craft-review escalation packet (gated strictly on deterministic PASS).
 - `--ignore-rule <list>`: Comma-separated rule IDs to ignore (repeatable).
 - `--ignore-url <list>`: Comma-separated URL substrings or `*` wildcards to ignore for runtime errors (repeatable).
 - `--format <mode>`: Output format (`text`, `agent`, `json`, `github`, `sarif`). `--format agent` keeps CSS selectors, winning CSS rule blame (`css:`), 1-line fix hints, crop + overview paths, and collapses clean viewports. `--format github` emits PR annotations; `--format sarif` emits SARIF 2.1.0 for GitHub Code Scanning.
@@ -117,6 +124,26 @@ import { formatSummary, runProbe } from "@codepawlhq/loupe";
 
 const result = await runProbe({ url: "http://127.0.0.1:5173" });
 console.log(formatSummary(result));
+```
+
+Playwright Test integration:
+
+```js
+import { test as base } from "@playwright/test";
+import { withLoupe } from "@codepawlhq/loupe/playwright";
+
+const test = withLoupe(base);
+
+test("home renders cleanly", async ({ page, loupe }) => {
+  await page.goto("http://127.0.0.1:5173");
+  await loupe.assertClean();
+});
+```
+
+Storybook audit:
+
+```bash
+loupe storybook ./storybook-static --filter button --limit 10 --format agent
 ```
 
 You can also probe multiple targets on one shared browser instance with `runProbeBatch([{ url }, { file }], options)`, or pass an existing Playwright `browser` instance via `runProbe({ url, browser })`. TypeScript declarations are bundled in `src/index.d.ts`.

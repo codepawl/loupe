@@ -4,11 +4,20 @@ import {
     PROBE_PRESETS,
     VIEWPORT_PRESETS,
     addTasteEntry,
+    auditPage,
     buildVariantReviewHtml,
+    buildVlmHandoff,
     captureProofPack,
     compareBatchWithBaseline,
     compareProbeWithBaseline,
     createMcpHandler,
+    decodePngBuffer,
+    detectLoginWall,
+    discoverFrameworkRoutes,
+    discoverRoutes,
+    discoverSitemapRoutes,
+    discoverStorybookStories,
+    extractBreakpointViewports,
     findConfigFile,
     findingSignature,
     formatAgentBatchSummary,
@@ -31,21 +40,28 @@ import {
     resolveCliOptions,
     resolveTasteBankDirectory,
     runCli,
+    runDualCapturePixelContrast,
     runMcpServer,
     runProbe,
     runProbeBatch,
+    runStorybookProbe,
     runViaDaemon,
     runtimeErrorSignature,
     saveBaselineFile,
     startDaemon,
+    startManagedServer,
+    startStaticDirectoryServer,
+    startStaticFileServer,
     stopDaemon,
     warningSignature,
+    withLoupe,
     type BatchProbeResult,
     type PixelContrastSample,
     type PixelDiffStats,
     type ProbeOptions,
     type ProbeResult,
     type ProofManifest,
+    type VlmHandoffPacket,
 } from "../src/index.js";
 
 async function checkPublicTypes(browser: Browser): Promise<void> {
@@ -124,6 +140,25 @@ async function checkPublicTypes(browser: Browser): Promise<void> {
     const handler = createMcpHandler({ runProbeFn: runProbe });
     await handler.handleMessage({ jsonrpc: "2.0", id: 1, method: "tools/list" });
     await runMcpServer();
+
+    const packet: VlmHandoffPacket = buildVlmHandoff(result, { archetype: "landing" });
+    void packet.shouldEscalate;
+    void [
+        auditPage,
+        withLoupe,
+        decodePngBuffer,
+        runDualCapturePixelContrast,
+        detectLoginWall,
+        discoverFrameworkRoutes,
+        discoverRoutes,
+        discoverSitemapRoutes,
+        discoverStorybookStories,
+        extractBreakpointViewports,
+        runStorybookProbe,
+        startManagedServer,
+        startStaticDirectoryServer,
+        startStaticFileServer,
+    ];
 
     const bankDir = resolveTasteBankDirectory();
     initTasteBank(bankDir);

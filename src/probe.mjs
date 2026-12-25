@@ -2,6 +2,7 @@ import os from "node:os";
 import path from "node:path";
 import { runAxeAudit } from "./a11y.mjs";
 import { collectSearchRoots, launchBrowser, loadPlaywright } from "./browser.mjs";
+import { checkPlatformWebfontFallback, createCdpAuditSession } from "./cdp-audits.mjs";
 import { enrichFindingsWithCssBlame } from "./css-blame.mjs";
 import { normalizeProbeOptions } from "./constants.mjs";
 import {
@@ -22,10 +23,14 @@ import {
 } from "./diff.mjs";
 import { checkFocusVisibility } from "./focus.mjs";
 import { inspectPageState } from "./inspect.mjs";
+import { runDualCapturePixelContrast } from "./pixel-contrast.mjs";
 import { captureProofPack } from "./proof.mjs";
+import { detectLoginWall } from "./routes.mjs";
 import { saveAnnotatedScreenshot } from "./screenshot.mjs";
 import { startStaticFileServer } from "./server.mjs";
 import { applyContentStress } from "./stress.mjs";
+import { extractBreakpointViewports } from "./sweep.mjs";
+import { buildVlmHandoff } from "./vlm-handoff.mjs";
 
 const MAX_CONCURRENT_VIEWPORTS = 4;
 
@@ -265,6 +270,10 @@ async function probeViewport(browser, targetUrl, viewport, options, screenshotsD
 
     try {
         const page = await context.newPage();
+        const cdpAudit = await createCdpAuditSession(context, page, {
+            ignoreRuleSet,
+            ignoreUrls: options.ignoreUrls || [],
+        });
         const runtimeErrors = [];
         const earlyFindings = [];
         let hydrationReported = false;
@@ -307,6 +316,23 @@ async function probeViewport(browser, targetUrl, viewport, options, screenshotsD
                 observer.observe({ type: "layout-shift", buffered: true });
             } catch {
                 // Browser without layout-shift PerformanceObserver support.
+            }
+            window.__loupeLongFrames = [];
+            try {
+                const loafObserver = new PerformanceObserver((list) => {
+                    for (const entry of list.getEntries()) {
+                        const forcedMs = Number(entry.forcedStyleAndLayoutDuration || 0);
+                        if (entry.duration >= 100 && forcedMs >= 50) {
+                            window.__loupeLongFrames.push({
+                                duration: Math.round(entry.duration),
+                                forcedStyleAndLayoutDuration: Math.round(forcedMs),
+                            });
+                        }
+                    }
+                });
+                loafObserver.observe({ type: "long-animation-frame", buffered: true });
+            } catch {
+                // Browser without long-animation-frame PerformanceObserver support.
             }
         }).catch(() => {});
 
@@ -423,8 +449,16 @@ async function probeViewport(browser, targetUrl, viewport, options, screenshotsD
         }
 
         const rawBaseResult = await inspectPageState(page, { slopCopy: Boolean(options.slopCopy) });
-        const filteredBaseFindings = filterFindingsByRules([...rawBaseResult.findings, ...earlyFindings], ignoreRuleSet);
-        const filteredBaseWarnings = filterFindingsByRules(rawBaseResult.warnings, ignoreRuleSet);
+        const auditFindings = [...cdpAudit.findings];
+        const auditWarnings = [...cdpAudit.warnings];
+        const filteredBaseFindings = filterFindingsByRules(
+            [...rawBaseResult.findings, ...earlyFindings, ...auditFindings],
+            ignoreRuleSet
+        );
+        const filteredBaseWarnings = filterFindingsByRules(
+            [...rawBaseResult.warnings, ...auditWarnings],
+            ignoreRuleSet
+        );
         const baseResult = {
             ...rawBaseResult,
             findings: filteredBaseFindings,
@@ -432,6 +466,124 @@ async function probeViewport(browser, targetUrl, viewport, options, screenshotsD
             warnings: filteredBaseWarnings,
             warningsTotal: filteredBaseWarnings.length,
         };
+        if (!ignoreRuleSet.has("long-animation-frame")) {
+            const longFrames = await page
+                .evaluate(() => (Array.isArray(window.__loupeLongFrames) ? window.__loupeLongFrames : []))
+                .catch(() => []);
+            if (longFrames.length > 0) {
+                const worst = longFrames.reduce((best, entry) =>
+                    entry.forcedStyleAndLayoutDuration > best.forcedStyleAndLayoutDuration ? entry : best
+                );
+                baseResult.warnings = [
+                    ...baseResult.warnings,
+                    {
+                        kind: "long-animation-frame",
+                        element: "document",
+                        message: `Long animation frame ${worst.duration}ms with forcedStyleAndLayoutDuration=${worst.forcedStyleAndLayoutDuration}ms`,
+                    },
+                ];
+                baseResult.warningsTotal += 1;
+            }
+        }
+        if (!ignoreRuleSet.has("reduced-motion-ignored")) {
+            const runningMotionCount = await page
+                .evaluate(() => {
+                    if (typeof document.getAnimations !== "function") {
+                        return 0;
+                    }
+                    let count = 0;
+                    for (const animation of document.getAnimations()) {
+                        if (animation.playState !== "running") {
+                            continue;
+                        }
+                        if (typeof CSSTransition !== "undefined" && animation instanceof CSSTransition) {
+                            continue;
+                        }
+                        const timing = animation.effect?.getComputedTiming?.() || {};
+                        const isLong = timing.iterations === Infinity || Number(timing.duration || 0) >= 1000;
+                        if (!isLong) {
+                            continue;
+                        }
+                        const target = animation.effect?.target;
+                        if (target && target.getBoundingClientRect) {
+                            const rect = target.getBoundingClientRect();
+                            if (rect.width > 0 && rect.height > 0) {
+                                count += 1;
+                            }
+                        }
+                    }
+                    return count;
+                })
+                .catch(() => 0);
+            if (runningMotionCount > 0) {
+                await page.emulateMedia({ reducedMotion: "reduce" }).catch(() => {});
+                const stillRunning = await page
+                    .evaluate(async () => {
+                        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                        let count = 0;
+                        for (const animation of document.getAnimations()) {
+                            if (animation.playState !== "running") {
+                                continue;
+                            }
+                            if (typeof CSSTransition !== "undefined" && animation instanceof CSSTransition) {
+                                continue;
+                            }
+                            const timing = animation.effect?.getComputedTiming?.() || {};
+                            const isLong = timing.iterations === Infinity || Number(timing.duration || 0) >= 1000;
+                            if (isLong && (animation.playbackRate === undefined || animation.playbackRate > 0)) {
+                                count += 1;
+                            }
+                        }
+                        return count;
+                    })
+                    .catch(() => 0);
+                await page.emulateMedia({ reducedMotion: "no-preference" }).catch(() => {});
+                if (stillRunning > 0) {
+                    baseResult.warnings = [
+                        ...baseResult.warnings,
+                        {
+                            kind: "reduced-motion-ignored",
+                            element: "document",
+                            message: `${stillRunning} active CSS animation(s) kept running under prefers-reduced-motion: reduce`,
+                        },
+                    ];
+                    baseResult.warningsTotal += 1;
+                }
+            }
+        }
+        if (options.pixelContrast !== false && !ignoreRuleSet.has("pixel-contrast")) {
+            const pixelResult = await runDualCapturePixelContrast(page, ignoreRuleSet);
+            if (pixelResult.findings.length > 0) {
+                baseResult.findings = [...baseResult.findings, ...pixelResult.findings];
+                baseResult.findingsTotal += pixelResult.findings.length;
+                baseResult.highlightBoxes = [...(baseResult.highlightBoxes || []), ...pixelResult.highlightBoxes].slice(0, 20);
+            }
+            if (pixelResult.warnings.length > 0) {
+                baseResult.warnings = [...baseResult.warnings, ...pixelResult.warnings];
+                baseResult.warningsTotal += pixelResult.warnings.length;
+            }
+        }
+        if (!ignoreRuleSet.has("webfont-fallback")) {
+            const fallbackWarnings = await checkPlatformWebfontFallback(cdpAudit, page, ignoreRuleSet);
+            if (fallbackWarnings.length > 0) {
+                baseResult.warnings = [...baseResult.warnings, ...fallbackWarnings];
+                baseResult.warningsTotal += fallbackWarnings.length;
+            }
+        }
+        if (!ignoreRuleSet.has("login-wall")) {
+            const wall = await detectLoginWall(page, targetUrl, { hasStorageState: Boolean(options.storageStatePath) });
+            if (wall.isLoginWall) {
+                baseResult.warnings = [
+                    ...baseResult.warnings,
+                    {
+                        kind: "login-wall",
+                        element: "document",
+                        message: wall.reason,
+                    },
+                ];
+                baseResult.warningsTotal += 1;
+            }
+        }
         if (clsReport && clsReport.cls >= 0.1) {
             const clsEntry = {
                 kind: "layout-shift",
@@ -496,6 +648,14 @@ async function probeViewport(browser, targetUrl, viewport, options, screenshotsD
             (runtimeError) => !shouldIgnoreRuntimeError(runtimeError, options.ignoreUrls)
         );
 
+        const extractedSweepViewports = options.collectSweep
+            ? await extractBreakpointViewports(page, {
+                  maxWidths: typeof options.sweep === "number" ? options.sweep : 6,
+                  existingViewports: options.viewports,
+              })
+            : [];
+        await cdpAudit.dispose();
+
         return {
             viewport: viewport.name,
             runtimeErrors: filteredRuntimeErrors,
@@ -511,6 +671,7 @@ async function probeViewport(browser, targetUrl, viewport, options, screenshotsD
             },
             deadControls: crawlResult.deadControls,
             statesWithNewIssues: crawlResult.stateResults,
+            ...(extractedSweepViewports.length > 0 ? { sweepViewports: extractedSweepViewports } : {}),
         };
     } finally {
         await context.close();
@@ -540,6 +701,7 @@ export async function runProbe(rawOptions) {
     let browser = options.browser;
     let targetUrl = options.url;
     let viewportReports = [];
+    let sweepViewportsUsed = [];
     let proofManifest = null;
 
     try {
@@ -564,12 +726,39 @@ export async function runProbe(rawOptions) {
 
         options.onProgress?.(`Probing ${options.viewports.length} viewport(s)...`);
         let completedCount = 0;
-        viewportReports = await runWithConcurrency(options.viewports, MAX_CONCURRENT_VIEWPORTS, async (viewport) => {
-            const report = await probeViewport(browser, targetUrl, viewport, options, screenshotsDirectory);
+        viewportReports = await runWithConcurrency(options.viewports, MAX_CONCURRENT_VIEWPORTS, async (viewport, index) => {
+            const report = await probeViewport(
+                browser,
+                targetUrl,
+                viewport,
+                { ...options, collectSweep: Boolean(options.sweep) && index === 0 },
+                screenshotsDirectory
+            );
             completedCount += 1;
             options.onProgress?.(`Probed ${completedCount}/${options.viewports.length} viewport(s)...`);
             return report;
         });
+
+        if (options.sweep) {
+            const discovered = viewportReports[0]?.sweepViewports || [];
+            sweepViewportsUsed = discovered;
+            for (const report of viewportReports) {
+                delete report.sweepViewports;
+            }
+            if (discovered.length > 0) {
+                options.onProgress?.(`Sweeping ${discovered.length} @media edge viewport(s)...`);
+                const sweepReports = await runWithConcurrency(discovered, MAX_CONCURRENT_VIEWPORTS, async (viewport) => {
+                    return probeViewport(
+                        browser,
+                        targetUrl,
+                        viewport,
+                        { ...options, crawl: false, collectSweep: false },
+                        screenshotsDirectory
+                    );
+                });
+                viewportReports = [...viewportReports, ...sweepReports];
+            }
+        }
 
         if (options.proofDirectory) {
             options.onProgress?.("Capturing HiDPI proof pack...");
@@ -605,8 +794,15 @@ export async function runProbe(rawOptions) {
         totalWarnings,
         passed: totalFindings === 0 && (!options.strictWarnings || totalWarnings === 0),
         viewports: viewportReports,
+        ...(sweepViewportsUsed.length > 0 ? { sweepViewports: sweepViewportsUsed } : {}),
         ...(proofManifest ? { proof: proofManifest } : {}),
     };
+
+    if (options.vlmHandoff || (options.proofDirectory && proofManifest)) {
+        result.vlmHandoff = buildVlmHandoff(result, {
+            tasteBankDir: options.tasteBankDir || "",
+        });
+    }
 
     if (options.saveBaselinePath) {
         saveBaselineFile(options.saveBaselinePath, result);

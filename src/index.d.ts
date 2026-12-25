@@ -54,6 +54,13 @@ export interface ProbeOptions {
     saveBaselinePath?: string;
     storageStatePath?: string;
     extraHTTPHeaders?: Record<string, string>;
+    sweep?: boolean | number;
+    serve?: string;
+    serveTimeout?: number;
+    discover?: boolean | number;
+    projectDir?: string;
+    pixelContrast?: boolean;
+    vlmHandoff?: boolean;
     ignoreRules?: string[];
     ignoreUrls?: string[];
     format?: OutputFormat;
@@ -91,6 +98,13 @@ export interface ParsedArguments extends Omit<ProbeOptions, "browser" | "onProgr
     saveBaselinePath: string;
     storageStatePath: string;
     extraHTTPHeaders: Record<string, string>;
+    sweep: boolean | number;
+    serve: string;
+    serveTimeout: number;
+    discover: boolean | number;
+    projectDir: string;
+    pixelContrast: boolean;
+    vlmHandoff: boolean;
     ignoreRules: string[];
     ignoreUrls: string[];
     format: OutputFormat;
@@ -123,6 +137,13 @@ export interface LoadedConfigFile {
     saveBaselinePath?: string;
     storageStatePath?: string;
     extraHTTPHeaders?: Record<string, string>;
+    sweep?: boolean | number;
+    serve?: string;
+    serveTimeout?: number;
+    discover?: boolean | number;
+    projectDir?: string;
+    pixelContrast?: boolean;
+    vlmHandoff?: boolean;
     ignoreRules: string[];
     ignoreUrls: string[];
     format?: OutputFormat;
@@ -304,6 +325,25 @@ export interface TasteBankSummary {
     entries: TasteEntry[];
 }
 
+export interface VlmHandoffPacket {
+    shouldEscalate: boolean;
+    reason: string;
+    url: string;
+    deterministicFindings: number;
+    deterministicWarnings: number;
+    evidence: Array<{ label: string; path: string }>;
+    tasteReferences: Array<{
+        id: string;
+        scope: string;
+        archetype: string;
+        winPath: string;
+        losePath: string;
+        note: string;
+    }>;
+    rubric: Array<{ dimension: string; prompt: string }>;
+    guardrail: string;
+}
+
 export interface ProbeResult {
     url: string;
     durationMs: number;
@@ -312,8 +352,10 @@ export interface ProbeResult {
     totalWarnings: number;
     passed: boolean;
     viewports: ViewportReport[];
+    sweepViewports?: ViewportSpec[];
     baseline?: BaselineDiffSummary;
     proof?: ProofManifest;
+    vlmHandoff?: VlmHandoffPacket;
 }
 
 export interface BatchProbeResult {
@@ -435,3 +477,61 @@ export function buildVariantReviewHtml(input: {
     outPath: string;
     title?: string;
 }): { outPath: string; count: number; variants: Array<{ index: number; key: string; label: string; file: string; sourcePath: string }> };
+
+export function decodePngBuffer(buffer: Buffer): { width: number; height: number; rgba: Uint8Array };
+export function runDualCapturePixelContrast(
+    page: unknown,
+    ignoreRuleSet?: Set<string>
+): Promise<{ findings: ProbeFinding[]; warnings: ProbeWarning[]; highlightBoxes: Array<Record<string, unknown>>; checked: number }>;
+export function extractBreakpointViewports(
+    page: unknown,
+    options?: { maxWidths?: number; existingViewports?: ViewportSpec[] }
+): Promise<ViewportSpec[]>;
+export function startManagedServer(options: {
+    command: string;
+    url?: string;
+    cwd?: string;
+    timeoutMs?: number;
+}): Promise<{ url: string; pid?: number; logs: string[]; close(): void }>;
+export function startStaticDirectoryServer(directoryPath: string): Promise<{ url: string; close(): void }>;
+export function startStaticFileServer(filePath: string): Promise<{ url: string; close(): void }>;
+export function discoverFrameworkRoutes(projectDir: string): string[];
+export function discoverSitemapRoutes(
+    baseUrl: string,
+    options?: { extraHTTPHeaders?: Record<string, string>; timeoutMs?: number }
+): Promise<string[]>;
+export function detectLoginWall(
+    page: unknown,
+    requestedUrl?: string,
+    options?: { hasStorageState?: boolean }
+): Promise<{ isLoginWall: boolean; reason: string }>;
+export function discoverRoutes(options: {
+    baseUrl: string;
+    projectDir?: string;
+    maxRoutes?: number;
+    browser?: Browser | null;
+    storageStatePath?: string;
+    extraHTTPHeaders?: Record<string, string>;
+}): Promise<{
+    origin: string;
+    routes: string[];
+    frameworkRoutesCount: number;
+    sitemapRoutesCount: number;
+    loginWallRoutes: Array<{ url: string; reason: string }>;
+}>;
+export function discoverStorybookStories(
+    baseUrl: string,
+    options?: { filter?: string; limit?: number; extraHTTPHeaders?: Record<string, string> }
+): Promise<Array<{ id: string; title: string; name: string; url: string }>>;
+export function runStorybookProbe(options: {
+    target: string;
+    filter?: string;
+    limit?: number;
+    probeOptions?: ProbeOptions;
+}): Promise<BatchProbeResult & { stories: Array<{ id: string; title: string; name: string; url: string }> }>;
+export function buildVlmHandoff(
+    probeResult: ProbeResult,
+    options?: { tasteBankDir?: string; archetype?: string; scope?: string }
+): VlmHandoffPacket;
+export { auditPage, withLoupe } from "./playwright-bridge.js";
+export type { AuditPageOptions, AuditPageReport, LoupeFixture } from "./playwright-bridge.js";

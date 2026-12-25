@@ -675,7 +675,7 @@ test("createMcpHandler supports initialize, notifications, ping, tools/list, too
 
     const toolList = await handler.handleMessage({ jsonrpc: "2.0", id: 3, method: "tools/list" });
     const toolNames = toolList.result.tools.map((tool) => tool.name);
-    assert.deepEqual(toolNames, ["probe_ui", "diff_ui_baseline", "taste_bank", "loupe_daemon"]);
+    assert.deepEqual(toolNames, ["probe_ui", "diff_ui_baseline", "discover_routes", "vlm_handoff", "taste_bank", "loupe_daemon"]);
 
     const probeCall = await handler.handleMessage({
         jsonrpc: "2.0",

@@ -170,6 +170,13 @@ export function createDefaultOptions() {
         saveBaselinePath: "",
         storageStatePath: "",
         extraHTTPHeaders: {},
+        sweep: false,
+        serve: "",
+        serveTimeout: 30000,
+        discover: false,
+        projectDir: "",
+        pixelContrast: true,
+        vlmHandoff: false,
         ignoreRules: [],
         ignoreUrls: [],
         format: "text",
@@ -295,6 +302,26 @@ export function normalizeProbeOptions(rawOptions = {}) {
             rawOptions.extraHTTPHeaders && typeof rawOptions.extraHTTPHeaders === "object" && !Array.isArray(rawOptions.extraHTTPHeaders)
                 ? { ...rawOptions.extraHTTPHeaders }
                 : {},
+        sweep:
+            rawOptions.sweep === undefined || rawOptions.sweep === false
+                ? false
+                : typeof rawOptions.sweep === "number" && Number.isInteger(rawOptions.sweep) && rawOptions.sweep > 0
+                  ? rawOptions.sweep
+                  : 6,
+        serve: rawOptions.serve === undefined ? defaults.serve : String(rawOptions.serve),
+        serveTimeout:
+            typeof rawOptions.serveTimeout === "number" && Number.isFinite(rawOptions.serveTimeout) && rawOptions.serveTimeout > 0
+                ? rawOptions.serveTimeout
+                : defaults.serveTimeout,
+        discover:
+            rawOptions.discover === undefined || rawOptions.discover === false
+                ? false
+                : typeof rawOptions.discover === "number" && Number.isInteger(rawOptions.discover) && rawOptions.discover > 0
+                  ? rawOptions.discover
+                  : 10,
+        projectDir: rawOptions.projectDir === undefined ? defaults.projectDir : String(rawOptions.projectDir),
+        pixelContrast: rawOptions.pixelContrast === undefined ? defaults.pixelContrast : Boolean(rawOptions.pixelContrast),
+        vlmHandoff: rawOptions.vlmHandoff === undefined ? defaults.vlmHandoff : Boolean(rawOptions.vlmHandoff),
         ignoreRules: normalizeStringList(rawOptions.ignoreRules, "ignoreRules"),
         ignoreUrls: normalizeStringList(rawOptions.ignoreUrls, "ignoreUrls"),
         format: rawOptions.format || (rawOptions.asJson ? "json" : defaults.format),

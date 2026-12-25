@@ -1,0 +1,531 @@
+import { inflateSync } from "node:zlib";
+
+const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+const MAX_PIXEL_TARGETS = 6;
+const GLYPH_DELTA_THRESHOLD = 5;
+const MIN_GLYPH_PIXELS = 8;
+
+function paethPredictor(left, up, upLeft) {
+    const initial = left + up - upLeft;
+    const distLeft = Math.abs(initial - left);
+    const distUp = Math.abs(initial - up);
+    const distUpLeft = Math.abs(initial - upLeft);
+    if (distLeft <= distUp && distLeft <= distUpLeft) {
+        return left;
+    }
+    if (distUp <= distUpLeft) {
+        return up;
+    }
+    return upLeft;
+}
+
+export function decodePngBuffer(buffer) {
+    if (!Buffer.isBuffer(buffer) || buffer.length < 33) {
+        throw new Error("Invalid PNG buffer: too short.");
+    }
+    if (!buffer.subarray(0, 8).equals(PNG_SIGNATURE)) {
+        throw new Error("Invalid PNG buffer: bad signature.");
+    }
+
+    let offset = 8;
+    let width = 0;
+    let height = 0;
+    let bitDepth = 0;
+    let colorType = 0;
+    let interlace = 0;
+    const idatChunks = [];
+
+    while (offset + 8 <= buffer.length) {
+        const length = buffer.readUInt32BE(offset);
+        const type = buffer.subarray(offset + 4, offset + 8).toString("ascii");
+        const dataStart = offset + 8;
+        const dataEnd = dataStart + length;
+        if (dataEnd + 4 > buffer.length) {
+            break;
+        }
+        if (type === "IHDR") {
+            width = buffer.readUInt32BE(dataStart);
+            height = buffer.readUInt32BE(dataStart + 4);
+            bitDepth = buffer[dataStart + 8];
+            colorType = buffer[dataStart + 9];
+            interlace = buffer[dataStart + 12];
+        } else if (type === "IDAT") {
+            idatChunks.push(buffer.subarray(dataStart, dataEnd));
+        } else if (type === "IEND") {
+            break;
+        }
+        offset = dataEnd + 4;
+    }
+
+    if (width <= 0 || height <= 0) {
+        throw new Error("Invalid PNG buffer: missing IHDR dimensions.");
+    }
+    if (bitDepth !== 8) {
+        throw new Error(`Unsupported PNG bit depth: ${bitDepth}`);
+    }
+    if (interlace !== 0) {
+        throw new Error(`Unsupported interlaced PNG (method ${interlace}).`);
+    }
+    const bytesPerPixel = colorType === 6 ? 4 : colorType === 2 ? 3 : 0;
+    if (!bytesPerPixel) {
+        throw new Error(`Unsupported PNG color type: ${colorType}`);
+    }
+
+    const compressed = Buffer.concat(idatChunks);
+    const inflated = inflateSync(compressed);
+    const stride = width * bytesPerPixel;
+    const expectedSize = (stride + 1) * height;
+    if (inflated.length < expectedSize) {
+        throw new Error("Invalid PNG buffer: truncated scanline data.");
+    }
+
+    const rgba = new Uint8Array(width * height * 4);
+    const previousRow = new Uint8Array(stride);
+    const currentRow = new Uint8Array(stride);
+
+    let readOffset = 0;
+    for (let row = 0; row < height; row += 1) {
+        const filterType = inflated[readOffset];
+        readOffset += 1;
+        for (let col = 0; col < stride; col += 1) {
+            const raw = inflated[readOffset + col];
+            const left = col >= bytesPerPixel ? currentRow[col - bytesPerPixel] : 0;
+            const up = previousRow[col];
+            const upLeft = col >= bytesPerPixel ? previousRow[col - bytesPerPixel] : 0;
+            let value = raw;
+            if (filterType === 1) {
+                value = (raw + left) & 0xff;
+            } else if (filterType === 2) {
+                value = (raw + up) & 0xff;
+            } else if (filterType === 3) {
+                value = (raw + Math.floor((left + up) / 2)) & 0xff;
+            } else if (filterType === 4) {
+                value = (raw + paethPredictor(left, up, upLeft)) & 0xff;
+            } else if (filterType !== 0) {
+                throw new Error(`Unsupported PNG filter type: ${filterType}`);
+            }
+            currentRow[col] = value;
+        }
+        readOffset += stride;
+
+        const outRowBase = row * width * 4;
+        for (let pixelX = 0; pixelX < width; pixelX += 1) {
+            const srcOffset = pixelX * bytesPerPixel;
+            const dstOffset = outRowBase + pixelX * 4;
+            rgba[dstOffset] = currentRow[srcOffset];
+            rgba[dstOffset + 1] = currentRow[srcOffset + 1];
+            rgba[dstOffset + 2] = currentRow[srcOffset + 2];
+            rgba[dstOffset + 3] = bytesPerPixel === 4 ? currentRow[srcOffset + 3] : 255;
+        }
+        previousRow.set(currentRow);
+    }
+
+    return { width, height, rgba };
+}
+
+function relativeLuminance(rgb) {
+    const channel = (value) => {
+        const normalized = Math.max(0, Math.min(255, value)) / 255;
+        return normalized <= 0.03928 ? normalized / 12.92 : Math.pow((normalized + 0.055) / 1.055, 2.4);
+    };
+    return 0.2126 * channel(rgb[0]) + 0.7152 * channel(rgb[1]) + 0.0722 * channel(rgb[2]);
+}
+
+function contrastRatio(lumA, lumB) {
+    const bright = Math.max(lumA, lumB);
+    const dark = Math.min(lumA, lumB);
+    return (bright + 0.05) / (dark + 0.05);
+}
+
+function pickQuantizedBackground(samples) {
+    const buckets = new Map();
+    for (const sample of samples) {
+        const key = `${Math.round(sample[0] / 8) * 8},${Math.round(sample[1] / 8) * 8},${Math.round(sample[2] / 8) * 8}`;
+        const existing = buckets.get(key) || { count: 0, r: 0, g: 0, b: 0 };
+        existing.count += 1;
+        existing.r += sample[0];
+        existing.g += sample[1];
+        existing.b += sample[2];
+        buckets.set(key, existing);
+    }
+    let best = null;
+    for (const entry of buckets.values()) {
+        if (!best || entry.count > best.count) {
+            best = entry;
+        }
+    }
+    return best ? [best.r / best.count, best.g / best.count, best.b / best.count] : [255, 255, 255];
+}
+
+function rgbToHex(rgb) {
+    return (
+        "#" +
+        rgb
+            .map((channel) => Math.max(0, Math.min(255, Math.round(channel))).toString(16).padStart(2, "0"))
+            .join("")
+    );
+}
+
+export async function collectMediaBackedTextTargets(page) {
+    return page.evaluate((maxTargets) => {
+        const parseRgba = (value) => {
+            const match = String(value || "").match(/rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[,/\s]+([\d.]+))?/i);
+            if (!match) {
+                return null;
+            }
+            return [
+                Number(match[1]),
+                Number(match[2]),
+                Number(match[3]),
+                match[4] === undefined ? 1 : Number(match[4]),
+            ];
+        };
+
+        const isIgnored = (element) => {
+            let current = element;
+            while (current && current.nodeType === 1) {
+                const raw = current.getAttribute("data-loupe-ignore");
+                if (raw) {
+                    const tokens = raw
+                        .toLowerCase()
+                        .split(/[,\s]+/)
+                        .filter(Boolean);
+                    if (tokens.includes("*") || tokens.includes("all") || tokens.includes("pixel-contrast")) {
+                        return true;
+                    }
+                }
+                current = current.parentElement;
+            }
+            return false;
+        };
+
+        const isVisible = (element) => {
+            const style = window.getComputedStyle(element);
+            if (style.display === "none" || style.visibility === "hidden" || parseFloat(style.opacity || "1") < 0.2) {
+                return false;
+            }
+            const rect = element.getBoundingClientRect();
+            return rect.width >= 12 && rect.height >= 12;
+        };
+
+        const describeElement = (element) => {
+            const tag = element.tagName.toLowerCase();
+            const cls =
+                typeof element.className === "string" && element.className.trim()
+                    ? `.${element.className.trim().split(/\s+/).slice(0, 2).join(".")}`
+                    : "";
+            const text = (element.innerText || element.textContent || "").replace(/\s+/g, " ").trim().slice(0, 32);
+            return text ? `${tag}${cls} "${text}"` : `${tag}${cls}`;
+        };
+
+        const buildSelector = (element) => {
+            if (element.id && /^[a-zA-Z][\w-]*$/.test(element.id)) {
+                return `#${element.id}`;
+            }
+            const parts = [];
+            let current = element;
+            for (let depth = 0; current && current.nodeType === 1 && current !== document.body && depth < 4; depth += 1) {
+                let part = current.tagName.toLowerCase();
+                if (current.id && /^[a-zA-Z][\w-]*$/.test(current.id)) {
+                    parts.unshift(`#${current.id}`);
+                    break;
+                }
+                const cls =
+                    typeof current.className === "string"
+                        ? current.className.trim().split(/\s+/).filter((token) => /^[a-zA-Z_-][\w-]*$/.test(token)).slice(0, 2)
+                        : [];
+                if (cls.length > 0) {
+                    part += `.${cls.join(".")}`;
+                }
+                const parent = current.parentElement;
+                if (parent) {
+                    const sameTag = Array.from(parent.children).filter((child) => child.tagName === current.tagName);
+                    if (sameTag.length > 1) {
+                        part += `:nth-of-type(${sameTag.indexOf(current) + 1})`;
+                    }
+                }
+                parts.unshift(part);
+                current = parent;
+            }
+            return parts.join(" > ");
+        };
+
+        const hasVisualBackdrop = (element, centerX, centerY) => {
+            const hitStack = document.elementsFromPoint(centerX, centerY);
+            let passedElement = false;
+            for (const node of hitStack) {
+                if (node === element || element.contains(node)) {
+                    passedElement = true;
+                    continue;
+                }
+                if (!passedElement) {
+                    continue;
+                }
+                if (node.matches("img, video, canvas")) {
+                    return true;
+                }
+                if (node.matches("svg")) {
+                    const svgRect = node.getBoundingClientRect();
+                    if (svgRect.width >= 48 && svgRect.height >= 48) {
+                        return true;
+                    }
+                }
+                const style = window.getComputedStyle(node);
+                const bgImage = style.backgroundImage || "none";
+                if (bgImage !== "none" && (bgImage.includes("url(") || bgImage.includes("gradient("))) {
+                    return true;
+                }
+                if (style.backdropFilter && style.backdropFilter !== "none") {
+                    return true;
+                }
+                const bgRgba = parseRgba(style.backgroundColor);
+                if (bgRgba && bgRgba[3] >= 0.98) {
+                    return false;
+                }
+            }
+            return false;
+        };
+
+        const getDirectTextRect = (element) => {
+            const range = document.createRange();
+            let minLeft = Infinity;
+            let minTop = Infinity;
+            let maxRight = -Infinity;
+            let maxBottom = -Infinity;
+            for (const child of element.childNodes) {
+                if (child.nodeType !== 3 || !child.textContent || child.textContent.trim().length < 2) {
+                    continue;
+                }
+                range.selectNodeContents(child);
+                for (const rect of range.getClientRects()) {
+                    if (rect.width < 2 || rect.height < 2) {
+                        continue;
+                    }
+                    minLeft = Math.min(minLeft, rect.left);
+                    minTop = Math.min(minTop, rect.top);
+                    maxRight = Math.max(maxRight, rect.right);
+                    maxBottom = Math.max(maxBottom, rect.bottom);
+                }
+            }
+            if (!Number.isFinite(minLeft)) {
+                return null;
+            }
+            return { left: minLeft, top: minTop, right: maxRight, bottom: maxBottom };
+        };
+
+        document.querySelectorAll("[data-loupe-pixel-id]").forEach((node) => {
+            node.removeAttribute("data-loupe-pixel-id");
+        });
+
+        const viewportWidth = window.innerWidth;
+        const viewportHeight = window.innerHeight;
+        const candidates = document.querySelectorAll("h1, h2, h3, h4, p, a, button, span, label, li");
+        const targets = [];
+
+        for (const element of candidates) {
+            if (targets.length >= maxTargets) {
+                break;
+            }
+            if (element.disabled || element.closest('[disabled], [aria-disabled="true"], input, textarea, select, code, pre')) {
+                continue;
+            }
+            if (isIgnored(element) || !isVisible(element)) {
+                continue;
+            }
+            if (typeof element.getAnimations === "function" && element.getAnimations().some((animation) => animation.playState === "running")) {
+                continue;
+            }
+            const directText = Array.from(element.childNodes)
+                .filter((node) => node.nodeType === 3)
+                .map((node) => node.textContent.trim())
+                .join(" ")
+                .trim();
+            if (directText.length < 3) {
+                continue;
+            }
+            const textRect = getDirectTextRect(element);
+            if (!textRect) {
+                continue;
+            }
+            if (textRect.bottom <= 0 || textRect.top >= viewportHeight || textRect.right <= 0 || textRect.left >= viewportWidth) {
+                continue;
+            }
+            const style = window.getComputedStyle(element);
+            const fgRgba = parseRgba(style.color);
+            if (!fgRgba || fgRgba[3] < 0.2) {
+                continue;
+            }
+            // Check self background-image or backdrop layers behind the text center.
+            const selfBgImage = style.backgroundImage || "none";
+            const selfHasGradient = selfBgImage !== "none" && (selfBgImage.includes("url(") || selfBgImage.includes("gradient("));
+            const centerX = Math.max(0, Math.min(viewportWidth - 1, (textRect.left + textRect.right) / 2));
+            const centerY = Math.max(0, Math.min(viewportHeight - 1, (textRect.top + textRect.bottom) / 2));
+            const topNode = document.elementFromPoint(centerX, centerY);
+            if (!topNode || (topNode !== element && !element.contains(topNode) && !topNode.contains(element))) {
+                continue;
+            }
+            if (!selfHasGradient && !hasVisualBackdrop(element, centerX, centerY)) {
+                continue;
+            }
+
+            const pixelId = String(targets.length + 1);
+            element.setAttribute("data-loupe-pixel-id", pixelId);
+            const fontSize = parseFloat(style.fontSize) || 16;
+            const fontWeight = parseInt(style.fontWeight, 10) || 400;
+            const isLarge = fontSize >= 24 || (fontSize >= 18.66 && fontWeight >= 700);
+            targets.push({
+                id: pixelId,
+                element: describeElement(element),
+                selector: buildSelector(element),
+                fontSize: Math.round(fontSize * 10) / 10,
+                fontWeight,
+                isLarge,
+                fgRgb: [fgRgba[0], fgRgba[1], fgRgba[2]],
+                rect: {
+                    left: Math.max(0, textRect.left - 2),
+                    top: Math.max(0, textRect.top - 2),
+                    right: Math.min(viewportWidth, textRect.right + 2),
+                    bottom: Math.min(viewportHeight, textRect.bottom + 2),
+                },
+            });
+        }
+
+        return { targets, viewportWidth, viewportHeight };
+    }, MAX_PIXEL_TARGETS);
+}
+
+export async function runDualCapturePixelContrast(page, ignoreRuleSet = new Set()) {
+    const empty = { findings: [], warnings: [], highlightBoxes: [], checked: 0 };
+    if (ignoreRuleSet && ignoreRuleSet.has("pixel-contrast")) {
+        return empty;
+    }
+
+    const collected = await collectMediaBackedTextTargets(page).catch(() => null);
+    if (!collected || !Array.isArray(collected.targets) || collected.targets.length === 0) {
+        return empty;
+    }
+
+    let beforeBuffer = null;
+    let afterBuffer = null;
+    try {
+        beforeBuffer = await page.screenshot({ type: "png", animations: "disabled" });
+        await page.evaluate(() => {
+            const style = document.createElement("style");
+            style.setAttribute("data-loupe-pixel-probe", "1");
+            style.textContent =
+                "[data-loupe-pixel-id]{color:transparent!important;-webkit-text-fill-color:transparent!important;text-shadow:none!important;text-decoration-color:transparent!important;}";
+            document.head.appendChild(style);
+            return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        });
+        afterBuffer = await page.screenshot({ type: "png", animations: "disabled" });
+    } catch {
+        return empty;
+    } finally {
+        await page
+            .evaluate(() => {
+                document.querySelectorAll('style[data-loupe-pixel-probe="1"]').forEach((node) => node.remove());
+                document.querySelectorAll("[data-loupe-pixel-id]").forEach((node) => node.removeAttribute("data-loupe-pixel-id"));
+            })
+            .catch(() => {});
+    }
+
+    let beforePng;
+    let afterPng;
+    try {
+        beforePng = decodePngBuffer(beforeBuffer);
+        afterPng = decodePngBuffer(afterBuffer);
+    } catch {
+        return empty;
+    }
+
+    if (beforePng.width !== afterPng.width || beforePng.height !== afterPng.height) {
+        return empty;
+    }
+
+    const scaleX = beforePng.width / Math.max(1, collected.viewportWidth);
+    const scaleY = beforePng.height / Math.max(1, collected.viewportHeight);
+    const findings = [];
+    const warnings = [];
+    const highlightBoxes = [];
+
+    for (const target of collected.targets) {
+        const x0 = Math.max(0, Math.floor(target.rect.left * scaleX));
+        const y0 = Math.max(0, Math.floor(target.rect.top * scaleY));
+        const x1 = Math.min(beforePng.width - 1, Math.ceil(target.rect.right * scaleX));
+        const y1 = Math.min(beforePng.height - 1, Math.ceil(target.rect.bottom * scaleY));
+        const bgSamples = [];
+        const fgSamples = [];
+
+        for (let py = y0; py <= y1; py += 1) {
+            const rowBase = py * beforePng.width * 4;
+            for (let px = x0; px <= x1; px += 1) {
+                const offset = rowBase + px * 4;
+                const rA = beforePng.rgba[offset];
+                const gA = beforePng.rgba[offset + 1];
+                const bA = beforePng.rgba[offset + 2];
+                const rB = afterPng.rgba[offset];
+                const gB = afterPng.rgba[offset + 1];
+                const bB = afterPng.rgba[offset + 2];
+                const delta = Math.max(Math.abs(rA - rB), Math.abs(gA - gB), Math.abs(bA - bB));
+                if (delta >= GLYPH_DELTA_THRESHOLD) {
+                    bgSamples.push([rB, gB, bB]);
+                    fgSamples.push([rA, gA, bA]);
+                }
+            }
+        }
+
+        if (bgSamples.length < MIN_GLYPH_PIXELS) {
+            // Near-invisible text (e.g. 1.0:1 fg matching bg) yields near-zero A/B delta.
+            // Sample the interior of Buffer B directly when the element is visually on top.
+            const stepX = Math.max(1, Math.floor((x1 - x0 + 1) / 8));
+            const stepY = Math.max(1, Math.floor((y1 - y0 + 1) / 6));
+            for (let py = y0; py <= y1; py += stepY) {
+                const rowBase = py * beforePng.width * 4;
+                for (let px = x0; px <= x1; px += stepX) {
+                    const offset = rowBase + px * 4;
+                    bgSamples.push([afterPng.rgba[offset], afterPng.rgba[offset + 1], afterPng.rgba[offset + 2]]);
+                }
+            }
+            if (bgSamples.length === 0) {
+                continue;
+            }
+        }
+
+        const backgroundRgb = pickQuantizedBackground(bgSamples);
+        const bgLum = relativeLuminance(backgroundRgb);
+        const fgLum = relativeLuminance(target.fgRgb);
+        const ratio = contrastRatio(fgLum, bgLum);
+        const minWarning = target.isLarge ? 3.0 : 4.5;
+        const minCritical = target.isLarge ? 2.0 : 2.5;
+        if (ratio >= minWarning) {
+            continue;
+        }
+
+        const box = {
+            left: Math.round(target.rect.left),
+            top: Math.round(target.rect.top),
+            width: Math.max(1, Math.round(target.rect.right - target.rect.left)),
+            height: Math.max(1, Math.round(target.rect.bottom - target.rect.top)),
+        };
+        const entry = {
+            kind: "pixel-contrast",
+            element: target.element,
+            selector: target.selector,
+            box,
+            message: `Rendered pixel contrast ${ratio.toFixed(2)}:1 (min ${minWarning}:1 for ${Math.round(target.fontSize)}px text, fg ${rgbToHex(target.fgRgb)} on bg ${rgbToHex(backgroundRgb)})`,
+        };
+        if (ratio < minCritical) {
+            findings.push(entry);
+            highlightBoxes.push({ label: "PIXEL-CR", ...box });
+        } else {
+            warnings.push(entry);
+        }
+    }
+
+    return {
+        findings,
+        warnings,
+        highlightBoxes,
+        checked: collected.targets.length,
+    };
+}

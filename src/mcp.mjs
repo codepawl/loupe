@@ -3,7 +3,9 @@ import path from "node:path";
 import readline from "node:readline";
 import { getDaemonStatus, runViaDaemon, startDaemon, stopDaemon } from "./daemon.mjs";
 import { runProbe } from "./probe.mjs";
+import { discoverRoutes } from "./routes.mjs";
 import { formatAgentSummary, formatSummary } from "./report.mjs";
+import { buildVlmHandoff } from "./vlm-handoff.mjs";
 import {
     addTasteEntry,
     buildVariantReviewHtml,
@@ -50,6 +52,12 @@ const PROBE_UI_SCHEMA = {
         saveBaselinePath: { type: "string", description: "Save JSON result as a baseline file." },
         storageStatePath: { type: "string", description: "Playwright storageState JSON file for authenticated pages." },
         extraHTTPHeaders: { type: "object", additionalProperties: { type: "string" }, description: "Extra HTTP request headers." },
+        sweep: {
+            oneOf: [{ type: "boolean" }, { type: "integer", minimum: 1 }],
+            description: "Extract @media breakpoint edges from CSS and sweep them (up to N widths, default 6).",
+        },
+        pixelContrast: { type: "boolean", description: "Run default-pass dual-capture pixel contrast over media/gradients." },
+        vlmHandoff: { type: "boolean", description: "Include calibrated VLM escalation packet when deterministic checks pass." },
         format: { type: "string", enum: ["agent", "text", "json", "github", "sarif"], default: "agent" },
         useDaemon: { type: "boolean", default: true, description: "Reuse warm Chromium daemon when true." },
     },
@@ -107,6 +115,29 @@ const TASTE_BANK_SCHEMA = {
     },
 };
 
+const DISCOVER_ROUTES_SCHEMA = {
+    type: "object",
+    required: ["baseUrl"],
+    properties: {
+        baseUrl: { type: "string", description: "Base HTTP(S) URL to discover routes from." },
+        projectDir: { type: "string", description: "Optional local framework project directory to scan static routes." },
+        maxRoutes: { type: "integer", minimum: 1, default: 10 },
+        storageStatePath: { type: "string" },
+        extraHTTPHeaders: { type: "object", additionalProperties: { type: "string" } },
+    },
+};
+
+const VLM_HANDOFF_SCHEMA = {
+    type: "object",
+    required: ["probeResult"],
+    properties: {
+        probeResult: { type: "object", description: "JSON result returned by probe_ui." },
+        tasteBankDir: { type: "string", description: "Optional Taste Bank directory for anchored references." },
+        archetype: { type: "string" },
+        scope: { type: "string" },
+    },
+};
+
 const TOOL_DEFINITIONS = [
     {
         name: "probe_ui",
@@ -119,6 +150,16 @@ const TOOL_DEFINITIONS = [
         description:
             "Probe a rendered page and compare against a saved loupe JSON baseline to catch new findings or UI bloat (chrome height, button count, pill count).",
         inputSchema: DIFF_BASELINE_SCHEMA,
+    },
+    {
+        name: "discover_routes",
+        description: "Discover same-origin routes via sitemap.xml and optional local framework route files.",
+        inputSchema: DISCOVER_ROUTES_SCHEMA,
+    },
+    {
+        name: "vlm_handoff",
+        description: "Build a calibrated VLM craft-review escalation packet gated strictly on deterministic PASS.",
+        inputSchema: VLM_HANDOFF_SCHEMA,
     },
     {
         name: "taste_bank",
@@ -213,6 +254,15 @@ function buildProbePayload(args, cwd) {
     if (args.extraHTTPHeaders && typeof args.extraHTTPHeaders === "object" && !Array.isArray(args.extraHTTPHeaders)) {
         payload.extraHTTPHeaders = args.extraHTTPHeaders;
     }
+    if (args.sweep !== undefined) {
+        payload.sweep = args.sweep;
+    }
+    if (args.pixelContrast !== undefined) {
+        payload.pixelContrast = Boolean(args.pixelContrast);
+    }
+    if (args.vlmHandoff !== undefined) {
+        payload.vlmHandoff = Boolean(args.vlmHandoff);
+    }
     return payload;
 }
 
@@ -287,6 +337,26 @@ export function createMcpHandler({
                 throw new Error(`Invalid taste_bank action "${action}". Use init, add, query, list, or review.`);
             }
             return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }], isError: false };
+        }
+
+        if (name === "discover_routes") {
+            const discovered = await discoverRoutes({
+                baseUrl: String(args.baseUrl || ""),
+                projectDir: args.projectDir ? path.resolve(cwd, String(args.projectDir)) : "",
+                maxRoutes: args.maxRoutes || 10,
+                storageStatePath: args.storageStatePath ? path.resolve(cwd, String(args.storageStatePath)) : "",
+                extraHTTPHeaders: args.extraHTTPHeaders || {},
+            });
+            return { content: [{ type: "text", text: JSON.stringify(discovered, null, 2) }], isError: false };
+        }
+
+        if (name === "vlm_handoff") {
+            const packet = buildVlmHandoff(args.probeResult, {
+                tasteBankDir: args.tasteBankDir ? path.resolve(cwd, String(args.tasteBankDir)) : "",
+                archetype: args.archetype || "",
+                scope: args.scope || "",
+            });
+            return { content: [{ type: "text", text: JSON.stringify(packet, null, 2) }], isError: false };
         }
 
         if (name === "probe_ui" || name === "diff_ui_baseline") {

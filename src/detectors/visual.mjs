@@ -798,4 +798,47 @@ export function runVisualDetectors(ctx) {
             }
         }
     }
+
+    // unsized-media: visible above/near-the-fold non-inline-data raster <img> lacking intrinsic size/aspect-ratio reservation
+    for (const img of allElements) {
+        if (img.tagName !== "IMG") {
+            continue;
+        }
+        const rawSrc = (img.getAttribute("src") || "").trim();
+        if (!rawSrc || /^data:/i.test(rawSrc) || /\.svg(?:$|\?|#)/i.test(rawSrc)) {
+            continue;
+        }
+        const rect = getRect(img);
+        if (rect.width < 120 || rect.height < 80 || rect.top > viewportHeight * 1.5) {
+            continue;
+        }
+        const hasHtmlWidth = img.hasAttribute("width") && Number(img.getAttribute("width")) > 0;
+        const hasHtmlHeight = img.hasAttribute("height") && Number(img.getAttribute("height")) > 0;
+        if (hasHtmlWidth && hasHtmlHeight) {
+            continue;
+        }
+        const style = getStyle(img);
+        if (style.aspectRatio && style.aspectRatio !== "auto") {
+            continue;
+        }
+        if (style.position === "absolute" || style.position === "fixed") {
+            continue;
+        }
+        const inlineHeight = img.style?.height && img.style.height !== "auto";
+        const parent = img.parentElement;
+        const parentStyle = parent ? getStyle(parent) : null;
+        const parentHasAspect = Boolean(parentStyle && parentStyle.aspectRatio && parentStyle.aspectRatio !== "auto");
+        const fitConstrained =
+            (style.objectFit === "cover" || style.objectFit === "contain") &&
+            ((img.style?.height && img.style.height !== "auto") ||
+                Boolean(parentStyle && parentStyle.height && parentStyle.height !== "auto" && parentStyle.overflow !== "visible"));
+        if (inlineHeight || parentHasAspect || fitConstrained) {
+            continue;
+        }
+        warnings.push({
+            kind: "unsized-media",
+            element: describeElement(img),
+            message: `Image ${describeElement(img)} (${Math.round(rect.width)}x${Math.round(rect.height)}px) lacks width/height attributes or CSS aspect-ratio, risking CLS`,
+        });
+    }
 }

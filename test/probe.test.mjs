@@ -1867,7 +1867,7 @@ test("loupe mcp serves JSON-RPC tools over stdio using warm daemon and exits cle
         await sendRpc({ jsonrpc: "2.0", method: "notifications/initialized" });
 
         const listResponse = await sendRpc({ jsonrpc: "2.0", id: 2, method: "tools/list" });
-        assert.equal(listResponse.result.tools.length, 4);
+        assert.equal(listResponse.result.tools.length, 6);
 
         const probeResponse = await sendRpc({
             jsonrpc: "2.0",

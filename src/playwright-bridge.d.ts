@@ -1,0 +1,33 @@
+import type { ProbeFinding, ProbeResult } from "./index.js";
+
+export interface AuditPageOptions {
+    ignoreRules?: string[];
+    strictWarnings?: boolean;
+    slopCopy?: boolean;
+    a11y?: boolean;
+    pixelContrast?: boolean;
+    checkFocus?: boolean;
+}
+
+export interface AuditPageReport {
+    url: string;
+    passed: boolean;
+    findings: ProbeFinding[];
+    warnings: ProbeFinding[];
+    summary: string;
+    agentSummary: string;
+    result: ProbeResult;
+    assertClean(): void;
+}
+
+export interface LoupeFixture {
+    audit(overrides?: AuditPageOptions): Promise<AuditPageReport>;
+    assertClean(overrides?: AuditPageOptions): Promise<AuditPageReport>;
+}
+
+export declare function auditPage(page: unknown, options?: AuditPageOptions): Promise<AuditPageReport>;
+
+export declare function withLoupe<T extends { extend: (fixtures: Record<string, unknown>) => unknown }>(
+    baseTest: T,
+    defaultOptions?: AuditPageOptions
+): ReturnType<T["extend"]>;

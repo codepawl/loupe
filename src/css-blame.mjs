@@ -19,6 +19,12 @@ const CULPRIT_PROPERTIES_BY_KIND = Object.freeze({
     "click-intercepted": ["pointer-events", "position", "z-index", "top", "left", "opacity"],
     "dark-mode-native-control-mismatch": ["color-scheme", "background", "background-color"],
     "focus-obscured": ["position", "top", "bottom", "z-index", "scroll-margin-top", "scroll-margin-bottom"],
+    "pixel-contrast": ["color", "background", "background-image", "opacity", "text-shadow"],
+    "webfont-fallback": ["font-family", "font", "src"],
+    "transformed-fixed-trap": ["position", "transform", "filter", "perspective", "backdrop-filter", "contain"],
+    "stacking-context-clip": ["overflow", "overflow-x", "overflow-y", "position", "z-index"],
+    "unsized-media": ["width", "height", "aspect-ratio", "object-fit"],
+    "reduced-motion-ignored": ["animation", "animation-name", "animation-duration", "animation-iteration-count"],
 });
 
 function formatStylesheetLabel(sourceUrl) {

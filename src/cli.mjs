@@ -6,6 +6,10 @@ import { PROBE_PRESETS, createDefaultOptions, parseViewportToken } from "./const
 import { getDaemonStatus, runViaDaemon, serveDaemon, startDaemon, stopDaemon } from "./daemon.mjs";
 import { runMcpServer } from "./mcp.mjs";
 import { runProbe, runProbeBatch } from "./probe.mjs";
+import { discoverRoutes } from "./routes.mjs";
+import { startManagedServer } from "./serve.mjs";
+import { runStorybookProbe } from "./storybook.mjs";
+import { collectSearchRoots, launchBrowser, loadPlaywright } from "./browser.mjs";
 import {
     addTasteEntry,
     buildVariantReviewHtml,
@@ -114,6 +118,13 @@ const KNOWN_FLAGS = new Set([
     "--save-baseline",
     "--storage-state",
     "--header",
+    "--sweep",
+    "--serve",
+    "--serve-timeout",
+    "--discover",
+    "--project-dir",
+    "--no-pixel-contrast",
+    "--vlm-handoff",
     "--ignore-rule",
     "--ignore-url",
     "--format",
@@ -128,6 +139,7 @@ export function printUsage() {
         "  loupe (--url <url> | --file <html-path>)... [options]",
         "  loupe daemon <start|status|stop>",
         "  loupe taste <init|add|query|list|review> [options]",
+        "  loupe storybook <url-or-dir> [--filter <pattern>] [--limit <N>] [options]",
         "  loupe mcp",
         "",
         "Examples:",
@@ -413,6 +425,73 @@ function parseArgumentsInternal(argv) {
             const { key, value } = parseHeaderOption(parsed.value);
             options.extraHTTPHeaders[key] = value;
             index = parsed.nextIndex;
+        } else if (flag === "--sweep") {
+            if (inlineValue !== null && inlineValue !== undefined) {
+                const count = parseNonNegativeInteger(inlineValue, flag);
+                if (count < 1) {
+                    throw new Error(`Invalid value "${inlineValue}" for --sweep. Expected a positive integer.`);
+                }
+                options.sweep = count;
+            } else {
+                const nextArg = argv[index + 1];
+                if (nextArg !== undefined && /^\d+$/.test(nextArg)) {
+                    const count = parseNonNegativeInteger(nextArg, flag);
+                    if (count < 1) {
+                        throw new Error(`Invalid value "${nextArg}" for --sweep. Expected a positive integer.`);
+                    }
+                    options.sweep = count;
+                    index += 1;
+                } else {
+                    options.sweep = 6;
+                }
+            }
+            providedFlags.add("sweep");
+        } else if (flag === "--serve") {
+            const parsed = readOptionValue(argv, index, flag, inlineValue);
+            options.serve = parsed.value;
+            providedFlags.add("serve");
+            index = parsed.nextIndex;
+        } else if (flag === "--serve-timeout") {
+            const parsed = readOptionValue(argv, index, flag, inlineValue);
+            const timeoutMs = parseNonNegativeInteger(parsed.value, flag);
+            if (timeoutMs < 1000) {
+                throw new Error(`Invalid value "${parsed.value}" for --serve-timeout. Expected >= 1000 ms.`);
+            }
+            options.serveTimeout = timeoutMs;
+            providedFlags.add("serveTimeout");
+            index = parsed.nextIndex;
+        } else if (flag === "--discover") {
+            if (inlineValue !== null && inlineValue !== undefined) {
+                const count = parseNonNegativeInteger(inlineValue, flag);
+                if (count < 1) {
+                    throw new Error(`Invalid value "${inlineValue}" for --discover. Expected a positive integer.`);
+                }
+                options.discover = count;
+            } else {
+                const nextArg = argv[index + 1];
+                if (nextArg !== undefined && /^\d+$/.test(nextArg)) {
+                    const count = parseNonNegativeInteger(nextArg, flag);
+                    if (count < 1) {
+                        throw new Error(`Invalid value "${nextArg}" for --discover. Expected a positive integer.`);
+                    }
+                    options.discover = count;
+                    index += 1;
+                } else {
+                    options.discover = 10;
+                }
+            }
+            providedFlags.add("discover");
+        } else if (flag === "--project-dir") {
+            const parsed = readOptionValue(argv, index, flag, inlineValue);
+            options.projectDir = parsed.value;
+            providedFlags.add("projectDir");
+            index = parsed.nextIndex;
+        } else if (flag === "--no-pixel-contrast") {
+            options.pixelContrast = false;
+            providedFlags.add("pixelContrast");
+        } else if (flag === "--vlm-handoff") {
+            options.vlmHandoff = true;
+            providedFlags.add("vlmHandoff");
         } else if (flag === "--ignore-rule") {
             const parsed = readOptionValue(argv, index, flag, inlineValue);
             pushListTokens(options.ignoreRules, parsed.value);
@@ -486,6 +565,9 @@ export function resolveCliOptions(argv, cwd = process.cwd()) {
     }
     if (providedFlags.has("beforePath") && merged.beforePath) {
         merged.beforePath = path.resolve(cwd, merged.beforePath);
+    }
+    if (providedFlags.has("projectDir") && merged.projectDir) {
+        merged.projectDir = path.resolve(cwd, merged.projectDir);
     }
     return merged;
 }
@@ -684,8 +766,41 @@ function renderBatchResult(batchResult, format) {
     return formatBatchSummary(batchResult);
 }
 
+async function handleStorybookCommand(restArgs) {
+    let target = "";
+    let filter = "";
+    let limit = 20;
+    const forwarded = [];
+    for (let index = 0; index < restArgs.length; index += 1) {
+        const arg = restArgs[index];
+        const { flag, inlineValue } = splitFlagAndValue(arg);
+        if (flag === "--filter") {
+            const parsed = readOptionValue(restArgs, index, flag, inlineValue);
+            filter = parsed.value;
+            index = parsed.nextIndex;
+        } else if (flag === "--limit") {
+            const parsed = readOptionValue(restArgs, index, flag, inlineValue);
+            limit = Math.max(1, parseNonNegativeInteger(parsed.value, flag));
+            index = parsed.nextIndex;
+        } else if (!arg.startsWith("-") && !target) {
+            target = arg;
+        } else {
+            forwarded.push(arg);
+        }
+    }
+    if (!target) {
+        throw new Error("Pass a Storybook URL or built directory: loupe storybook <url-or-dir>.");
+    }
+    const probeOptions = resolveCliOptions(forwarded, process.cwd());
+    const effectiveFormat = probeOptions.asJson ? "json" : probeOptions.format || "text";
+    const result = await runStorybookProbe({ target, filter, limit, probeOptions });
+    process.stdout.write(renderBatchResult(result, effectiveFormat));
+    process.exitCode = result.passed ? 0 : 1;
+}
+
 export async function runCli(argv) {
     let wroteProgress = false;
+    let managedServer = null;
     try {
         if (argv[0] === "daemon") {
             await handleDaemonCommand(argv[1]);
@@ -693,6 +808,10 @@ export async function runCli(argv) {
         }
         if (argv[0] === "taste") {
             handleTasteCommand(argv[1], argv.slice(2));
+            return;
+        }
+        if (argv[0] === "storybook") {
+            await handleStorybookCommand(argv.slice(1));
             return;
         }
         if (argv[0] === "mcp") {
@@ -708,10 +827,42 @@ export async function runCli(argv) {
             process.stdout.write(`${PACKAGE_VERSION}\n`);
             return;
         }
-        if (!options.targets || options.targets.length === 0) {
-            throw new Error('Pass at least one <url-or-file>, --url, --file, or configure "targets" in .louperc.json.');
+        if (options.serve) {
+            const initialUrl = options.targets?.[0]?.url || "";
+            managedServer = await startManagedServer({
+                command: options.serve,
+                url: initialUrl,
+                cwd: process.cwd(),
+                timeoutMs: options.serveTimeout || 30000,
+            });
+            if (!options.targets || options.targets.length === 0) {
+                options.targets = [{ url: managedServer.url }];
+                options.url = managedServer.url;
+            }
         }
-        const useDaemon = options.daemon || process.env.LOUPE_DAEMON === "1";
+        if (!options.targets || options.targets.length === 0) {
+            throw new Error('Pass at least one <url-or-file>, --url, --file, --serve, or configure "targets" in .louperc.json.');
+        }
+        if (options.discover && options.targets.length > 0 && options.targets[0].url) {
+            const maxRoutes = typeof options.discover === "number" ? options.discover : 10;
+            const searchRoots = collectSearchRoots(process.cwd());
+            const playwright = loadPlaywright(searchRoots);
+            const discoverBrowser = await launchBrowser(playwright);
+            try {
+                const discovered = await discoverRoutes({
+                    baseUrl: options.targets[0].url,
+                    projectDir: options.projectDir || process.cwd(),
+                    maxRoutes,
+                    browser: discoverBrowser,
+                    storageStatePath: options.storageStatePath || "",
+                    extraHTTPHeaders: options.extraHTTPHeaders || {},
+                });
+                options.targets = discovered.routes.map((routeUrl) => ({ url: routeUrl }));
+            } finally {
+                await discoverBrowser.close();
+            }
+        }
+        const useDaemon = (options.daemon || process.env.LOUPE_DAEMON === "1") && !options.serve;
         const effectiveFormat = options.asJson ? "json" : options.format || "text";
         const showProgress = effectiveFormat !== "json" && Boolean(process.stderr.isTTY);
         const onProgress = showProgress
@@ -753,5 +904,9 @@ export async function runCli(argv) {
         }
         process.stderr.write(`loupe error: ${error.message}\n`);
         process.exitCode = 2;
+    } finally {
+        if (managedServer) {
+            managedServer.close();
+        }
     }
 }
