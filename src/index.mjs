@@ -12,6 +12,7 @@ export {
     saveBaselineFile,
     warningSignature,
 } from "./diff.mjs";
+export { checkHoverGeometryShift } from "./hover.mjs";
 export { createMcpHandler, runMcpServer } from "./mcp.mjs";
 export { decodePngBuffer, runDualCapturePixelContrast } from "./pixel-contrast.mjs";
 export { auditPage, withLoupe } from "./playwright-bridge.mjs";

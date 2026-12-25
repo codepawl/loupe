@@ -609,6 +609,25 @@ export function createInspectContext(evalOptions) {
     const buttonCount = interactive.filter((element) => element.matches('button, [role="button"], [role="tab"]')).length;
     const linkCount = interactive.filter((element) => element.matches("a[href]")).length;
     const textWords = (document.body?.innerText || "").trim().split(/\s+/).filter(Boolean).length;
+    const mainElement = document.querySelector('main, [role="main"]');
+    let mainVisible = false;
+    let mainWidth = 0;
+    if (mainElement) {
+        mainVisible = isVisible(mainElement);
+        if (mainVisible) {
+            mainWidth = Math.round(getRect(mainElement).width);
+        }
+    }
+    const otherPaneVisible = [...document.querySelectorAll('aside, nav, [role="complementary"]')].some((pane) => {
+        if (mainElement && mainElement.contains(pane)) {
+            return false;
+        }
+        if (!isVisible(pane)) {
+            return false;
+        }
+        const rect = getRect(pane);
+        return rect.width >= 100 && rect.height >= 160;
+    });
     const metrics = {
         interactiveCount: interactive.length,
         buttonCount,
@@ -618,6 +637,12 @@ export function createInspectContext(evalOptions) {
         chromeRatio: Number(chromeRatio.toFixed(4)),
         domElements: allElements.length,
         textWords,
+        mainPane: {
+            present: Boolean(mainElement),
+            visible: mainVisible,
+            width: mainWidth,
+            otherPaneVisible,
+        },
     };
 
     return {

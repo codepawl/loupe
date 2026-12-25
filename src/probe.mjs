@@ -22,6 +22,7 @@ import {
     saveBaselineFile,
 } from "./diff.mjs";
 import { checkFocusVisibility } from "./focus.mjs";
+import { checkHoverGeometryShift } from "./hover.mjs";
 import { inspectPageState } from "./inspect.mjs";
 import { runDualCapturePixelContrast } from "./pixel-contrast.mjs";
 import { captureProofPack } from "./proof.mjs";
@@ -139,6 +140,7 @@ async function waitForPageReady(page, options) {
 async function crawlInteractiveStates(page, options, baseResult, runtimeErrors, viewport, screenshotsDirectory, ignoreRuleSet) {
     const stateResults = [];
     const deadControls = [];
+    const stateWarnings = [];
     const ignoreDeadControls = ignoreRuleSet.has("dead-control") || ignoreRuleSet.has("dead-controls");
     const baseFindingKeys = new Set(baseResult.findings.map(findingSignature));
     const candidates = await collectCrawlCandidates(page, options.maxStates);
@@ -161,12 +163,33 @@ async function crawlInteractiveStates(page, options, baseResult, runtimeErrors, 
                 page,
                 candidate.probeId,
                 preSnapshot.siblingOffsets,
-                staticCanvasIndices
+                staticCanvasIndices,
+                {
+                    triggerRectBefore: preSnapshot.triggerRectBefore,
+                    scrollYBefore: preSnapshot.scrollYBefore,
+                    urlBefore: preSnapshot.fingerprint?.url || "",
+                }
             );
             const stateInspection = await inspectPageState(page, { slopCopy: Boolean(options.slopCopy) });
             const rawNewFindings = stateInspection.findings.filter((finding) => !baseFindingKeys.has(findingSignature(finding)));
             for (const message of postSnapshot.shiftIssues) {
                 rawNewFindings.push({ kind: "disclosure-sibling-shift", message });
+            }
+            if (postSnapshot.popoverCoversTrigger && !ignoreRuleSet.has("popover-covers-trigger")) {
+                const cover = postSnapshot.popoverCoversTrigger;
+                rawNewFindings.push({
+                    kind: "popover-covers-trigger",
+                    element: candidate.label,
+                    box: cover.box,
+                    message: `Opening "${candidate.label}" rendered ${cover.popover} over ${Math.round(cover.overlapRatio * 100)}% of the trigger control`,
+                });
+            }
+            if (postSnapshot.triggerJumpPx >= 10 && !ignoreRuleSet.has("trigger-position-jump")) {
+                stateWarnings.push({
+                    kind: "trigger-position-jump",
+                    element: candidate.label,
+                    message: `Trigger "${candidate.label}" jumped ${postSnapshot.triggerJumpPx}px vertically after click`,
+                });
             }
             const newFindings = filterFindingsByRules(rawNewFindings, ignoreRuleSet);
             const filteredWarnings = filterFindingsByRules(stateInspection.warnings, ignoreRuleSet);
@@ -247,7 +270,7 @@ async function crawlInteractiveStates(page, options, baseResult, runtimeErrors, 
             });
         }
     }
-    return { stateResults, deadControls };
+    return { stateResults, deadControls, stateWarnings };
 }
 
 async function probeViewport(browser, targetUrl, viewport, options, screenshotsDirectory) {
@@ -635,6 +658,12 @@ async function probeViewport(browser, targetUrl, viewport, options, screenshotsD
             }
         }
 
+        const hoverWarnings = await checkHoverGeometryShift(page, viewport, ignoreRuleSet);
+        if (hoverWarnings.length > 0) {
+            baseResult.warnings = [...baseResult.warnings, ...hoverWarnings];
+            baseResult.warningsTotal += hoverWarnings.length;
+        }
+
         // Lazy CDP CSS cascade attribution only on failing findings (0ms overhead on clean pages).
         if (baseResult.findings.length > 0) {
             await enrichFindingsWithCssBlame(context, page, baseResult.findings);
@@ -642,7 +671,11 @@ async function probeViewport(browser, targetUrl, viewport, options, screenshotsD
 
         const crawlResult = options.crawl
             ? await crawlInteractiveStates(page, options, rawBaseResult, runtimeErrors, viewport, screenshotsDirectory, ignoreRuleSet)
-            : { stateResults: [], deadControls: [] };
+            : { stateResults: [], deadControls: [], stateWarnings: [] };
+        if (Array.isArray(crawlResult.stateWarnings) && crawlResult.stateWarnings.length > 0) {
+            baseResult.warnings = [...baseResult.warnings, ...crawlResult.stateWarnings];
+            baseResult.warningsTotal += crawlResult.stateWarnings.length;
+        }
 
         const filteredRuntimeErrors = runtimeErrors.filter(
             (runtimeError) => !shouldIgnoreRuntimeError(runtimeError, options.ignoreUrls)
@@ -770,6 +803,36 @@ export async function runProbe(rawOptions) {
         }
         if (staticServer) {
             staticServer.close();
+        }
+    }
+
+    const ignoreRuleSet = new Set(options.ignoreRules || []);
+    if (!ignoreRuleSet.has("main-content-collapsed") && viewportReports.length >= 2) {
+        const widthByName = new Map();
+        for (const viewport of [...options.viewports, ...sweepViewportsUsed]) {
+            widthByName.set(viewport.name, viewport.width);
+        }
+        const wideMainVisible = viewportReports.some((report) => {
+            const width = widthByName.get(report.viewport) || 0;
+            const pane = report.base?.metrics?.mainPane;
+            return width >= 1024 && pane && pane.present && pane.visible && pane.width >= 320;
+        });
+        if (wideMainVisible) {
+            for (const report of viewportReports) {
+                const width = widthByName.get(report.viewport) || 0;
+                const pane = report.base?.metrics?.mainPane;
+                if (width > 0 && width < 1024 && pane && pane.present && pane.otherPaneVisible && (!pane.visible || pane.width < 160)) {
+                    report.base.findings = [
+                        ...report.base.findings,
+                        {
+                            kind: "main-content-collapsed",
+                            element: "main",
+                            message: `Main content collapsed (${pane.visible ? `${pane.width}px wide` : "hidden"}) at ${width}px while secondary panel remains visible`,
+                        },
+                    ];
+                    report.base.findingsTotal += 1;
+                }
+            }
         }
     }
 

@@ -205,6 +205,12 @@ export interface ProbeMetrics {
     chromeRatio: number;
     domElements: number;
     textWords: number;
+    mainPane?: {
+        present: boolean;
+        visible: boolean;
+        width: number;
+        otherPaneVisible: boolean;
+    };
 }
 
 export interface BaselineBloatItem {
@@ -533,5 +539,10 @@ export function buildVlmHandoff(
     probeResult: ProbeResult,
     options?: { tasteBankDir?: string; archetype?: string; scope?: string }
 ): VlmHandoffPacket;
+export function checkHoverGeometryShift(
+    page: unknown,
+    viewport: ViewportSpec,
+    ignoreRuleSet?: Set<string>
+): Promise<ProbeWarning[]>;
 export { auditPage, withLoupe } from "./playwright-bridge.js";
 export type { AuditPageOptions, AuditPageReport, LoupeFixture } from "./playwright-bridge.js";

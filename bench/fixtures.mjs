@@ -817,6 +817,71 @@ const count = Number.isNaN(value) ? 0 : value;</code></pre>
           <main><h1 id="docs">Docs</h1><p id="pricing">Clean dropdown anchored below glassmorphic header.</p></main>
         </body></html>`,
     },
+    {
+        name: "aligned-action-rows",
+        viewports: ["desktop"],
+        crawl: false,
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; }
+          .list { width: 460px; display: flex; flex-direction: column; gap: 8px; }
+          .row { display: flex; align-items: center; justify-content: space-between; height: 44px; padding: 0 12px; border: 1px solid #e4e4e7; border-radius: 8px; }
+          .row button { height: 30px; padding: 0 12px; }
+        </style></head>
+        <body>
+          <div class="list">
+            <div class="row"><span>OpenAI</span><button type="button">Edit</button></div>
+            <div class="row"><span>Anthropic</span><button type="button">Edit</button></div>
+            <div class="row"><span>Google</span><button type="button">Edit</button></div>
+          </div>
+        </body></html>`,
+    },
+    {
+        name: "centered-title-subtitle-row",
+        viewports: ["desktop"],
+        crawl: false,
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; }
+          .row { display: flex; align-items: center; gap: 10px; height: 40px; }
+          .title { font-size: 20px; line-height: 28px; }
+          .meta { font-size: 12px; line-height: 16px; color: #52525b; }
+        </style></head>
+        <body><div class="row"><span class="title">Command</span><span class="meta">Cmd+K</span></div></body></html>`,
+    },
+    {
+        name: "spacious-prose-table",
+        viewports: ["desktop"],
+        crawl: false,
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; }
+          p { margin: 0; font-size: 15px; line-height: 1.5; }
+          table { width: 420px; border-collapse: collapse; margin: 16px 0; }
+          th, td { border: 1px solid #e4e4e7; padding: 8px 12px; text-align: left; }
+        </style></head>
+        <body>
+          <main><p>Overview copy.</p><table><thead><tr><th>Rule</th><th>Rate</th></tr></thead><tbody><tr><td>layout</td><td>100%</td></tr></tbody></table><p>Footer note.</p></main>
+        </body></html>`,
+    },
+    {
+        name: "responsive-main-visible",
+        viewports: ["desktop", "tablet"],
+        crawl: false,
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          * { box-sizing: border-box; }
+          body { margin: 0; display: flex; min-height: 100vh; font-family: system-ui, sans-serif; }
+          aside { width: 220px; background: #f4f4f5; padding: 16px; display: none; }
+          main { flex: 1; padding: 24px; }
+          @media (min-width: 1024px) { aside { display: block; } }
+        </style></head>
+        <body><aside><h2>Sidebar</h2></aside><main><h1>Workspace</h1><p>Main pane stays visible at every width.</p></main></body></html>`,
+    },
 ];
 
 export const BROKEN_FIXTURES = [
@@ -1596,5 +1661,133 @@ export const BROKEN_FIXTURES = [
         html: `<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
         <style>body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; }</style></head>
         <body><h1>Missing doctype</h1></body></html>`,
+    },
+    {
+        name: "popover-covers-trigger",
+        viewports: ["desktop"],
+        crawl: true,
+        expectedFindings: ["popover-covers-trigger"],
+        expectedWarnings: [],
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          body { margin: 0; padding: 180px 40px; font-family: system-ui, sans-serif; }
+          .wrap { position: relative; display: inline-block; }
+          .menu { position: absolute; top: -8px; left: -8px; width: 160px; height: 110px; background: #fff; border: 1px solid #d4d4d8; z-index: 20; }
+          .menu[hidden] { display: none; }
+        </style></head>
+        <body>
+          <div class="wrap"><button type="button" class="open" aria-haspopup="menu" aria-expanded="false">More</button><div class="menu" role="menu" hidden><button type="button">Edit</button></div></div>
+          <script>
+            const trigger = document.querySelector(".open");
+            const menu = document.querySelector(".menu");
+            trigger.addEventListener("click", () => { menu.hidden = false; trigger.setAttribute("aria-expanded", "true"); });
+            document.addEventListener("keydown", (event) => { if (event.key === "Escape") { menu.hidden = true; trigger.setAttribute("aria-expanded", "false"); } });
+          </script>
+        </body></html>`,
+    },
+    {
+        name: "empty-modal-sidebar-pane",
+        viewports: ["desktop"],
+        crawl: false,
+        expectedFindings: ["empty-layout-pane"],
+        expectedWarnings: [],
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; }
+          .modal { display: flex; width: 520px; height: 260px; border: 1px solid #d4d4d8; }
+          aside { width: 200px; background: #f4f4f5; }
+          .body { flex: 1; padding: 20px; }
+        </style></head>
+        <body><div class="modal" role="dialog" aria-label="Edit"><aside></aside><div class="body"><h2>Edit</h2></div></div></body></html>`,
+    },
+    {
+        name: "main-collapsed-on-tablet",
+        viewports: ["desktop", "tablet"],
+        crawl: false,
+        expectedFindings: ["main-content-collapsed"],
+        expectedWarnings: [],
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          body { margin: 0; display: flex; min-height: 100vh; font-family: system-ui, sans-serif; }
+          aside { width: 280px; background: #f4f4f5; padding: 16px; }
+          main { flex: 1; padding: 24px; display: none; }
+          @media (min-width: 1024px) { main { display: block; } }
+        </style></head>
+        <body><aside><h2>Sidebar</h2></aside><main><h1>Chat</h1></main></body></html>`,
+    },
+    {
+        name: "vertical-align-drift-row",
+        viewports: ["desktop"],
+        crawl: false,
+        expectedFindings: [],
+        expectedWarnings: ["vertical-align-drift"],
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; }
+          .row { display: flex; align-items: flex-start; gap: 10px; height: 40px; }
+          .title { font-size: 20px; line-height: 32px; }
+          .sub { font-size: 11px; line-height: 14px; }
+        </style></head>
+        <body><div class="row"><span class="title">Title</span><span class="sub">Meta</span></div></body></html>`,
+    },
+    {
+        name: "column-action-zigzag",
+        viewports: ["desktop"],
+        crawl: false,
+        expectedFindings: [],
+        expectedWarnings: ["column-action-misaligned"],
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; }
+          .list { width: 460px; display: flex; flex-direction: column; gap: 8px; }
+          .row { display: flex; align-items: center; justify-content: space-between; height: 44px; padding: 0 12px; border: 1px solid #e4e4e7; }
+          .row.b button { margin-right: 16px; }
+          .row.c button { margin-right: 32px; }
+        </style></head>
+        <body>
+          <div class="list">
+            <div class="row"><span>One</span><button type="button">Edit</button></div>
+            <div class="row b"><span>Two</span><button type="button">Edit</button></div>
+            <div class="row c"><span>Three</span><button type="button">Edit</button></div>
+          </div>
+        </body></html>`,
+    },
+    {
+        name: "hover-bleed-row",
+        viewports: ["desktop"],
+        crawl: false,
+        expectedFindings: [],
+        expectedWarnings: ["hover-geometry-shift"],
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          * { box-sizing: border-box; }
+          body { margin: 0; padding: 32px; font-family: system-ui, sans-serif; }
+          .wrap { width: 420px; padding: 12px; border: 1px solid #e4e4e7; }
+          .row { display: block; width: 100%; height: 40px; text-align: left; border: 0; background: transparent; padding: 0 12px; }
+          .row:hover { background: #f4f4f5; margin-left: -12px; margin-right: -12px; width: calc(100% + 24px); }
+        </style></head>
+        <body><div class="wrap"><button type="button" class="row">Row A</button><button type="button" class="row">Row B</button></div></body></html>`,
+    },
+    {
+        name: "prose-table-cramped",
+        viewports: ["desktop"],
+        crawl: false,
+        expectedFindings: [],
+        expectedWarnings: ["prose-block-cramped"],
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; }
+          p { margin: 0; font-size: 15px; }
+          table { width: 400px; border-collapse: collapse; margin: 2px 0; }
+          th, td { border: 1px solid #d4d4d8; padding: 8px; }
+        </style></head>
+        <body><main><p>Above</p><table><thead><tr><th>A</th><th>B</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table><p>Below</p></main></body></html>`,
     },
 ];

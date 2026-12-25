@@ -38,6 +38,7 @@ Exit codes: `0` pass, `1` findings (or warnings with `--strict-warnings`), `2` i
 - `--daemon`: reuses a persistent warm Chromium daemon (`loupe daemon start|status|stop`).
 - `--crawl` / `--no-crawl`: toggles interactive crawling (`--no-crawl` checks initial paint only).
 - `--ignore-rule <ids>` / `--ignore-url <patterns>`: suppresses expected noise (`data-loupe-ignore="rule"` suppresses inline on elements).
+- Interaction & desktop app checks (enabled by default): `popover-covers-trigger`, `trigger-position-jump`, `empty-layout-pane`, `main-content-collapsed`, `vertical-align-drift`, `column-action-misaligned`, `hover-geometry-shift`, `prose-block-cramped`.
 
 ## Optional MCP mode
 

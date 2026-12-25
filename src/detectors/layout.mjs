@@ -1290,4 +1290,223 @@ export function runLayoutDetectors(ctx) {
             }
         }
     }
+
+    // empty-layout-pane: large empty aside/nav/section or modal column with zero content
+    const decorativePanePattern = /(spacer|backdrop|overlay|orb|glow|placeholder|skeleton|bg[-_])/i;
+    const contentDescendantSelector =
+        'img, svg, canvas, video, iframe, input, textarea, select, button, a[href], [role="button"], [role="img"]';
+    const hasDistinctPaneSurface = (pane, parent) => {
+        const style = getStyle(pane);
+        const parentStyle = parent ? getStyle(parent) : null;
+        const paneBg = parseRgba(style.backgroundColor);
+        const parentBg = parentStyle ? parseRgba(parentStyle.backgroundColor) : null;
+        if (paneBg && paneBg[3] > 0.25) {
+            if (!parentBg || parentBg[3] <= 0.25) {
+                return true;
+            }
+            const colorDiff =
+                Math.abs(paneBg[0] - parentBg[0]) +
+                Math.abs(paneBg[1] - parentBg[1]) +
+                Math.abs(paneBg[2] - parentBg[2]);
+            if (colorDiff > 10) {
+                return true;
+            }
+        }
+        const hasBorderEdge =
+            (parseFloat(style.borderRightWidth) >= 1 && !isClearColor(style.borderRightColor)) ||
+            (parseFloat(style.borderLeftWidth) >= 1 && !isClearColor(style.borderLeftColor)) ||
+            (parseFloat(style.borderTopWidth) >= 1 && !isClearColor(style.borderTopColor)) ||
+            (parseFloat(style.borderBottomWidth) >= 1 && !isClearColor(style.borderBottomColor));
+        return hasBorderEdge;
+    };
+    const isContentBearingSibling = (sibling) => {
+        if (!isVisible(sibling)) {
+            return false;
+        }
+        if ((sibling.innerText || sibling.textContent || "").trim().length > 0) {
+            return true;
+        }
+        return Boolean(sibling.querySelector(contentDescendantSelector));
+    };
+    for (const element of allElements) {
+        if (element.matches("html, body")) {
+            continue;
+        }
+        const isSemanticPane = element.matches("aside, nav, section");
+        const parent = element.parentElement;
+        if (!parent || parent === document.body) {
+            continue;
+        }
+        const parentStyle = getStyle(parent);
+        const isColumnInLayout =
+            parent.matches('main, [role="main"], dialog[open], [role="dialog"], [aria-modal="true"]') &&
+            (parentStyle.display.includes("flex") || parentStyle.display.includes("grid"));
+        if (!isSemanticPane && !isColumnInLayout) {
+            continue;
+        }
+        if (element.getAttribute("role") === "presentation" || element.getAttribute("aria-hidden") === "true") {
+            continue;
+        }
+        const style = getStyle(element);
+        if (style.pointerEvents === "none" || style.backgroundImage !== "none") {
+            continue;
+        }
+        const classText = typeof element.className === "string" ? element.className : "";
+        if (decorativePanePattern.test(`${element.id || ""} ${classText}`)) {
+            continue;
+        }
+        const rect = getRect(element);
+        const parentRect = getRect(parent);
+        if (rect.width < 120 || rect.height < 120 || parentRect.width < 280) {
+            continue;
+        }
+        const widthRatio = rect.width / parentRect.width;
+        if (widthRatio < 0.2 || widthRatio > 0.85) {
+            continue;
+        }
+        if ((element.innerText || element.textContent || "").trim().length > 0) {
+            continue;
+        }
+        const hasVisibleMediaOrControl = [...element.querySelectorAll(contentDescendantSelector)].some((node) =>
+            isVisible(node)
+        );
+        if (hasVisibleMediaOrControl) {
+            continue;
+        }
+        const hasContentSibling = [...parent.children].some((child) => child !== element && isContentBearingSibling(child));
+        if (!hasContentSibling) {
+            continue;
+        }
+        if (!isSemanticPane && !hasDistinctPaneSurface(element, parent)) {
+            continue;
+        }
+        findings.push({
+            kind: "empty-layout-pane",
+            element: describeElement(element),
+            message: `Empty layout pane ${describeElement(element)} occupies ${Math.round(rect.width)}x${Math.round(rect.height)}px (${Math.round(widthRatio * 100)}% of parent) with zero visible content`,
+        });
+        highlightBoxes.push({ label: "EMPTY-PANE", ...boxOf(rect) });
+    }
+
+    // vertical-align-drift: single-line nowrap flex row whose siblings drift vertically (missing items-center)
+    let alignDriftWarnings = 0;
+    for (const container of allElements) {
+        if (alignDriftWarnings >= 2) {
+            break;
+        }
+        const style = getStyle(container);
+        if (
+            (style.display !== "flex" && style.display !== "inline-flex") ||
+            !style.flexDirection.startsWith("row") ||
+            style.flexWrap !== "nowrap"
+        ) {
+            continue;
+        }
+        if (style.alignItems === "center" || style.alignItems === "baseline") {
+            continue;
+        }
+        const containerRect = getRect(container);
+        if (containerRect.height < 24 || containerRect.height > 56) {
+            continue;
+        }
+        const children = [...container.children].filter((child) => {
+            if (!isVisible(child)) {
+                return false;
+            }
+            const childStyle = getStyle(child);
+            if (childStyle.position === "absolute" || childStyle.position === "fixed") {
+                return false;
+            }
+            const childRect = getRect(child);
+            return childRect.height > 2 && childRect.height <= 34;
+        });
+        if (children.length < 2 || children.length > 5) {
+            continue;
+        }
+        const rects = children.map((child) => getRect(child));
+        const midYs = rects.map((rect) => rect.top + rect.height / 2);
+        const heights = rects.map((rect) => rect.height);
+        const midDrift = Math.max(...midYs) - Math.min(...midYs);
+        const heightDelta = Math.max(...heights) - Math.min(...heights);
+        const hasTopPinnedShortChild = rects.some((rect) => rect.top - containerRect.top <= 2 && rect.height <= Math.max(...heights) - 6);
+        if (midDrift >= 5 && (heightDelta >= 6 || hasTopPinnedShortChild)) {
+            alignDriftWarnings += 1;
+            warnings.push({
+                kind: "vertical-align-drift",
+                element: describeElement(container),
+                message: `Row items drift ${Math.round(midDrift)}px vertically inside ${describeElement(container)} (align-items: ${style.alignItems})`,
+            });
+        }
+    }
+
+    // column-action-misaligned: stacked sibling rows (>= 3) whose rightmost action button zig-zags horizontally
+    let columnWarnings = 0;
+    for (const container of allElements) {
+        if (columnWarnings >= 2) {
+            break;
+        }
+        if (!container.matches("ul, ol, div, section, tbody")) {
+            continue;
+        }
+        const rows = [...container.children].filter((row) => {
+            if (!isVisible(row)) {
+                return false;
+            }
+            const rect = getRect(row);
+            return rect.width >= 240 && rect.height >= 28 && rect.height <= 96;
+        });
+        if (rows.length < 3) {
+            continue;
+        }
+        const rowRects = rows.map((row) => getRect(row));
+        const rowWidths = rowRects.map((rect) => rect.width);
+        if (Math.max(...rowWidths) - Math.min(...rowWidths) > 4) {
+            continue;
+        }
+        let verticallyStacked = true;
+        for (let index = 1; index < rowRects.length; index += 1) {
+            if (rowRects[index].top < rowRects[index - 1].bottom - 4) {
+                verticallyStacked = false;
+                break;
+            }
+        }
+        if (!verticallyStacked) {
+            continue;
+        }
+        const rightActions = [];
+        for (let index = 0; index < rows.length; index += 1) {
+            const rowRect = rowRects[index];
+            const controls = [...rows[index].querySelectorAll('button, a[href], [role="button"]')].filter((control) => {
+                if (!isVisible(control)) {
+                    return false;
+                }
+                const rect = getRect(control);
+                return rect.width <= 140 && rect.left >= rowRect.left + rowRect.width * 0.5;
+            });
+            if (controls.length === 0) {
+                continue;
+            }
+            controls.sort((first, second) => getRect(second).right - getRect(first).right);
+            rightActions.push({ element: controls[0], rect: getRect(controls[0]) });
+        }
+        if (rightActions.length < 3) {
+            continue;
+        }
+        const heights = rightActions.map((item) => item.rect.height);
+        if (Math.max(...heights) - Math.min(...heights) > 4) {
+            continue;
+        }
+        const lefts = rightActions.map((item) => item.rect.left);
+        const rights = rightActions.map((item) => item.rect.right);
+        const leftDrift = Math.max(...lefts) - Math.min(...lefts);
+        const rightDrift = Math.max(...rights) - Math.min(...rights);
+        if (leftDrift >= 6 && rightDrift >= 6) {
+            columnWarnings += 1;
+            warnings.push({
+                kind: "column-action-misaligned",
+                element: describeElement(container),
+                message: `Rightmost action buttons misalign across ${rightActions.length} stacked rows inside ${describeElement(container)} (left drift ${Math.round(leftDrift)}px, right drift ${Math.round(rightDrift)}px)`,
+            });
+        }
+    }
 }

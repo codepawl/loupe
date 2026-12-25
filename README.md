@@ -126,6 +126,8 @@ const result = await runProbe({ url: "http://127.0.0.1:5173" });
 console.log(formatSummary(result));
 ```
 
+- `loupe` also checks desktop/app layout regressions by default: `popover-covers-trigger`, `trigger-position-jump`, `empty-layout-pane`, `main-content-collapsed`, `vertical-align-drift`, `column-action-misaligned`, `hover-geometry-shift`, and `prose-block-cramped`.
+
 Playwright Test integration:
 
 ```js

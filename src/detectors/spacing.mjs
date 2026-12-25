@@ -552,4 +552,58 @@ export function runSpacingDetectors(ctx) {
             }
         }
     }
+
+    // prose-block-cramped: table, pre, or blockquote jammed < 6px against adjacent paragraph/heading/list copy
+    let proseWarnings = 0;
+    const proseBlocks = allElements.filter(
+        (element) =>
+            element.matches("table, pre, blockquote") &&
+            element.closest('main, article, section, [class*="prose"], [class*="markdown"], [class*="message"]')
+    );
+    const findVisibleSibling = (start, direction) => {
+        let node = direction === "prev" ? start.previousElementSibling : start.nextElementSibling;
+        while (node) {
+            if (isVisible(node)) {
+                return node;
+            }
+            node = direction === "prev" ? node.previousElementSibling : node.nextElementSibling;
+        }
+        return null;
+    };
+    const adjacentTextSelector = "p, h1, h2, h3, h4, ul, ol";
+    for (const block of proseBlocks) {
+        if (proseWarnings >= 3) {
+            break;
+        }
+        const blockRect = getRect(block);
+        if (blockRect.width < 160 || blockRect.height < 36) {
+            continue;
+        }
+        const previousSibling = findVisibleSibling(block, "prev");
+        const nextSibling = findVisibleSibling(block, "next");
+        let tightGap = null;
+        let side = "";
+        if (previousSibling && previousSibling.matches(adjacentTextSelector)) {
+            const gapTop = blockRect.top - getRect(previousSibling).bottom;
+            if (gapTop >= 0 && gapTop < 6) {
+                tightGap = Math.round(gapTop);
+                side = "above";
+            }
+        }
+        if (tightGap === null && nextSibling && nextSibling.matches(adjacentTextSelector)) {
+            const gapBottom = getRect(nextSibling).top - blockRect.bottom;
+            if (gapBottom >= 0 && gapBottom < 6) {
+                tightGap = Math.round(gapBottom);
+                side = "below";
+            }
+        }
+        if (tightGap !== null) {
+            proseWarnings += 1;
+            warnings.push({
+                kind: "prose-block-cramped",
+                element: describeElement(block),
+                message: `Block ${describeElement(block)} has only ${tightGap}px vertical spacing to text ${side}`,
+            });
+        }
+    }
 }

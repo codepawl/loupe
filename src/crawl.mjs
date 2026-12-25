@@ -114,10 +114,25 @@ export async function collectCrawlCandidates(page, maxStates) {
     return page.evaluate(
         ({ limit, dangerousSource }) => {
             const dangerous = new RegExp(dangerousSource, "i");
-            const selector = '[role="tab"], details > summary, button[aria-expanded], button[aria-haspopup], button[aria-pressed], nav button, [class*="tab"] button, [class*="mode"] button';
+            const prioritySelector = '[aria-haspopup], [aria-expanded], [role="tab"], details > summary';
+            const secondarySelector = 'button[aria-pressed], nav button, [class*="tab"] button, [class*="mode"] button';
+            const orderedNodes = [];
+            const seenNodes = new WeakSet();
+            for (const element of document.querySelectorAll(prioritySelector)) {
+                if (!seenNodes.has(element)) {
+                    seenNodes.add(element);
+                    orderedNodes.push(element);
+                }
+            }
+            for (const element of document.querySelectorAll(secondarySelector)) {
+                if (!seenNodes.has(element)) {
+                    seenNodes.add(element);
+                    orderedNodes.push(element);
+                }
+            }
             const candidates = [];
             const seenLabels = new Set();
-            for (const element of document.querySelectorAll(selector)) {
+            for (const element of orderedNodes) {
                 if (element.disabled || element.closest("[hidden]")) {
                     continue;
                 }
@@ -273,6 +288,10 @@ export async function capturePreClickSnapshot(page, probeId, staticCanvasIndices
         let hasModal = false;
         let floatingCount = 0;
 
+        document.querySelectorAll("[data-loupe-pre-float]").forEach((node) => {
+            node.removeAttribute("data-loupe-pre-float");
+        });
+
         for (const element of document.querySelectorAll("body *")) {
             if (element.closest('[hidden], [hidden="until-found"], [aria-hidden="true"]')) {
                 continue;
@@ -300,8 +319,22 @@ export async function capturePreClickSnapshot(page, probeId, staticCanvasIndices
                 rect.height < viewportHeight * 0.9;
             if (isModal || isMenu || isFloatingPanel) {
                 floatingCount += 1;
+                element.setAttribute("data-loupe-pre-float", "1");
             }
         }
+
+        const triggerRectRaw = trigger ? trigger.getBoundingClientRect() : null;
+        const triggerRectBefore = triggerRectRaw
+            ? {
+                  left: triggerRectRaw.left,
+                  top: triggerRectRaw.top,
+                  right: triggerRectRaw.right,
+                  bottom: triggerRectRaw.bottom,
+                  width: triggerRectRaw.width,
+                  height: triggerRectRaw.height,
+              }
+            : null;
+        const scrollYBefore = window.scrollY;
 
         const expandedBefore = trigger ? trigger.getAttribute("aria-expanded") : null;
         let siblingOffsets = null;
@@ -342,12 +375,20 @@ export async function capturePreClickSnapshot(page, probeId, staticCanvasIndices
             hadOverlayBefore: hasModal,
             floatingCountBefore: floatingCount,
             expandedBefore,
+            triggerRectBefore,
+            scrollYBefore,
         };
     }, { id: probeId, canvasIndices: staticCanvasIndices });
 }
 
-export async function capturePostClickSnapshot(page, probeId, siblingOffsetsBefore, staticCanvasIndices = []) {
-    return page.evaluate(({ id, entries, canvasIndices }) => {
+export async function capturePostClickSnapshot(
+    page,
+    probeId,
+    siblingOffsetsBefore,
+    staticCanvasIndices = [],
+    preMeta = {}
+) {
+    return page.evaluate(({ id, entries, canvasIndices, meta }) => {
         const serializeElementState = (element) => {
             if (!element) {
                 return "";
@@ -454,6 +495,8 @@ export async function capturePostClickSnapshot(page, probeId, siblingOffsetsBefo
         const viewportHeight = window.innerHeight;
         let hasModalNow = false;
         const floatingAfter = [];
+        let popoverCoversTrigger = null;
+        const triggerRectNow = trigger ? trigger.getBoundingClientRect() : null;
 
         for (const element of document.querySelectorAll("body *")) {
             if (element.closest('[hidden], [hidden="until-found"], [aria-hidden="true"]')) {
@@ -488,6 +531,77 @@ export async function capturePostClickSnapshot(page, probeId, siblingOffsetsBefo
                     bottom: rect.bottom,
                     isModal,
                 });
+                const isNewFloat = !element.hasAttribute("data-loupe-pre-float");
+                if (
+                    isNewFloat &&
+                    !isModal &&
+                    !isBackdrop &&
+                    !popoverCoversTrigger &&
+                    trigger &&
+                    triggerRectNow &&
+                    triggerRectNow.width >= 4 &&
+                    triggerRectNow.height >= 4 &&
+                    !element.contains(trigger) &&
+                    !trigger.contains(element)
+                ) {
+                    const overlapLeft = Math.max(rect.left, triggerRectNow.left);
+                    const overlapRight = Math.min(rect.right, triggerRectNow.right);
+                    const overlapTop = Math.max(rect.top, triggerRectNow.top);
+                    const overlapBottom = Math.min(rect.bottom, triggerRectNow.bottom);
+                    if (overlapRight > overlapLeft && overlapBottom > overlapTop) {
+                        const overlapArea = (overlapRight - overlapLeft) * (overlapBottom - overlapTop);
+                        const triggerArea = triggerRectNow.width * triggerRectNow.height;
+                        const overlapRatio = triggerArea > 0 ? overlapArea / triggerArea : 0;
+                        if (overlapRatio >= 0.3) {
+                            const centerX = (overlapLeft + overlapRight) / 2;
+                            const centerY = (overlapTop + overlapBottom) / 2;
+                            const topHit = document.elementFromPoint(centerX, centerY);
+                            if (topHit && (topHit === element || element.contains(topHit))) {
+                                const idPart = element.id ? `#${element.id}` : "";
+                                const clsPart =
+                                    typeof element.className === "string" && element.className.trim()
+                                        ? `.${element.className.trim().split(/\s+/).slice(0, 2).join(".")}`
+                                        : "";
+                                popoverCoversTrigger = {
+                                    popover: `${element.tagName.toLowerCase()}${idPart}${clsPart}`,
+                                    overlapRatio: Number(overlapRatio.toFixed(2)),
+                                    box: {
+                                        left: Math.round(rect.left),
+                                        top: Math.round(rect.top),
+                                        width: Math.round(rect.width),
+                                        height: Math.round(rect.height),
+                                    },
+                                };
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (hasModalNow) {
+            popoverCoversTrigger = null;
+        }
+        document.querySelectorAll("[data-loupe-pre-float]").forEach((node) => {
+            node.removeAttribute("data-loupe-pre-float");
+        });
+
+        let triggerJumpPx = 0;
+        const rectBefore = meta?.triggerRectBefore || null;
+        const urlBefore = meta?.urlBefore || "";
+        const scrollYBefore = Number(meta?.scrollYBefore || 0);
+        if (
+            !hasModalNow &&
+            trigger &&
+            triggerRectNow &&
+            rectBefore &&
+            (!urlBefore || urlBefore === location.href) &&
+            Math.abs(window.scrollY - scrollYBefore) <= 4 &&
+            triggerRectNow.width > 1 &&
+            triggerRectNow.height > 1
+        ) {
+            const deltaTop = Math.abs(triggerRectNow.top - rectBefore.top);
+            if (deltaTop >= 10) {
+                triggerJumpPx = Math.round(deltaTop);
             }
         }
 
@@ -521,8 +635,8 @@ export async function capturePostClickSnapshot(page, probeId, siblingOffsetsBefo
             }
         }
 
-        return { fingerprint, shiftIssues, hasModalNow, floatingAfter, triggerAfter };
-    }, { id: probeId, entries: siblingOffsetsBefore, canvasIndices: staticCanvasIndices });
+        return { fingerprint, shiftIssues, hasModalNow, floatingAfter, triggerAfter, popoverCoversTrigger, triggerJumpPx };
+    }, { id: probeId, entries: siblingOffsetsBefore, canvasIndices: staticCanvasIndices, meta: preMeta });
 }
 
 export async function readOverlayStatus(page, probeId) {

@@ -25,6 +25,13 @@ const CULPRIT_PROPERTIES_BY_KIND = Object.freeze({
     "stacking-context-clip": ["overflow", "overflow-x", "overflow-y", "position", "z-index"],
     "unsized-media": ["width", "height", "aspect-ratio", "object-fit"],
     "reduced-motion-ignored": ["animation", "animation-name", "animation-duration", "animation-iteration-count"],
+    "popover-covers-trigger": ["position", "top", "bottom", "left", "right", "max-height", "transform"],
+    "empty-layout-pane": ["width", "min-width", "display", "flex", "grid-template-columns"],
+    "main-content-collapsed": ["display", "width", "min-width", "flex"],
+    "vertical-align-drift": ["align-items", "align-self", "line-height", "margin-top", "padding-top"],
+    "column-action-misaligned": ["width", "margin-left", "margin-right", "justify-content", "grid-template-columns"],
+    "hover-geometry-shift": ["margin", "margin-left", "margin-right", "padding", "border-width", "width"],
+    "prose-block-cramped": ["margin", "margin-top", "margin-bottom"],
 });
 
 function formatStylesheetLabel(sourceUrl) {
