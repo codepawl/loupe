@@ -256,6 +256,23 @@ pnpm run bench
 
 `src/inspect.mjs` composes modular browser detectors from `src/detectors/{context,layout,visual,spacing}.mjs` into a single CSP-safe function (no in-page `eval`). `test/types.test-d.ts` checks public TypeScript declarations with `tsc --noEmit`. `test/cli.test.mjs` covers argument parsing, `.louperc.json` validation, presets, ignore filters, and summary formatting. `test/probe.test.mjs` runs real headless browser checks across layout, overlay dismissal, state diffing, optional `--a11y`, and peer control sizing rules. `bench/run-bench.mjs` runs the `loupe-bench` quality gate across 30 clean and 30 broken fixtures (fails when Precision `< 95%` or Recall `< 100%`).
 
+<!-- CODEPAWL-SPONSORS:START -->
+## Sponsors
+
+CodePawl open-source tools and datasets stay free under permissive licenses. Sponsors fund GPU compute, hardware testing, and engineering time across GitHub, Hugging Face, and web.
+
+<p align="center">
+  <a href="https://codepawl.com/sponsorship-deck.pdf">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/codepawl/.github/main/sponsors/ecosystem-sponsors-dark.svg">
+      <img alt="CodePawl Ecosystem Sponsors" src="https://raw.githubusercontent.com/codepawl/.github/main/sponsors/ecosystem-sponsors.svg" width="840">
+    </picture>
+  </a>
+</p>
+
+Company sponsorships start at $100/month across all active CodePawl repos and 30 Hugging Face datasets. [View the sponsorship deck (PDF)](https://codepawl.com/sponsorship-deck.pdf) or [sponsor on GitHub](https://github.com/sponsors/codepawl).
+<!-- CODEPAWL-SPONSORS:END -->
+
 ## License
 
 MIT
