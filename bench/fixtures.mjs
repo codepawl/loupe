@@ -27,8 +27,8 @@ export const CLEAN_FIXTURES = [
             <p class="lead">Built for small engineering teams shipping reliable software on desktop and mobile viewports.</p>
             <button type="button" class="cta">Get started</button>
             <section id="features" class="grid">
-              <article class="card"><h2>Fast</h2><p>Zero configuration required to begin testing layouts.</p></article>
-              <article class="card"><h2>Accurate</h2><p>Deterministic geometry rules with minimal false positives.</p></article>
+              <article id="docs" class="card"><h2>Fast</h2><p>Zero configuration required to begin testing layouts.</p></article>
+              <article id="privacy" class="card"><h2>Accurate</h2><p>Deterministic geometry rules with minimal false positives.</p></article>
             </section>
           </main>
           <footer id="pricing"><a href="#docs">Documentation</a><a href="#privacy">Privacy</a></footer>
@@ -235,7 +235,7 @@ const count = Number.isNaN(value) ? 0 : value;</code></pre>
           <article>
             <h1>Why deterministic layout checks beat guesswork</h1>
             <p>Checking rendered bounding boxes directly catches real regressions in milliseconds without maintaining brittle selectors or burning vision tokens on every edit.</p>
-            <p>Read the <a href="#notes">engineering notes</a> for benchmarks across desktop and mobile viewports.</p>
+            <p id="notes">Read the <a href="#notes">engineering notes</a> for benchmarks across desktop and mobile viewports.</p>
           </article>
         </body></html>`,
     },
@@ -272,7 +272,7 @@ const count = Number.isNaN(value) ? 0 : value;</code></pre>
           button:focus-visible, a:focus-visible { outline: none; box-shadow: 0 0 0 3px #2563eb; }
         </style></head>
         <body>
-          <h1>Custom Focus Ring</h1>
+          <h1 id="docs">Custom Focus Ring</h1>
           <button type="button">Primary</button>
           <a href="#docs">Docs</a>
         </body></html>`,
@@ -346,6 +346,7 @@ const count = Number.isNaN(value) ? 0 : value;</code></pre>
         <body>
           <button type="button" id="toggle" aria-expanded="false">Info</button>
           <a href="#outside">Outside Link</a>
+          <div id="outside"></div>
           <div class="banner" id="banner" role="dialog" hidden>
             <p style="margin:0 0 8px;">Non-modal notice</p>
             <button type="button" id="dismiss">Got it</button>
@@ -679,7 +680,7 @@ const count = Number.isNaN(value) ? 0 : value;</code></pre>
         </style></head>
         <body>
           <aside><a href="#intro">Introduction</a><a href="#cli">CLI flags</a></aside>
-          <main><h1>Documentation</h1><p>Two-column documentation layout with readable prose measure and uniform links.</p></main>
+          <main><h1 id="intro">Documentation</h1><p id="cli">Two-column documentation layout with readable prose measure and uniform links.</p></main>
         </body></html>`,
     },
     {
@@ -718,8 +719,35 @@ const count = Number.isNaN(value) ? 0 : value;</code></pre>
           a { border: 1px solid #d4d4d8; background: #fff; color: #111114; }
         </style></head>
         <body>
-          <h1>Mobile actions</h1>
+          <h1 id="docs">Mobile actions</h1>
           <div class="actions"><button type="button">Start probe</button><a href="#docs">Read docs</a></div>
+        </body></html>`,
+    },
+    {
+        name: "dark-mode-color-scheme-ok",
+        viewports: ["desktop"],
+        crawl: false,
+        html: `<!doctype html>
+        <html lang="en" style="color-scheme: dark;"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; color: #f4f4f5; background: #111114; }
+          select { background: #18181b; color: #f4f4f5; border: 1px solid #3f3f46; padding: 8px 12px; border-radius: 6px; }
+        </style></head>
+        <body>
+          <h1>Dark settings</h1>
+          <select aria-label="Mode"><option>Auto</option><option>Dark</option></select>
+        </body></html>`,
+    },
+    {
+        name: "inline-ignore-anchor",
+        viewports: ["desktop"],
+        crawl: false,
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; }</style></head>
+        <body>
+          <a href="#top">Back to top</a>
+          <a href="#deferred-section" data-loupe-ignore="broken-anchor-link">Deferred link</a>
         </body></html>`,
     },
 ];
@@ -1354,5 +1382,72 @@ export const BROKEN_FIXTURES = [
             <div role="madeup">Invalid role value</div>
           </main>
         </body></html>`,
+    },
+    {
+        name: "broken-anchor-jump",
+        viewports: ["desktop"],
+        crawl: false,
+        expectedFindings: ["broken-anchor-link"],
+        expectedWarnings: [],
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; }</style></head>
+        <body><a href="#nonexistent-section">Jump to docs</a></body></html>`,
+    },
+    {
+        name: "click-intercepted-overlay",
+        viewports: ["desktop"],
+        crawl: false,
+        expectedFindings: ["click-intercepted"],
+        expectedWarnings: [],
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; }
+          .wrap { position: relative; display: inline-block; }
+          .shield { position: absolute; inset: 0; z-index: 4; background: rgba(0,0,0,0.01); }
+          button { height: 40px; padding: 0 16px; }
+        </style></head>
+        <body><div class="wrap"><button type="button">Submit</button><div class="shield"></div></div></body></html>`,
+    },
+    {
+        name: "dark-mode-missing-scheme",
+        viewports: ["desktop"],
+        crawl: false,
+        expectedFindings: ["dark-mode-native-control-mismatch"],
+        expectedWarnings: [],
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; color: #f4f4f5; background: #111114; }
+          select { margin-top: 12px; }
+        </style></head>
+        <body><h1>Dark page</h1><select aria-label="Pick"><option>One</option></select></body></html>`,
+    },
+    {
+        name: "focus-obscured-fixed-bar",
+        viewports: ["desktop"],
+        crawl: false,
+        expectedFindings: ["focus-obscured"],
+        expectedWarnings: [],
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          body { margin: 0; font-family: system-ui, sans-serif; }
+          .cover { position: fixed; top: 0; left: 0; right: 0; height: 48px; background: #111; z-index: 50; }
+          a.hidden { position: fixed; top: 10px; left: 20px; z-index: 1; color: #111; }
+        </style></head>
+        <body><div class="cover" aria-hidden="true"></div><a class="hidden" href="#top">Hidden link</a></body></html>`,
+    },
+    {
+        name: "ssr-hydration-mismatch",
+        viewports: ["desktop"],
+        crawl: false,
+        expectedFindings: ["hydration-mismatch"],
+        expectedWarnings: [],
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; }</style></head>
+        <body><h1>App</h1><script>console.warn("[Vue warn]: Hydration class mismatch on div.hero");</script></body></html>`,
     },
 ];

@@ -48,7 +48,9 @@ const PROBE_UI_SCHEMA = {
         dpr: { type: "number", minimum: 1, maximum: 3, description: "Device pixel ratio (proofDir defaults to 2)." },
         beforePath: { type: "string", description: "Previous image or proof directory to generate diff-pair.png." },
         saveBaselinePath: { type: "string", description: "Save JSON result as a baseline file." },
-        format: { type: "string", enum: ["agent", "text", "json"], default: "agent" },
+        storageStatePath: { type: "string", description: "Playwright storageState JSON file for authenticated pages." },
+        extraHTTPHeaders: { type: "object", additionalProperties: { type: "string" }, description: "Extra HTTP request headers." },
+        format: { type: "string", enum: ["agent", "text", "json", "github", "sarif"], default: "agent" },
         useDaemon: { type: "boolean", default: true, description: "Reuse warm Chromium daemon when true." },
     },
 };
@@ -204,6 +206,12 @@ function buildProbePayload(args, cwd) {
     }
     if (args.baselinePath) {
         payload.baselinePath = path.resolve(cwd, String(args.baselinePath));
+    }
+    if (args.storageStatePath) {
+        payload.storageStatePath = path.resolve(cwd, String(args.storageStatePath));
+    }
+    if (args.extraHTTPHeaders && typeof args.extraHTTPHeaders === "object" && !Array.isArray(args.extraHTTPHeaders)) {
+        payload.extraHTTPHeaders = args.extraHTTPHeaders;
     }
     return payload;
 }

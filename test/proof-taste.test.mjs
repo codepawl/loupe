@@ -65,8 +65,8 @@ function writeCleanFixture(directory) {
     </nav>
   </header>
   <main>
-    <h1>Clarity over clutter</h1>
-    <p>A clean fixture page that passes deterministic geometry checks while still producing HiDPI visual proofs.</p>
+    <h1 id="features">Clarity over clutter</h1>
+    <p id="docs">A clean fixture page that passes deterministic geometry checks while still producing HiDPI visual proofs.</p>
     <button type="button" class="cta" id="primary-cta">Get started</button>
   </main>
   <script>

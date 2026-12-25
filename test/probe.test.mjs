@@ -751,7 +751,7 @@ test("ignores sticky header straddle after crawl scroll but catches straddle at 
         <button type="button" role="tab" aria-selected="true">First</button>
         <button type="button" role="tab" aria-selected="false" onclick="this.setAttribute('aria-selected','true')">Second</button>
       </div>
-      <div class="spacer"></div>
+      <div class="spacer" id="details"></div>
     </body></html>`;
     await withFixture(scrolledHtml, async (filePath, screenshotDirectory) => {
         const result = await runWithSharedBrowser({
@@ -1464,6 +1464,7 @@ test("focus-trap detects escaped Tab on aria-modal div, passes native dialog, an
     <body>
       <button type="button" id="open" aria-expanded="false">Open</button>
       <a href="#bg">Outside</a>
+      <div id="bg"></div>
       <div class="backdrop" id="modal" hidden>
         <div role="dialog" aria-modal="true" class="dialog">
           <button type="button" id="close">Close</button>
@@ -1499,6 +1500,7 @@ test("focus-trap detects escaped Tab on aria-modal div, passes native dialog, an
     <body>
       <button type="button" id="open" aria-expanded="false">Open</button>
       <a href="#bg">Outside</a>
+      <div id="bg"></div>
       <dialog id="modal"><button type="button" id="close">Close</button></dialog>
       <script>
         const open = document.getElementById("open");
@@ -1525,6 +1527,7 @@ test("focus-trap detects escaped Tab on aria-modal div, passes native dialog, an
     <body>
       <button type="button" id="open" aria-expanded="false">Notice</button>
       <a href="#bg">Outside</a>
+      <div id="bg"></div>
       <div class="banner" id="banner" role="dialog" hidden><button type="button" id="close">Ok</button></div>
       <script>
         const open = document.getElementById("open");
@@ -1584,6 +1587,7 @@ test("focus-visible warns on suppressed outline and allows default, box-shadow r
       <h1>Rings</h1>
       <button type="button">Shadow ring</button>
       <div class="wrap"><a href="#x">Focus within</a></div>
+      <div id="x"></div>
     </body></html>`;
     await withFixture(ringHtml, async (filePath) => {
         const result = await runWithSharedBrowser({
@@ -1959,6 +1963,8 @@ test("ignores asymmetric-sibling-alignment drift caused by CSS transform scale o
         <div class="card"><a href="#one">Open showcase</a></div>
         <div class="card scaled"><a href="#two">Open benchmark</a></div>
       </section>
+      <div id="one"></div>
+      <div id="two"></div>
     </body></html>`;
     await withFixture(scaledHtml, async (filePath) => {
         const result = await runWithSharedBrowser({
@@ -2328,4 +2334,104 @@ test("opt-in --a11y runs axe-core, catches ARIA errors, respects ignoreRules, an
         });
         assert.equal(result.viewports[0].base.findings.filter((item) => item.kind === "a11y").length, 0, formatSummary(result));
     });
+});
+
+test("v0.3 P0 detectors catch broken-anchor-link, click-intercepted, dark-mode mismatch, hydration, failed stylesheet, CLS, focus-obscured, APCA, CSS blame, and honor data-loupe-ignore", async () => {
+    const html = `<!doctype html>
+    <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <link rel="stylesheet" href="http://127.0.0.1:9/missing-loupe-test.css">
+    <style>
+      * { box-sizing: border-box; }
+      body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; color: #f4f4f5; background: #111114; }
+      a { color: #93c5fd; }
+      .blocked-wrap { position: relative; display: inline-block; margin: 12px 0; }
+      .blocker { position: absolute; inset: 0; z-index: 5; background: rgba(255,255,255,0.01); }
+      button.target { position: relative; width: 120px; height: 40px; }
+      button.ghost { pointer-events: none; width: 120px; height: 40px; }
+      p.thin-dim { font-size: 14px; font-weight: 300; color: #8c8c94; background: #111114; }
+      select { display: block; margin-top: 12px; }
+      .fixed-cover { position: fixed; top: 0; left: 0; right: 0; height: 50px; background: #000; z-index: 99; }
+      .under-fixed { position: fixed; top: 8px; left: 20px; z-index: 1; }
+      .shift-target { height: 200px; background: #222; }
+    </style></head>
+    <body>
+      <div class="fixed-cover" aria-hidden="true"></div>
+      <a class="under-fixed" href="#real-section">Hidden Focus</a>
+      <div style="margin-top: 60px;">
+        <p class="thin-dim">Thin muted dark mode text line for APCA contrast warning check.</p>
+        <div id="shift-spacer" style="height: 0;"></div>
+        <div class="shift-target">Shifting content</div>
+        <a href="#does-not-exist">Broken Jump</a>
+        <a href="#top">Valid Top</a>
+        <a href="#missing-ignored" data-loupe-ignore="broken-anchor-link">Ignored Jump</a>
+        <div class="blocked-wrap">
+          <button type="button" class="target">Covered Btn</button>
+          <div class="blocker"></div>
+        </div>
+        <button type="button" class="ghost">Pointer None</button>
+        <select aria-label="Theme"><option>One</option></select>
+        <section id="real-section">Real section</section>
+      </div>
+      <script>
+        console.warn("[Vue warn]: Hydration node mismatch at div.app");
+        setTimeout(() => { document.getElementById("shift-spacer").style.height = "240px"; }, 20);
+      </script>
+    </body></html>`;
+
+    await withFixture(html, async (filePath) => {
+        const result = await runWithSharedBrowser({
+            file: filePath,
+            viewports: [VIEWPORT_PRESETS.desktop],
+            crawl: false,
+            waitMilliseconds: 150,
+            noScreenshots: true,
+        });
+        const report = result.viewports[0];
+        const findingKinds = new Set(report.base.findings.map((item) => item.kind));
+        const warningKinds = new Set(report.base.warnings.map((item) => item.kind));
+
+        assert.ok(findingKinds.has("broken-anchor-link"), formatSummary(result));
+        assert.equal(
+            report.base.findings.some((item) => item.kind === "broken-anchor-link" && /missing-ignored/.test(item.message || "")),
+            false,
+            "data-loupe-ignore should suppress broken-anchor-link"
+        );
+        assert.ok(findingKinds.has("click-intercepted"), formatSummary(result));
+        assert.ok(findingKinds.has("dark-mode-native-control-mismatch"), formatSummary(result));
+        assert.ok(findingKinds.has("hydration-mismatch"), formatSummary(result));
+        assert.ok(findingKinds.has("failed-stylesheet"), formatSummary(result));
+        assert.ok(findingKinds.has("focus-obscured"), formatSummary(result));
+        assert.ok(warningKinds.has("apca-contrast"), formatSummary(result));
+        assert.ok(
+            findingKinds.has("layout-shift") || warningKinds.has("layout-shift"),
+            `Expected layout-shift finding/warning: ${formatSummary(result)}`
+        );
+        const cssBlamed = report.base.findings.find((item) => Boolean(item.cssRule));
+        assert.ok(cssBlamed, `Expected at least one finding with CDP cssRule blame: ${JSON.stringify(report.base.findings)}`);
+    });
+});
+
+test("extraHTTPHeaders forwards custom auth headers to the target server", async () => {
+    const http = await import("node:http");
+    let seenHeader = "";
+    const server = http.createServer((request, response) => {
+        seenHeader = String(request.headers["x-loupe-auth"] || "");
+        response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+        response.end('<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Auth</title></head><body><main><h1>Protected</h1></main></body></html>');
+    });
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    try {
+        const result = await runWithSharedBrowser({
+            url: `http://127.0.0.1:${address.port}/`,
+            viewports: [VIEWPORT_PRESETS.desktop],
+            crawl: false,
+            noScreenshots: true,
+            extraHTTPHeaders: { "x-loupe-auth": "secret-token-123" },
+        });
+        assert.equal(result.passed, true, formatSummary(result));
+        assert.equal(seenHeader, "secret-token-123");
+    } finally {
+        await new Promise((resolve) => server.close(resolve));
+    }
 });

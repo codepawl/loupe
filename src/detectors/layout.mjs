@@ -1000,4 +1000,159 @@ export function runLayoutDetectors(ctx) {
             }
         }
     }
+
+    // broken-anchor-link: visible in-page href="#id" pointing to a nonexistent target
+    for (const anchor of allElements) {
+        if (!anchor.matches('a[href^="#"]')) {
+            continue;
+        }
+        const role = (anchor.getAttribute("role") || "").toLowerCase();
+        if (
+            role === "button" ||
+            role === "tab" ||
+            anchor.hasAttribute("aria-controls") ||
+            anchor.hasAttribute("data-toggle") ||
+            anchor.hasAttribute("data-bs-toggle")
+        ) {
+            continue;
+        }
+        const rawHref = (anchor.getAttribute("href") || "").trim();
+        if (!rawHref || rawHref === "#" || rawHref.startsWith("#/") || rawHref.startsWith("#!")) {
+            continue;
+        }
+        let targetId = rawHref.slice(1);
+        try {
+            targetId = decodeURIComponent(targetId);
+        } catch {
+            // Keep raw fragment if percent-decoding fails.
+        }
+        if (!targetId || targetId.toLowerCase() === "top" || targetId.startsWith(":~:")) {
+            continue;
+        }
+        const hasIdTarget = Boolean(document.getElementById(targetId));
+        let hasNameTarget = false;
+        if (!hasIdTarget) {
+            try {
+                const escapedId =
+                    typeof CSS !== "undefined" && CSS.escape
+                        ? CSS.escape(targetId)
+                        : targetId.replace(/[^a-zA-Z0-9_-]/g, "\\$&");
+                hasNameTarget = Boolean(document.querySelector(`[name="${escapedId}"]`));
+            } catch {
+                hasNameTarget = false;
+            }
+        }
+        if (!hasIdTarget && !hasNameTarget) {
+            const rect = getRect(anchor);
+            findings.push({
+                kind: "broken-anchor-link",
+                element: describeElement(anchor),
+                message: `In-page link "${rawHref}" targets missing id "${targetId}"`,
+            });
+            highlightBoxes.push({ label: "BAD-LINK", ...boxOf(rect) });
+        }
+    }
+
+    // click-intercepted: enabled visible interactive control blocked by pointer-events: none or overlay
+    for (const item of interactiveBoxes) {
+        const { element, box } = item;
+        if (element.disabled || element.getAttribute("aria-disabled") === "true") {
+            continue;
+        }
+        if (box.width <= 4 || box.height <= 4) {
+            continue;
+        }
+        if (box.right < 0 || box.left > viewportWidth || box.bottom < 0 || box.top > viewportHeight) {
+            continue;
+        }
+        if (isScrolledOutsideScrollContainer(element, box)) {
+            continue;
+        }
+        const style = getStyle(element);
+        if (style.pointerEvents === "none") {
+            const interactiveParent = element.parentElement?.closest("button, a[href], label");
+            if (!interactiveParent) {
+                findings.push({
+                    kind: "click-intercepted",
+                    element: describeElement(element),
+                    message: `Interactive control ${describeElement(element)} has pointer-events: none with no clickable ancestor`,
+                });
+                highlightBoxes.push({ label: "BLOCKED", ...boxOf(box) });
+            }
+            continue;
+        }
+        const visLeft = Math.max(0, box.left);
+        const visRight = Math.min(viewportWidth, box.right);
+        const visTop = Math.max(0, box.top);
+        const visBottom = Math.min(viewportHeight, box.bottom);
+        const visWidth = visRight - visLeft;
+        const visHeight = visBottom - visTop;
+        if (visWidth < 8 || visHeight < 8) {
+            continue;
+        }
+        const samplePoints = [
+            [visLeft + visWidth * 0.5, visTop + visHeight * 0.5],
+            [visLeft + visWidth * 0.25, visTop + visHeight * 0.25],
+            [visLeft + visWidth * 0.75, visTop + visHeight * 0.25],
+            [visLeft + visWidth * 0.25, visTop + visHeight * 0.75],
+            [visLeft + visWidth * 0.75, visTop + visHeight * 0.75],
+        ];
+        const isOwnLabelOrSameLink = (hitNode) => {
+            if (!hitNode) {
+                return false;
+            }
+            if (element.labels && [...element.labels].some((labelNode) => labelNode === hitNode || labelNode.contains(hitNode))) {
+                return true;
+            }
+            const sharedLabel = element.closest("label");
+            if (sharedLabel && (sharedLabel === hitNode || sharedLabel.contains(hitNode))) {
+                return true;
+            }
+            if (element.matches("a[href]") && hitNode.matches?.("a[href]") && element.href === hitNode.href) {
+                return true;
+            }
+            if (hitNode.closest && element.matches("a[href]")) {
+                const hitLink = hitNode.closest("a[href]");
+                if (hitLink && hitLink.href === element.href) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        let blockedCount = 0;
+        let firstBlocker = null;
+        for (const [sampleX, sampleY] of samplePoints) {
+            if (isClippedByAncestor(element, sampleX, sampleY)) {
+                blockedCount = -1;
+                break;
+            }
+            const hitNode = document.elementFromPoint(sampleX, sampleY);
+            if (!hitNode) {
+                continue;
+            }
+            if (hitNode === element || element.contains(hitNode) || hitNode.contains(element) || isOwnLabelOrSameLink(hitNode)) {
+                continue;
+            }
+            if (!activeModal && isFullscreenBackdrop(hitNode)) {
+                continue;
+            }
+            const blockerLayer = getFloatingLayer(hitNode);
+            if (blockerLayer && blockerLayer !== item.floatingLayer) {
+                continue;
+            }
+            blockedCount += 1;
+            if (!firstBlocker) {
+                firstBlocker = hitNode;
+            }
+        }
+        if (blockedCount === samplePoints.length && firstBlocker) {
+            const blockerStyle = getStyle(firstBlocker);
+            findings.push({
+                kind: "click-intercepted",
+                element: describeElement(element),
+                message: `Control ${describeElement(element)} is covered by ${describeElement(firstBlocker)} (z-index: ${blockerStyle.zIndex}, opacity: ${blockerStyle.opacity})`,
+            });
+            highlightBoxes.push({ label: "BLOCKED", ...boxOf(box) });
+        }
+    }
 }

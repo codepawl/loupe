@@ -24,6 +24,8 @@ const ALLOWED_CONFIG_KEYS = new Set([
     "stress",
     "baseline",
     "saveBaseline",
+    "storageState",
+    "extraHTTPHeaders",
     "ignore",
     "ignoreRules",
     "ignoreUrls",
@@ -186,10 +188,25 @@ export function loadConfigFile(configPath) {
             ? path.resolve(baseDirectory, String(parsed.saveBaseline))
             : "";
     }
+    if (parsed.storageState !== undefined) {
+        normalized.storageStatePath = parsed.storageState
+            ? path.resolve(baseDirectory, String(parsed.storageState))
+            : "";
+    }
+    if (parsed.extraHTTPHeaders !== undefined) {
+        if (!parsed.extraHTTPHeaders || typeof parsed.extraHTTPHeaders !== "object" || Array.isArray(parsed.extraHTTPHeaders)) {
+            throw new Error(`Invalid "extraHTTPHeaders" in ${resolvedPath}. Expected an object mapping header names to strings.`);
+        }
+        const headers = {};
+        for (const [headerName, headerValue] of Object.entries(parsed.extraHTTPHeaders)) {
+            headers[String(headerName).trim()] = String(headerValue);
+        }
+        normalized.extraHTTPHeaders = headers;
+    }
     if (parsed.format !== undefined) {
         const formatKey = String(parsed.format).trim().toLowerCase();
-        if (formatKey !== "text" && formatKey !== "agent" && formatKey !== "json") {
-            throw new Error(`Invalid "format" "${parsed.format}" in ${resolvedPath}. Expected text, agent, or json.`);
+        if (!["text", "agent", "json", "github", "sarif"].includes(formatKey)) {
+            throw new Error(`Invalid "format" "${parsed.format}" in ${resolvedPath}. Expected text, agent, json, github, or sarif.`);
         }
         normalized.format = formatKey;
     }
@@ -253,6 +270,11 @@ export function mergeConfigWithCli(configOptions, cliOptions, providedFlags = ne
         stress: pick("stress"),
         baselinePath: pick("baselinePath"),
         saveBaselinePath: pick("saveBaselinePath"),
+        storageStatePath: pick("storageStatePath"),
+        extraHTTPHeaders: {
+            ...(configOptions.extraHTTPHeaders || {}),
+            ...(cliOptions.extraHTTPHeaders || {}),
+        },
         ignoreRules: dedupeStrings([configOptions.ignoreRules, cliOptions.ignoreRules]),
         ignoreUrls: dedupeStrings([configOptions.ignoreUrls, cliOptions.ignoreUrls]),
         format: providedFlags.has("format")

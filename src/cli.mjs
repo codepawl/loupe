@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { findConfigFile, loadConfigFile, mergeConfigWithCli } from "./config.mjs";
 import { PROBE_PRESETS, createDefaultOptions, parseViewportToken } from "./constants.mjs";
@@ -16,6 +17,9 @@ import {
     formatAgentBatchSummary,
     formatAgentSummary,
     formatBatchSummary,
+    formatGitHubBatchSummary,
+    formatGitHubSummary,
+    formatSarifReport,
     formatSummary,
 } from "./report.mjs";
 
@@ -23,7 +27,59 @@ const PACKAGE_VERSION = JSON.parse(
     fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")
 ).version;
 
-const VALID_FORMATS = new Set(["text", "agent", "json"]);
+const VALID_FORMATS = new Set(["text", "agent", "json", "github", "sarif"]);
+const AUTO_PROOF_SENTINEL = "__AUTO__";
+
+function computeEditDistance(first, second) {
+    const rows = first.length + 1;
+    const cols = second.length + 1;
+    const matrix = Array.from({ length: rows }, (_, rowIndex) => {
+        const row = new Array(cols).fill(0);
+        row[0] = rowIndex;
+        return row;
+    });
+    for (let colIndex = 0; colIndex < cols; colIndex += 1) {
+        matrix[0][colIndex] = colIndex;
+    }
+    for (let rowIndex = 1; rowIndex < rows; rowIndex += 1) {
+        for (let colIndex = 1; colIndex < cols; colIndex += 1) {
+            const cost = first[rowIndex - 1] === second[colIndex - 1] ? 0 : 1;
+            matrix[rowIndex][colIndex] = Math.min(
+                matrix[rowIndex - 1][colIndex] + 1,
+                matrix[rowIndex][colIndex - 1] + 1,
+                matrix[rowIndex - 1][colIndex - 1] + cost
+            );
+        }
+    }
+    return matrix[rows - 1][cols - 1];
+}
+
+function suggestNearestFlag(rawFlag) {
+    let bestFlag = "";
+    let bestDistance = Infinity;
+    for (const candidate of KNOWN_FLAGS) {
+        const distance = computeEditDistance(rawFlag, candidate);
+        if (distance < bestDistance) {
+            bestDistance = distance;
+            bestFlag = candidate;
+        }
+    }
+    const maxAllowed = Math.max(2, Math.floor(rawFlag.length / 3));
+    return bestDistance <= maxAllowed ? bestFlag : "";
+}
+
+function parseHeaderOption(rawHeader) {
+    const separatorIndex = rawHeader.indexOf(":");
+    if (separatorIndex <= 0) {
+        throw new Error(`Invalid value "${rawHeader}" for --header. Expected "Key: Value".`);
+    }
+    const key = rawHeader.slice(0, separatorIndex).trim();
+    const value = rawHeader.slice(separatorIndex + 1).trim();
+    if (!key) {
+        throw new Error(`Invalid value "${rawHeader}" for --header. Header name cannot be empty.`);
+    }
+    return { key, value };
+}
 
 const KNOWN_FLAGS = new Set([
     "--help",
@@ -36,11 +92,13 @@ const KNOWN_FLAGS = new Set([
     "--no-config",
     "--preset",
     "--viewports",
+    "--crawl",
     "--no-crawl",
     "--max-states",
     "--ready",
     "--wait",
     "--screenshots",
+    "--out",
     "--no-screenshots",
     "--proof",
     "--themes",
@@ -54,6 +112,8 @@ const KNOWN_FLAGS = new Set([
     "--stress",
     "--baseline",
     "--save-baseline",
+    "--storage-state",
+    "--header",
     "--ignore-rule",
     "--ignore-url",
     "--format",
@@ -84,13 +144,15 @@ export function printUsage() {
         "  --viewports <list>      Comma-separated WxH sizes or presets (default: desktop,mobile)",
         "                          Presets: desktop-lg (1440x900), desktop (1280x720), tablet (768x1024),",
         "                          tablet-landscape (1024x768), narrow (720x720), mobile (390x844), reflow (320x568)",
+        "  --crawl                 Enable interactive crawl (default: enabled)",
         "  --no-crawl              Inspect initial paint only; skip clicking interactive controls",
         "  --max-states <n>        Max interactive controls to click per viewport (default: 8)",
         "  --ready <js-expr>       JS expression to wait for before inspecting",
         "  --wait <ms>             Extra settle delay after Smart Settle in ms (default: 0)",
         "  --screenshots <dir>     Output folder for annotated failure PNGs (+ cropped PNGs)",
+        "  --out <dir>             Output folder (routes to --proof when set, else --screenshots)",
         "  --no-screenshots        Skip writing failure screenshots",
-        "  --proof <dir>           Capture clean HiDPI Proof Pack (crops, state strip, grid, sheet, review.html)",
+        "  --proof [dir]           Capture clean HiDPI Proof Pack (auto temp dir when [dir] omitted)",
         "  --themes <list>         Themes for --proof: light,dark (default: light,dark)",
         "  --dpr <1-3>             Device pixel ratio for probe/proof (proof defaults to 2)",
         "  --before <path>         Previous PNG or proof folder to render diff-pair.png",
@@ -102,9 +164,11 @@ export function printUsage() {
         "  --stress                Expand visible UI text by 1.5x to stress wrapping and overflow",
         "  --baseline <path>       Compare against a saved loupe JSON baseline (fails on new/bloat)",
         "  --save-baseline <path>  Save current JSON result as a baseline file",
+        "  --storage-state <path>  Playwright storageState JSON (cookies/localStorage) for auth pages",
+        "  --header <Key: Value>   Extra HTTP request header (repeatable)",
         "  --ignore-rule <list>    Comma-separated rule IDs to ignore (repeatable)",
         "  --ignore-url <list>     Comma-separated URL substrings/wildcards to ignore (repeatable)",
-        "  --format <mode>         Output format: text, agent, json (default: text)",
+        "  --format <mode>         Output format: text, agent, json, github, sarif (default: text)",
         "  --daemon                Reuse persistent warm browser daemon",
         "  --json                  Alias for --format json",
         "  -v, --version           Print version number",
@@ -183,6 +247,7 @@ function parseArgumentsInternal(argv) {
     const options = createDefaultOptions();
     delete options.browser;
     const providedFlags = new Set();
+    let explicitOutDirectory = "";
 
     for (let index = 0; index < argv.length; index += 1) {
         const argument = argv[index];
@@ -233,6 +298,9 @@ function parseArgumentsInternal(argv) {
             options.viewports = tokens.map(parseViewportToken);
             providedFlags.add("viewports");
             index = parsed.nextIndex;
+        } else if (flag === "--crawl") {
+            options.crawl = true;
+            providedFlags.add("crawl");
         } else if (flag === "--no-crawl") {
             options.crawl = false;
             providedFlags.add("crawl");
@@ -256,14 +324,31 @@ function parseArgumentsInternal(argv) {
             options.screenshotsDirectory = parsed.value;
             providedFlags.add("screenshotsDirectory");
             index = parsed.nextIndex;
+        } else if (flag === "--out") {
+            const parsed = readOptionValue(argv, index, flag, inlineValue);
+            explicitOutDirectory = parsed.value;
+            index = parsed.nextIndex;
         } else if (flag === "--no-screenshots") {
             options.noScreenshots = true;
             providedFlags.add("noScreenshots");
         } else if (flag === "--proof") {
-            const parsed = readOptionValue(argv, index, flag, inlineValue);
-            options.proofDirectory = parsed.value;
+            if (inlineValue !== null && inlineValue !== undefined) {
+                options.proofDirectory = inlineValue.trim() ? inlineValue : AUTO_PROOF_SENTINEL;
+            } else {
+                const nextArgument = argv[index + 1];
+                const looksLikeFlagOrTarget =
+                    nextArgument === undefined ||
+                    nextArgument.startsWith("-") ||
+                    /^https?:\/\//i.test(nextArgument) ||
+                    /\.html?$/i.test(nextArgument);
+                if (looksLikeFlagOrTarget) {
+                    options.proofDirectory = AUTO_PROOF_SENTINEL;
+                } else {
+                    options.proofDirectory = nextArgument;
+                    index += 1;
+                }
+            }
             providedFlags.add("proofDirectory");
-            index = parsed.nextIndex;
         } else if (flag === "--themes") {
             const parsed = readOptionValue(argv, index, flag, inlineValue);
             const themes = parsed.value
@@ -318,6 +403,16 @@ function parseArgumentsInternal(argv) {
             options.saveBaselinePath = parsed.value;
             providedFlags.add("saveBaselinePath");
             index = parsed.nextIndex;
+        } else if (flag === "--storage-state") {
+            const parsed = readOptionValue(argv, index, flag, inlineValue);
+            options.storageStatePath = parsed.value;
+            providedFlags.add("storageStatePath");
+            index = parsed.nextIndex;
+        } else if (flag === "--header") {
+            const parsed = readOptionValue(argv, index, flag, inlineValue);
+            const { key, value } = parseHeaderOption(parsed.value);
+            options.extraHTTPHeaders[key] = value;
+            index = parsed.nextIndex;
         } else if (flag === "--ignore-rule") {
             const parsed = readOptionValue(argv, index, flag, inlineValue);
             pushListTokens(options.ignoreRules, parsed.value);
@@ -330,7 +425,7 @@ function parseArgumentsInternal(argv) {
             const parsed = readOptionValue(argv, index, flag, inlineValue);
             const formatKey = parsed.value.trim().toLowerCase();
             if (!VALID_FORMATS.has(formatKey)) {
-                throw new Error(`Invalid value "${parsed.value}" for --format. Expected text, agent, or json.`);
+                throw new Error(`Invalid value "${parsed.value}" for --format. Expected text, agent, json, github, or sarif.`);
             }
             options.format = formatKey;
             options.asJson = formatKey === "json";
@@ -344,7 +439,17 @@ function parseArgumentsInternal(argv) {
             options.asJson = true;
             providedFlags.add("format");
         } else {
-            throw new Error(`Unknown argument "${argument}". Pass --help for usage.`);
+            const suggestion = suggestNearestFlag(flag);
+            const hint = suggestion ? ` Did you mean "${suggestion}"?` : "";
+            throw new Error(`Unknown argument "${argument}".${hint} Pass --help for usage.`);
+        }
+    }
+    if (explicitOutDirectory) {
+        if (providedFlags.has("proofDirectory")) {
+            options.proofDirectory = explicitOutDirectory;
+        } else {
+            options.screenshotsDirectory = explicitOutDirectory;
+            providedFlags.add("screenshotsDirectory");
         }
     }
     return { options, providedFlags };
@@ -371,7 +476,13 @@ export function resolveCliOptions(argv, cwd = process.cwd()) {
         merged.saveBaselinePath = path.resolve(cwd, merged.saveBaselinePath);
     }
     if (providedFlags.has("proofDirectory") && merged.proofDirectory) {
-        merged.proofDirectory = path.resolve(cwd, merged.proofDirectory);
+        merged.proofDirectory =
+            merged.proofDirectory === AUTO_PROOF_SENTINEL
+                ? path.join(os.tmpdir(), `loupe-proof-${Date.now()}`)
+                : path.resolve(cwd, merged.proofDirectory);
+    }
+    if (providedFlags.has("storageStatePath") && merged.storageStatePath) {
+        merged.storageStatePath = path.resolve(cwd, merged.storageStatePath);
     }
     if (providedFlags.has("beforePath") && merged.beforePath) {
         merged.beforePath = path.resolve(cwd, merged.beforePath);
@@ -548,6 +659,12 @@ function renderSingleResult(result, format) {
     if (format === "agent") {
         return formatAgentSummary(result);
     }
+    if (format === "github") {
+        return formatGitHubSummary(result);
+    }
+    if (format === "sarif") {
+        return formatSarifReport(result);
+    }
     return formatSummary(result);
 }
 
@@ -557,6 +674,12 @@ function renderBatchResult(batchResult, format) {
     }
     if (format === "agent") {
         return formatAgentBatchSummary(batchResult);
+    }
+    if (format === "github") {
+        return formatGitHubBatchSummary(batchResult);
+    }
+    if (format === "sarif") {
+        return formatSarifReport(batchResult);
     }
     return formatBatchSummary(batchResult);
 }

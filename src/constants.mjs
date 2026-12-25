@@ -168,6 +168,8 @@ export function createDefaultOptions() {
         stress: false,
         baselinePath: "",
         saveBaselinePath: "",
+        storageStatePath: "",
+        extraHTTPHeaders: {},
         ignoreRules: [],
         ignoreUrls: [],
         format: "text",
@@ -288,6 +290,11 @@ export function normalizeProbeOptions(rawOptions = {}) {
         stress: rawOptions.stress === undefined ? defaults.stress : Boolean(rawOptions.stress),
         baselinePath: rawOptions.baselinePath === undefined ? defaults.baselinePath : String(rawOptions.baselinePath),
         saveBaselinePath: rawOptions.saveBaselinePath === undefined ? defaults.saveBaselinePath : String(rawOptions.saveBaselinePath),
+        storageStatePath: rawOptions.storageStatePath === undefined ? defaults.storageStatePath : String(rawOptions.storageStatePath),
+        extraHTTPHeaders:
+            rawOptions.extraHTTPHeaders && typeof rawOptions.extraHTTPHeaders === "object" && !Array.isArray(rawOptions.extraHTTPHeaders)
+                ? { ...rawOptions.extraHTTPHeaders }
+                : {},
         ignoreRules: normalizeStringList(rawOptions.ignoreRules, "ignoreRules"),
         ignoreUrls: normalizeStringList(rawOptions.ignoreUrls, "ignoreUrls"),
         format: rawOptions.format || (rawOptions.asJson ? "json" : defaults.format),

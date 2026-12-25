@@ -10,7 +10,7 @@ export interface ViewportSpec {
 
 export type ViewportPresetName = "desktop-xl" | "desktop-lg" | "desktop" | "tablet" | "tablet-landscape" | "narrow" | "mobile" | "reflow";
 export type ProbePresetName = "default" | "responsive" | "app" | "landing" | "strict";
-export type OutputFormat = "text" | "agent" | "json";
+export type OutputFormat = "text" | "agent" | "json" | "github" | "sarif";
 
 export interface ProbeTarget {
     url?: string;
@@ -52,6 +52,8 @@ export interface ProbeOptions {
     stress?: boolean;
     baselinePath?: string;
     saveBaselinePath?: string;
+    storageStatePath?: string;
+    extraHTTPHeaders?: Record<string, string>;
     ignoreRules?: string[];
     ignoreUrls?: string[];
     format?: OutputFormat;
@@ -87,6 +89,8 @@ export interface ParsedArguments extends Omit<ProbeOptions, "browser" | "onProgr
     stress: boolean;
     baselinePath: string;
     saveBaselinePath: string;
+    storageStatePath: string;
+    extraHTTPHeaders: Record<string, string>;
     ignoreRules: string[];
     ignoreUrls: string[];
     format: OutputFormat;
@@ -117,6 +121,8 @@ export interface LoadedConfigFile {
     stress?: boolean;
     baselinePath?: string;
     saveBaselinePath?: string;
+    storageStatePath?: string;
+    extraHTTPHeaders?: Record<string, string>;
     ignoreRules: string[];
     ignoreUrls: string[];
     format?: OutputFormat;
@@ -128,6 +134,7 @@ export interface ProbeFinding {
     element?: string;
     selector?: string;
     source?: string;
+    cssRule?: string;
     first?: string;
     second?: string;
     overlap?: string;
@@ -391,6 +398,9 @@ export function formatSummary(result: ProbeResult): string;
 export function formatAgentSummary(result: ProbeResult): string;
 export function formatBatchSummary(batchResult: BatchProbeResult): string;
 export function formatAgentBatchSummary(batchResult: BatchProbeResult): string;
+export function formatGitHubSummary(result: ProbeResult): string;
+export function formatGitHubBatchSummary(batchResult: BatchProbeResult): string;
+export function formatSarifReport(resultOrBatch: ProbeResult | BatchProbeResult): string;
 export function captureProofPack(
     browser: Browser,
     targetUrl: string,

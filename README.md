@@ -63,13 +63,15 @@ Options:
 - `--no-config`: Skip loading `.louperc.json`.
 - `--preset <name>`: Preset defaults (`default`, `responsive`, `app`, `landing`, `strict`). `--preset responsive` covers `desktop-lg` (`1440x900`), `desktop-xl` (`1920x1080`), `tablet` (`768x1024`, touch), `mobile` (`390x844`, touch), and `reflow` (`320x568`, touch).
 - `--viewports <list>`: Comma-separated `WxH` sizes or presets (`desktop-xl`, `desktop-lg`, `desktop`, `tablet`, `tablet-landscape`, `narrow`, `mobile`, `reflow`/`reflow-320`). Defaults to `1280x720,390x844`. Touch emulation (`hasTouch`, triggering `@media (pointer: coarse)` and `(hover: none)` without Chromium `isMobile` overflow auto-zoom) turns on automatically for tablet, mobile, and reflow viewports.
+- `--crawl`: Enable interactive crawl (default: enabled).
 - `--no-crawl`: Inspect only the initial paint. Skip clicking safe tabs, switches, and disclosures.
 - `--max-states <n>`: Maximum interactive controls to click per viewport. Defaults to `8`.
 - `--ready <js-expr>`: JavaScript expression to wait for before inspecting.
 - `--wait <ms>`: Extra settle delay after Smart Settle in milliseconds. Defaults to `0`.
 - `--screenshots <dir>`: Output folder for numbered overview PNGs plus localized `-crop.png` images.
+- `--out <dir>`: Output folder (routes to `--proof` when `--proof` is set, otherwise `--screenshots`).
 - `--no-screenshots`: Skip writing failure screenshots.
-- `--proof <dir>`: Capture a clean HiDPI Proof Pack in parallel (`desktop-light.png`, `desktop-dark.png`, `tablet-light.png`, `mobile-dark.png`, `mobile-full.png`, `crop-hero.png`, `crop-controls.png`, `states-strip.png`, `desktop-light-grid.png`, `proof-sheet.png`, `review.html`, and `manifest.json`) even when deterministic checks pass. Measures real rendered `pixelContrast` samples (surfaces failing AA thresholds print a CLI warning) and writes `pixelDiff` when `--before` is set.
+- `--proof [dir]`: Capture a clean HiDPI Proof Pack in parallel (`desktop-light.png`, `desktop-dark.png`, `tablet-light.png`, `mobile-dark.png`, `mobile-full.png`, `crop-hero.png`, `crop-controls.png`, `states-strip.png`, `desktop-light-grid.png`, `proof-sheet.png`, `review.html`, and `manifest.json`) even when deterministic checks pass. Omits `[dir]` to write to a temp directory automatically. Measures real rendered `pixelContrast` samples (surfaces failing AA thresholds print a CLI warning) and writes `pixelDiff` when `--before` is set.
 - `--themes <list>`: Comma-separated themes for `--proof` (`light`, `dark`, or `light,dark`). Defaults to `light,dark`.
 - `--dpr <1-3>`: Device pixel ratio for browser contexts (`--proof` defaults to `2`).
 - `--before <path>`: Previous screenshot PNG or proof folder to stitch a 3-panel `diff-pair.png` (`BEFORE | AFTER | DIFF (x% changed)`) with quantitative `pixelDiff` stats.
@@ -81,9 +83,11 @@ Options:
 - `--stress`: Expand visible UI text by `1.5x` using each node's own words to stress wrapping and overflow.
 - `--baseline <path>`: Compare against a saved loupe JSON baseline and fail on new findings or bloat (`chromeHeightPx`, `buttonCount`, `pillCount`).
 - `--save-baseline <path>`: Save the current JSON result as a baseline file.
+- `--storage-state <path>`: Playwright `storageState` JSON (cookies/localStorage) for authenticated pages.
+- `--header <Key: Value>`: Extra HTTP request header (repeatable).
 - `--ignore-rule <list>`: Comma-separated rule IDs to ignore (repeatable).
 - `--ignore-url <list>`: Comma-separated URL substrings or `*` wildcards to ignore for runtime errors (repeatable).
-- `--format <mode>`: Output format (`text`, `agent`, `json`). `--format agent` keeps CSS selectors, 1-line fix hints, crop + overview paths, and collapses clean viewports.
+- `--format <mode>`: Output format (`text`, `agent`, `json`, `github`, `sarif`). `--format agent` keeps CSS selectors, winning CSS rule blame (`css:`), 1-line fix hints, crop + overview paths, and collapses clean viewports. `--format github` emits PR annotations; `--format sarif` emits SARIF 2.1.0 for GitHub Code Scanning.
 - `--daemon`: Reuse a persistent warm browser daemon (`loupe daemon start|status|stop`).
 - `--json`: Alias for `--format json`.
 - `-v, --version`: Print the package version.
@@ -177,6 +181,14 @@ Findings fail the run:
 - `all-disabled-menu`: A visible floating menu has 2 or more items and every item is disabled.
 - `undismissible-popover`: Opening a popover or dialog during crawl fails to close on outside click or `Escape`.
 - `focus-trap`: Pressing `Tab` inside an open modal (`aria-modal="true"` or dialog with backdrop) escapes focus to the background page.
+- `focus-obscured`: Tabbed focus lands completely behind fixed or sticky chrome (WCAG 2.2 SC 2.4.11).
+- `broken-anchor-link`: A visible in-page `href="#id"` link points to a missing target element.
+- `click-intercepted`: An enabled visible control has `pointer-events: none` or is completely covered by another element.
+- `hydration-mismatch`: Console or runtime errors report React/Next/Vue/Nuxt/Svelte/Angular SSR hydration mismatches.
+- `failed-stylesheet`: An active stylesheet failed to load (`requestfailed`, HTTP >= 400, or `link.sheet === null`).
+- `webfont-failure`: A webfont failed to load (HTTP >= 400, network failure, or `FontFace.status === "error"`).
+- `layout-shift`: Session-window Cumulative Layout Shift (CLS) reached `>= 0.25` (poor).
+- `dark-mode-native-control-mismatch`: A dark page lacks effective `color-scheme: dark`, leaving native controls light.
 - `baseline-bloat`: Persistent chrome height, button count, or badge pill count grew past threshold relative to `--baseline`.
 - Runtime errors: `pageerror`, `console.error`, and HTTP responses with status `400` or higher (except `/favicon.ico`).
 
@@ -198,7 +210,12 @@ Warnings are reported without failing unless `--strict-warnings` is set:
 - `tiny-target`: An interactive control is smaller than `20x20px` (standard inline text links are exempt).
 - `duplicate-control`: Simultaneous visible search inputs, redundant back controls when the top bar has one, or duplicate sibling button labels.
 - `slop-copy`: Opt-in (`--slop-copy`, auto-enabled in `--preset landing`) warning when visible headings or paragraphs use generic AI marketing clichés.
+- `apca-contrast`: APCA (`0.0.98G-4g`) perceptual contrast warning on dark-mode reverse-polarity body text or thin typography (`font-weight <= 300`).
+- `layout-shift`: Session-window CLS in the `0.10 to 0.24` (needs improvement) range.
+- `dark-mode-native-control-mismatch`: Scrollable dark page without `color-scheme: dark` or custom scrollbar styling.
 - Dead controls: Safe clicked controls produce no DOM, URL, state, or error change.
+
+Add `data-loupe-ignore="rule-name"` (comma-separated rule IDs or `"*"`) on an element to suppress intentional exceptions inline. When a finding has a CSS root cause, `loupe` lazily queries CDP `CSS.getMatchedStylesForNode` (zero cost on clean pages) and prints the winning rule and line number (`css: styles.css:42 .card { padding: 4px }`).
 
 When a dialog is open (`dialog[open]`, `[role="dialog"]`, `[role="alertdialog"]`, or `[aria-modal="true"]`), checks scope inside that dialog and ignore full-screen backdrops. Failure screenshots capture the page before dismissing open or stuck overlays.
 

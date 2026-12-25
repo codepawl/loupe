@@ -2,6 +2,7 @@ import os from "node:os";
 import path from "node:path";
 import { runAxeAudit } from "./a11y.mjs";
 import { collectSearchRoots, launchBrowser, loadPlaywright } from "./browser.mjs";
+import { enrichFindingsWithCssBlame } from "./css-blame.mjs";
 import { normalizeProbeOptions } from "./constants.mjs";
 import {
     capturePostClickSnapshot,
@@ -246,36 +247,183 @@ async function crawlInteractiveStates(page, options, baseResult, runtimeErrors, 
 
 async function probeViewport(browser, targetUrl, viewport, options, screenshotsDirectory) {
     const ignoreRuleSet = new Set(options.ignoreRules || []);
-    const context = await browser.newContext({
+    const contextOptions = {
         viewport: { width: viewport.width, height: viewport.height },
         deviceScaleFactor: options.dpr || 1,
         hasTouch: Boolean(viewport.touch),
         ...(options.a11y ? { bypassCSP: true } : {}),
-    });
+    };
+    if (options.storageStatePath) {
+        contextOptions.storageState = options.storageStatePath;
+    }
+    if (options.extraHTTPHeaders && Object.keys(options.extraHTTPHeaders).length > 0) {
+        contextOptions.extraHTTPHeaders = options.extraHTTPHeaders;
+    }
+    const context = await browser.newContext(contextOptions);
+    const HYDRATION_PATTERN =
+        /Hydration failed because|Text content (?:did|does) not match|Expected server HTML to contain|There was an error while hydrating|react\.dev\/errors\/(?:418|419|422|423|425)|Minified React error #(?:418|419|422|423|425)\b|\[Vue warn\]: Hydration (?:node|children|class|style|attribute|text) mismatch|Hydration completed but contains mismatches|hydration_mismatch|hydration_html_changed|ERR_SVELTE_HYDRATION_MISMATCH|\bNG0500\b/i;
+
     try {
         const page = await context.newPage();
         const runtimeErrors = [];
-        page.on("pageerror", (error) => runtimeErrors.push({ kind: "page-error", message: error.message }));
+        const earlyFindings = [];
+        let hydrationReported = false;
+        const reportedFailedResources = new Set();
+
+        const recordHydrationMismatch = (text) => {
+            if (hydrationReported || ignoreRuleSet.has("hydration-mismatch")) {
+                return;
+            }
+            if (HYDRATION_PATTERN.test(text || "")) {
+                hydrationReported = true;
+                earlyFindings.push({
+                    kind: "hydration-mismatch",
+                    element: "document",
+                    message: `SSR/client hydration mismatch: ${String(text).replace(/\s+/g, " ").trim().slice(0, 140)}`,
+                });
+            }
+        };
+
+        await page.addInitScript(() => {
+            window.__loupeLayoutShifts = [];
+            try {
+                const observer = new PerformanceObserver((list) => {
+                    for (const entry of list.getEntries()) {
+                        if (entry.hadRecentInput) {
+                            continue;
+                        }
+                        const sources = Array.isArray(entry.sources) ? entry.sources : [];
+                        const firstNode = sources.find((item) => item && item.node)?.node;
+                        const label = firstNode && firstNode.tagName
+                            ? `${firstNode.tagName.toLowerCase()}${firstNode.id ? "#" + firstNode.id : ""}`
+                            : "";
+                        window.__loupeLayoutShifts.push({
+                            value: entry.value,
+                            startTime: entry.startTime,
+                            source: label,
+                        });
+                    }
+                });
+                observer.observe({ type: "layout-shift", buffered: true });
+            } catch {
+                // Browser without layout-shift PerformanceObserver support.
+            }
+        }).catch(() => {});
+
+        page.on("pageerror", (error) => {
+            runtimeErrors.push({ kind: "page-error", message: error.message });
+            recordHydrationMismatch(error.message);
+        });
         page.on("console", (message) => {
-            if (message.type() === "error") {
+            const type = message.type();
+            if (type === "error") {
                 const locationUrl = message.location?.()?.url || "";
                 runtimeErrors.push({ kind: "console-error", message: message.text(), url: locationUrl });
+                recordHydrationMismatch(message.text());
+            } else if (type === "warning") {
+                recordHydrationMismatch(message.text());
+            }
+        });
+        page.on("requestfailed", (request) => {
+            const failureText = request.failure()?.errorText || "";
+            if (/ERR_ABORTED|NS_BINDING_ABORTED/i.test(failureText)) {
+                return;
+            }
+            const resourceType = request.resourceType();
+            const url = request.url();
+            const key = `${resourceType}:${url}`;
+            if (reportedFailedResources.has(key)) {
+                return;
+            }
+            if (resourceType === "stylesheet" && !ignoreRuleSet.has("failed-stylesheet")) {
+                reportedFailedResources.add(key);
+                earlyFindings.push({
+                    kind: "failed-stylesheet",
+                    element: url,
+                    message: `Stylesheet request failed (${failureText || "network error"}): ${url}`,
+                });
+            } else if (resourceType === "font" && !ignoreRuleSet.has("webfont-failure")) {
+                reportedFailedResources.add(key);
+                earlyFindings.push({
+                    kind: "webfont-failure",
+                    element: url,
+                    message: `Webfont request failed (${failureText || "network error"}): ${url}`,
+                });
             }
         });
         page.on("response", (response) => {
-            if (response.status() >= 400 && !response.url().endsWith("/favicon.ico")) {
-                runtimeErrors.push({ kind: "http-error", status: response.status(), url: response.url() });
+            const status = response.status();
+            const url = response.url();
+            if (status >= 400 && !url.endsWith("/favicon.ico")) {
+                runtimeErrors.push({ kind: "http-error", status, url });
+                const resourceType = response.request().resourceType();
+                const key = `${resourceType}:${url}`;
+                if (!reportedFailedResources.has(key)) {
+                    if (resourceType === "stylesheet" && !ignoreRuleSet.has("failed-stylesheet")) {
+                        reportedFailedResources.add(key);
+                        earlyFindings.push({
+                            kind: "failed-stylesheet",
+                            element: url,
+                            message: `Stylesheet returned HTTP ${status}: ${url}`,
+                        });
+                    } else if (resourceType === "font" && !ignoreRuleSet.has("webfont-failure")) {
+                        reportedFailedResources.add(key);
+                        earlyFindings.push({
+                            kind: "webfont-failure",
+                            element: url,
+                            message: `Webfont returned HTTP ${status}: ${url}`,
+                        });
+                    }
+                }
             }
         });
 
         await page.goto(targetUrl, { waitUntil: "domcontentloaded", timeout: 30000 });
         await waitForPageReady(page, options);
+
+        // Snapshot W3C session-window CLS before content stress or interactive crawl.
+        const clsReport = ignoreRuleSet.has("layout-shift")
+            ? null
+            : await page.evaluate(() => {
+                  const entries = Array.isArray(window.__loupeLayoutShifts) ? window.__loupeLayoutShifts : [];
+                  if (entries.length === 0) {
+                      return null;
+                  }
+                  let maxSession = 0;
+                  let sessionValue = 0;
+                  let firstStart = 0;
+                  let prevStart = 0;
+                  let topSource = "";
+                  let maxEntry = 0;
+                  for (const entry of entries) {
+                      if (
+                          sessionValue > 0 &&
+                          entry.startTime - prevStart <= 1000 &&
+                          entry.startTime - firstStart <= 5000
+                      ) {
+                          sessionValue += entry.value;
+                      } else {
+                          sessionValue = entry.value;
+                          firstStart = entry.startTime;
+                      }
+                      prevStart = entry.startTime;
+                      if (entry.value > maxEntry && entry.source) {
+                          maxEntry = entry.value;
+                          topSource = entry.source;
+                      }
+                      if (sessionValue > maxSession) {
+                          maxSession = sessionValue;
+                      }
+                  }
+                  return { cls: maxSession, topSource };
+              }).catch(() => null);
+
         if (options.stress) {
             await applyContentStress(page, 1.5);
         }
 
         const rawBaseResult = await inspectPageState(page, { slopCopy: Boolean(options.slopCopy) });
-        const filteredBaseFindings = filterFindingsByRules(rawBaseResult.findings, ignoreRuleSet);
+        const filteredBaseFindings = filterFindingsByRules([...rawBaseResult.findings, ...earlyFindings], ignoreRuleSet);
         const filteredBaseWarnings = filterFindingsByRules(rawBaseResult.warnings, ignoreRuleSet);
         const baseResult = {
             ...rawBaseResult,
@@ -284,6 +432,20 @@ async function probeViewport(browser, targetUrl, viewport, options, screenshotsD
             warnings: filteredBaseWarnings,
             warningsTotal: filteredBaseWarnings.length,
         };
+        if (clsReport && clsReport.cls >= 0.1) {
+            const clsEntry = {
+                kind: "layout-shift",
+                element: clsReport.topSource || "document",
+                message: `Cumulative Layout Shift ${clsReport.cls.toFixed(3)} exceeds ${clsReport.cls >= 0.25 ? "0.25 (poor)" : "0.10 (needs improvement)"}${clsReport.topSource ? ` (largest shift: ${clsReport.topSource})` : ""}`,
+            };
+            if (clsReport.cls >= 0.25) {
+                baseResult.findings = [...baseResult.findings, clsEntry];
+                baseResult.findingsTotal += 1;
+            } else {
+                baseResult.warnings = [...baseResult.warnings, clsEntry];
+                baseResult.warningsTotal += 1;
+            }
+        }
         if (options.a11y) {
             const axeResult = await runAxeAudit(page, {
                 ignoreRuleSet,
@@ -308,12 +470,22 @@ async function probeViewport(browser, targetUrl, viewport, options, screenshotsD
             baseScreenshotCrop = saved.crop;
         }
 
-        if (!ignoreRuleSet.has("focus-visible")) {
+        if (!ignoreRuleSet.has("focus-visible") || !ignoreRuleSet.has("focus-obscured")) {
             const focusWarnings = await checkFocusVisibility(page);
-            if (focusWarnings.length > 0) {
+            if (!ignoreRuleSet.has("focus-visible") && focusWarnings.length > 0) {
                 baseResult.warnings = [...baseResult.warnings, ...focusWarnings];
                 baseResult.warningsTotal += focusWarnings.length;
             }
+            const obscuredFindings = Array.isArray(focusWarnings.obscuredFindings) ? focusWarnings.obscuredFindings : [];
+            if (!ignoreRuleSet.has("focus-obscured") && obscuredFindings.length > 0) {
+                baseResult.findings = [...baseResult.findings, ...obscuredFindings];
+                baseResult.findingsTotal += obscuredFindings.length;
+            }
+        }
+
+        // Lazy CDP CSS cascade attribution only on failing findings (0ms overhead on clean pages).
+        if (baseResult.findings.length > 0) {
+            await enrichFindingsWithCssBlame(context, page, baseResult.findings);
         }
 
         const crawlResult = options.crawl

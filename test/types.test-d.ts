@@ -15,6 +15,9 @@ import {
     formatAgentSummary,
     formatBatchSummary,
     formatFindingDetail,
+    formatGitHubBatchSummary,
+    formatGitHubSummary,
+    formatSarifReport,
     formatSummary,
     getDaemonStatePath,
     getDaemonStatus,
@@ -54,6 +57,8 @@ async function checkPublicTypes(browser: Browser): Promise<void> {
         maxStates: 4,
         slopCopy: true,
         a11y: true,
+        storageStatePath: "auth.json",
+        extraHTTPHeaders: { Authorization: "Bearer test" },
         stress: false,
         themes: ["light", "dark"],
         dpr: 2,
@@ -90,8 +95,11 @@ async function checkPublicTypes(browser: Browser): Promise<void> {
     const agentText: string = formatAgentSummary(result);
     const batchText: string = formatBatchSummary(batch);
     const agentBatchText: string = formatAgentBatchSummary(batch);
-    const detailText: string = formatFindingDetail({ kind: "overlap", first: "a", second: "b" });
-    void [summaryText, agentText, batchText, agentBatchText, detailText];
+    const detailText: string = formatFindingDetail({ kind: "overlap", first: "a", second: "b", cssRule: "styles.css:4 .a { position: absolute }" });
+    const githubText: string = formatGitHubSummary(result);
+    const githubBatchText: string = formatGitHubBatchSummary(batch);
+    const sarifText: string = formatSarifReport(result);
+    void [summaryText, agentText, batchText, agentBatchText, detailText, githubText, githubBatchText, sarifText];
 
     const baselinePath = saveBaselineFile("baseline.json", result);
     const loadedBaseline = loadBaselineFile(baselinePath) as ProbeResult;

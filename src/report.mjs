@@ -17,6 +17,15 @@ const FIX_HINTS = Object.freeze({
     "placeholder-copy": "Replace leaked fallback tokens or guard null/NaN formatting before rendering.",
     "slop-copy": "Replace generic AI marketing slogans with concrete product facts, numbers, or actions.",
     a11y: "Fix the reported axe-core accessibility violation (ARIA role, label, lang, or semantics).",
+    "hydration-mismatch": "Ensure SSR markup and initial client render produce identical DOM (avoid Date.now/random/window checks during render).",
+    "failed-stylesheet": "Verify the stylesheet URL returns HTTP 200 and has no CORS/network error.",
+    "webfont-failure": "Verify the @font-face font URL returns HTTP 200 with valid CORS headers.",
+    "layout-shift": "Reserve intrinsic width/height or aspect-ratio on images, embeds, and async slots to keep CLS < 0.10.",
+    "broken-anchor-link": "Add a matching id attribute for the fragment target or update the href.",
+    "click-intercepted": "Fix pointer-events or stacking order (z-index) so no invisible overlay intercepts clicks.",
+    "dark-mode-native-control-mismatch": "Set color-scheme: dark on :root (or the dark theme class) so native inputs and scrollbars match the dark surface.",
+    "apca-contrast": "Increase foreground/background luminance separation (especially thin fonts and light-on-dark copy).",
+    "focus-obscured": "Add scroll-margin-top/bottom matching fixed/sticky chrome so tabbed focus is never hidden (WCAG 2.2 SC 2.4.11).",
     "distorted-image": "Set object-fit: cover or object-fit: contain instead of object-fit: fill.",
     "backdrop-gap": "Use inset-inline: 0; width: 100%; and object-fit: cover on full-bleed backdrops instead of capping width (for example max-width or min(1680px, 100vw)).",
     "cramped-spacing": "Increase inner padding or gap between text and borders (or remove redundant nested borders) so content has comfortable breathing room.",
@@ -99,7 +108,8 @@ export function formatSummary(result) {
         const shownFindings = report.base.findings.slice(0, 8);
         for (const finding of shownFindings) {
             const sourceSuffix = finding.source ? ` (${finding.source})` : "";
-            lines.push(`    - [${finding.kind}] ${formatFindingDetail(finding)}${sourceSuffix}`);
+            const cssSuffix = finding.cssRule ? ` [css: ${finding.cssRule}]` : "";
+            lines.push(`    - [${finding.kind}] ${formatFindingDetail(finding)}${sourceSuffix}${cssSuffix}`);
         }
         const baseFindingsTotal = Math.max(report.base.findingsTotal, report.base.findings.length);
         const findingsOverflow = formatTruncationLine(baseFindingsTotal, shownFindings.length, "findings", "    ");
@@ -315,6 +325,9 @@ export function formatAgentSummary(result) {
                 lines.push(`  where: ${where}`);
             }
             lines.push(`  issue: ${formatFindingDetail(finding)}`);
+            if (finding.cssRule) {
+                lines.push(`  css: ${finding.cssRule}`);
+            }
             if (FIX_HINTS[finding.kind]) {
                 lines.push(`  fix: ${FIX_HINTS[finding.kind]}`);
             }
@@ -404,4 +417,173 @@ export function formatAgentBatchSummary(batchResult) {
         : [];
     const body = batchResult.targets.map((targetResult) => formatAgentSummary(targetResult).trimEnd());
     return [header, ...baselineLine, ...body].join("\n") + "\n";
+}
+
+function parseSourceLocation(sourceText) {
+    if (!sourceText || typeof sourceText !== "string") {
+        return null;
+    }
+    const match = /^(.+?):(\d+)$/.exec(sourceText.trim());
+    if (match) {
+        return { file: match[1].replace(/\\/g, "/"), line: Number(match[2]) };
+    }
+    return { file: sourceText.trim().replace(/\\/g, "/"), line: 1 };
+}
+
+function escapeGitHubAnnotation(value) {
+    return String(value || "")
+        .replace(/%/g, "%25")
+        .replace(/\r/g, "%0D")
+        .replace(/\n/g, "%0A");
+}
+
+function buildGitHubAnnotation(level, kind, message, sourceText) {
+    const parsed = parseSourceLocation(sourceText);
+    const meta = [];
+    if (parsed) {
+        meta.push(`file=${parsed.file}`, `line=${parsed.line}`);
+    }
+    meta.push(`title=loupe [${kind}]`);
+    return `::${level} ${meta.join(",")}::${escapeGitHubAnnotation(message)}`;
+}
+
+export function formatGitHubSummary(result) {
+    const lines = [];
+    for (const report of result.viewports || []) {
+        for (const runtimeError of report.runtimeErrors || []) {
+            const detail = runtimeError.message || `${runtimeError.status} ${runtimeError.url}`;
+            lines.push(buildGitHubAnnotation("error", runtimeError.kind, `[${report.viewport}] ${detail}`, ""));
+        }
+        for (const finding of report.base?.findings || []) {
+            lines.push(
+                buildGitHubAnnotation("error", finding.kind, `[${report.viewport}] ${formatFindingDetail(finding)}`, finding.source)
+            );
+        }
+        for (const state of report.statesWithNewIssues || []) {
+            for (const finding of state.findings || []) {
+                lines.push(
+                    buildGitHubAnnotation(
+                        "error",
+                        finding.kind,
+                        `[${report.viewport} state "${state.state}"] ${formatFindingDetail(finding)}`,
+                        finding.source
+                    )
+                );
+            }
+        }
+        for (const warning of report.base?.warnings || []) {
+            const detail = warning.message || warning.size || warning.element || "";
+            lines.push(buildGitHubAnnotation("warning", warning.kind, `[${report.viewport}] ${detail}`, warning.source));
+        }
+    }
+    lines.push(
+        `loupe ${result.passed ? "PASS" : "FAIL"} (${result.totalFindings} findings, ${result.totalWarnings} warnings) -> ${result.url}`
+    );
+    return lines.join("\n") + "\n";
+}
+
+export function formatGitHubBatchSummary(batchResult) {
+    const lines = (batchResult.targets || []).map((targetResult) => formatGitHubSummary(targetResult).trimEnd());
+    lines.push(
+        `loupe ${batchResult.passed ? "PASS" : "FAIL"} (${batchResult.targets.length} targets, ${batchResult.totalFindings} findings, ${batchResult.totalWarnings} warnings)`
+    );
+    return lines.join("\n") + "\n";
+}
+
+export function formatSarifReport(resultOrBatch) {
+    const targets = Array.isArray(resultOrBatch.targets) ? resultOrBatch.targets : [resultOrBatch];
+    const ruleMap = new Map();
+    const results = [];
+
+    const ensureRule = (kind, level) => {
+        if (!ruleMap.has(kind)) {
+            ruleMap.set(kind, {
+                id: `loupe/${kind}`,
+                shortDescription: { text: `loupe ${kind}` },
+                help: { text: FIX_HINTS[kind] || `Resolve the reported loupe ${kind} issue.` },
+                defaultConfiguration: { level },
+            });
+        }
+    };
+
+    const pushSarifResult = (kind, level, message, sourceText, targetUrl) => {
+        ensureRule(kind, level);
+        const entry = {
+            ruleId: `loupe/${kind}`,
+            level,
+            message: { text: message },
+        };
+        const parsed = parseSourceLocation(sourceText);
+        if (parsed) {
+            entry.locations = [
+                {
+                    physicalLocation: {
+                        artifactLocation: { uri: parsed.file },
+                        region: { startLine: Math.max(1, parsed.line) },
+                    },
+                },
+            ];
+        } else if (targetUrl) {
+            entry.locations = [
+                {
+                    physicalLocation: {
+                        artifactLocation: { uri: targetUrl },
+                    },
+                },
+            ];
+        }
+        results.push(entry);
+    };
+
+    for (const target of targets) {
+        for (const report of target.viewports || []) {
+            for (const runtimeError of report.runtimeErrors || []) {
+                const detail = runtimeError.message || `${runtimeError.status} ${runtimeError.url}`;
+                pushSarifResult(runtimeError.kind, "error", `[${report.viewport}] ${detail}`, "", target.url);
+            }
+            for (const finding of report.base?.findings || []) {
+                const cssExtra = finding.cssRule ? ` (css: ${finding.cssRule})` : "";
+                pushSarifResult(
+                    finding.kind,
+                    "error",
+                    `[${report.viewport}] ${formatFindingDetail(finding)}${cssExtra}`,
+                    finding.source,
+                    target.url
+                );
+            }
+            for (const state of report.statesWithNewIssues || []) {
+                for (const finding of state.findings || []) {
+                    pushSarifResult(
+                        finding.kind,
+                        "error",
+                        `[${report.viewport} state "${state.state}"] ${formatFindingDetail(finding)}`,
+                        finding.source,
+                        target.url
+                    );
+                }
+            }
+            for (const warning of report.base?.warnings || []) {
+                const detail = warning.message || warning.size || warning.element || "";
+                pushSarifResult(warning.kind, "warning", `[${report.viewport}] ${detail}`, warning.source, target.url);
+            }
+        }
+    }
+
+    const sarifPayload = {
+        $schema: "https://json.schemastore.org/sarif-2.1.0.json",
+        version: "2.1.0",
+        runs: [
+            {
+                tool: {
+                    driver: {
+                        name: "loupe",
+                        informationUri: "https://github.com/codepawl/loupe",
+                        rules: [...ruleMap.values()],
+                    },
+                },
+                results,
+            },
+        ],
+    };
+    return JSON.stringify(sarifPayload, null, 2) + "\n";
 }

@@ -28,5 +28,8 @@ export {
     formatAgentSummary,
     formatBatchSummary,
     formatFindingDetail,
+    formatGitHubBatchSummary,
+    formatGitHubSummary,
+    formatSarifReport,
     formatSummary,
 } from "./report.mjs";

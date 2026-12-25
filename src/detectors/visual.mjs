@@ -26,7 +26,32 @@ export function runVisualDetectors(ctx) {
         metricsState,
     } = ctx;
 
+    const computeApcaLc = (fgRgb, bgRgb) => {
+        const srgbToY = (rgb) => {
+            const rLinear = Math.pow(Math.max(0, Math.min(255, rgb[0])) / 255, 2.4);
+            const gLinear = Math.pow(Math.max(0, Math.min(255, rgb[1])) / 255, 2.4);
+            const bLinear = Math.pow(Math.max(0, Math.min(255, rgb[2])) / 255, 2.4);
+            let yVal = 0.2126729 * rLinear + 0.7151522 * gLinear + 0.0721750 * bLinear;
+            if (yVal < 0.022) {
+                yVal += Math.pow(0.022 - yVal, 1.414);
+            }
+            return yVal;
+        };
+        const txtY = srgbToY(fgRgb);
+        const bgY = srgbToY(bgRgb);
+        if (Math.abs(bgY - txtY) < 0.0005) {
+            return { lc: 0, bgY, txtY };
+        }
+        if (bgY > txtY) {
+            const sapc = (Math.pow(bgY, 0.56) - Math.pow(txtY, 0.57)) * 1.14;
+            return { lc: sapc < 0.1 ? 0 : (sapc - 0.027) * 100, bgY, txtY };
+        }
+        const sapc = (Math.pow(bgY, 0.65) - Math.pow(txtY, 0.62)) * 1.14;
+        return { lc: sapc > -0.1 ? 0 : (sapc + 0.027) * 100, bgY, txtY };
+    };
+
     // contrast-check: WCAG 2.0 text contrast against composited background color
+    // plus apca-contrast (0.0.98G-4g) strictly on WCAG 2.0 blind spots (dark-mode reverse polarity & thin fonts)
     for (const element of allElements) {
         if (element.matches("input, textarea, select, option, script, style, svg")) {
             continue;
@@ -90,6 +115,18 @@ export function runVisualDetectors(ctx) {
                 element: describeElement(element),
                 message: `Contrast ${ratio.toFixed(2)}:1 below WCAG AA ${minWarning}:1 (${Math.round(fontSize)}px text)`,
             });
+        } else {
+            const { lc, bgY, txtY } = computeApcaLc(blendedFg, backgroundRgb);
+            const absLc = Math.abs(lc);
+            const isReversePolarityDark = bgY < txtY && fontSize < 18 && absLc < 45;
+            const isThinFontGap = fontWeight <= 300 && fontSize <= 18 && absLc < 60;
+            if (isReversePolarityDark || isThinFontGap) {
+                warnings.push({
+                    kind: "apca-contrast",
+                    element: describeElement(element),
+                    message: `APCA perceptual contrast Lc ${lc.toFixed(0)} is low for ${Math.round(fontSize)}px w${fontWeight} text`,
+                });
+            }
         }
     }
 
@@ -630,6 +667,135 @@ export function runVisualDetectors(ctx) {
                 element: describeElement(image),
                 message: `Visible image is missing an alt attribute (use alt="" if decorative)`,
             });
+        }
+    }
+
+    // failed-stylesheet: active <link rel="stylesheet"> that failed to populate link.sheet
+    for (const linkElement of document.querySelectorAll('link[rel~="stylesheet"]')) {
+        if (linkElement.disabled) {
+            continue;
+        }
+        const mediaAttr = (linkElement.getAttribute("media") || "").trim();
+        if (mediaAttr && typeof window.matchMedia === "function" && !window.matchMedia(mediaAttr).matches) {
+            continue;
+        }
+        if (linkElement.sheet === null && linkElement.getAttribute("href")) {
+            findings.push({
+                kind: "failed-stylesheet",
+                element: describeElement(linkElement),
+                message: `Stylesheet failed to load: ${linkElement.getAttribute("href")}`,
+            });
+        }
+    }
+
+    // webfont-failure: loaded document.fonts entries in error state used by visible text (never flag unloaded subsets)
+    if (document.fonts && typeof document.fonts.forEach === "function") {
+        const erroredFamilies = new Set();
+        document.fonts.forEach((fontFace) => {
+            if (fontFace && fontFace.status === "error" && fontFace.family) {
+                erroredFamilies.add(fontFace.family.replace(/^['"]|['"]$/g, "").trim().toLowerCase());
+            }
+        });
+        if (erroredFamilies.size > 0) {
+            const matchedErrorFamilies = new Set();
+            for (const element of allElements) {
+                const familyList = (getStyle(element).fontFamily || "")
+                    .split(",")
+                    .map((entry) => entry.replace(/^['"]|['"]$/g, "").trim().toLowerCase());
+                for (const family of familyList) {
+                    if (erroredFamilies.has(family)) {
+                        matchedErrorFamilies.add(family);
+                    }
+                }
+            }
+            for (const family of matchedErrorFamilies) {
+                findings.push({
+                    kind: "webfont-failure",
+                    element: `font "${family}"`,
+                    message: `Webfont "${family}" failed to load (status: error)`,
+                });
+            }
+        }
+    }
+
+    // dark-mode-native-control-mismatch: dark root/body without effective color-scheme: dark
+    const rootElement = document.documentElement;
+    const bodyElement = document.body;
+    const toLuminance = (rgb) => {
+        const chan = (value) => {
+            const normalized = Math.max(0, Math.min(255, value)) / 255;
+            return normalized <= 0.03928 ? normalized / 12.92 : Math.pow((normalized + 0.055) / 1.055, 2.4);
+        };
+        return 0.2126 * chan(rgb[0]) + 0.7152 * chan(rgb[1]) + 0.0722 * chan(rgb[2]);
+    };
+    const rootBg = bodyElement ? compositeEffectiveBackground(bodyElement) : null;
+    if (rootBg) {
+        const rootBgLum = toLuminance(rootBg);
+        const textLums = [];
+        for (const element of allElements) {
+            if (!element.matches("h1, h2, h3, p, span, a, li")) {
+                continue;
+            }
+            const directText = [...element.childNodes]
+                .filter((node) => node.nodeType === 3)
+                .map((node) => node.textContent.trim())
+                .join("")
+                .trim();
+            if (directText.length < 4) {
+                continue;
+            }
+            const fgRgba = parseRgba(getStyle(element).color);
+            if (fgRgba && fgRgba[3] >= 0.5) {
+                textLums.push(toLuminance(fgRgba));
+                if (textLums.length >= 20) {
+                    break;
+                }
+            }
+        }
+        textLums.sort((first, second) => first - second);
+        const medianTextLum = textLums.length > 0 ? textLums[Math.floor(textLums.length / 2)] : 0;
+        if (rootBgLum < 0.12 && medianTextLum > 0.5) {
+            const rootScheme = (getStyle(rootElement).colorScheme || "normal").trim().toLowerCase();
+            const osPrefersDark =
+                typeof window.matchMedia === "function" && window.matchMedia("(prefers-color-scheme: dark)").matches;
+            const darkSchemeActive =
+                rootScheme.includes("dark") && (!rootScheme.includes("light") || osPrefersDark);
+            if (!darkSchemeActive) {
+                const mismatchedControls = allElements.filter((control) => {
+                    if (!control.matches("select, input, textarea")) {
+                        return false;
+                    }
+                    if (control.matches('input[type="hidden"], input[type="button"], input[type="submit"], input[type="reset"]')) {
+                        return false;
+                    }
+                    const controlStyle = getStyle(control);
+                    const controlScheme = (controlStyle.colorScheme || "").trim().toLowerCase();
+                    if (controlScheme.includes("dark") && (!controlScheme.includes("light") || osPrefersDark)) {
+                        return false;
+                    }
+                    if (control.matches('select, input[type="date"], input[type="time"], input[type="month"], input[type="week"], input[type="color"]')) {
+                        return true;
+                    }
+                    const controlBg = parseRgba(controlStyle.backgroundColor);
+                    return Boolean(controlBg && controlBg[3] >= 0.8 && toLuminance(controlBg) > 0.65);
+                });
+                if (mismatchedControls.length > 0) {
+                    findings.push({
+                        kind: "dark-mode-native-control-mismatch",
+                        element: describeElement(mismatchedControls[0]),
+                        message: `Dark page (bg lum ${rootBgLum.toFixed(2)}) lacks color-scheme: dark on :root, leaving native control(s) light`,
+                    });
+                } else if (
+                    document.documentElement.scrollHeight > window.innerHeight + 20 &&
+                    (getStyle(rootElement).scrollbarColor || "auto") === "auto"
+                ) {
+                    warnings.push({
+                        kind: "dark-mode-native-control-mismatch",
+                        element: "html",
+                        message: `Scrollable dark page lacks color-scheme: dark (root color-scheme is "${rootScheme}")`,
+                    });
+                }
+            }
         }
     }
 }

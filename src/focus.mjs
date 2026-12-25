@@ -5,7 +5,9 @@ export async function checkFocusVisibility(page, maxSamples = 6) {
         return [];
     }
     const warnings = [];
+    const obscuredFindings = [];
     const seen = new Set();
+    const seenObscured = new Set();
 
     try {
         await page.evaluate(() => {
@@ -241,12 +243,79 @@ export async function checkFocusVisibility(page, maxSamples = 6) {
                     focusedSnapshot = snapshotAll(active);
                 }
 
+                const isObscuredByFixedChrome = (target, targetRect) => {
+                    if (
+                        targetRect.width < 8 ||
+                        targetRect.height < 8 ||
+                        targetRect.bottom <= 0 ||
+                        targetRect.top >= window.innerHeight ||
+                        targetRect.right <= 0 ||
+                        targetRect.left >= window.innerWidth
+                    ) {
+                        return null;
+                    }
+                    const vLeft = Math.max(0, targetRect.left);
+                    const vRight = Math.min(window.innerWidth, targetRect.right);
+                    const vTop = Math.max(0, targetRect.top);
+                    const vBottom = Math.min(window.innerHeight, targetRect.bottom);
+                    if (vRight - vLeft < 6 || vBottom - vTop < 6) {
+                        return null;
+                    }
+                    const points = [
+                        [vLeft + (vRight - vLeft) * 0.5, vTop + (vBottom - vTop) * 0.5],
+                        [vLeft + (vRight - vLeft) * 0.25, vTop + (vBottom - vTop) * 0.25],
+                        [vLeft + (vRight - vLeft) * 0.75, vTop + (vBottom - vTop) * 0.25],
+                        [vLeft + (vRight - vLeft) * 0.25, vTop + (vBottom - vTop) * 0.75],
+                        [vLeft + (vRight - vLeft) * 0.75, vTop + (vBottom - vTop) * 0.75],
+                    ];
+                    let coveringChrome = null;
+                    for (const [px, py] of points) {
+                        const hit = document.elementFromPoint(px, py);
+                        if (!hit || hit === target || target.contains(hit) || hit.contains(target)) {
+                            return null;
+                        }
+                        let fixedAncestor = null;
+                        for (let node = hit; node && node !== document.body; node = node.parentElement) {
+                            const pos = getComputedStyle(node).position;
+                            if (pos === "fixed" || pos === "sticky") {
+                                fixedAncestor = node;
+                                break;
+                            }
+                        }
+                        if (!fixedAncestor || fixedAncestor.contains(target)) {
+                            return null;
+                        }
+                        if (
+                            fixedAncestor.matches(
+                                'dialog, [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [popover]'
+                            )
+                        ) {
+                            return null;
+                        }
+                        if (!coveringChrome) {
+                            coveringChrome = buildKey(fixedAncestor);
+                        }
+                    }
+                    return coveringChrome;
+                };
+
+                const obscuredBy = isObscuredByFixedChrome(active, rect);
+
                 const outlineSuppressed = isOutlineSuppressed(focusedSnapshot.self);
                 if (!outlineSuppressed) {
                     return {
                         skip: false,
                         element: buildKey(active),
+                        selector: buildSelector(active),
+                        source: resolveSourceLocation(active),
+                        box: {
+                            left: Math.round(rect.left),
+                            top: Math.round(rect.top),
+                            width: Math.round(rect.width),
+                            height: Math.round(rect.height),
+                        },
                         ok: true,
+                        obscuredBy,
                     };
                 }
 
@@ -272,6 +341,7 @@ export async function checkFocusVisibility(page, maxSamples = 6) {
                         height: Math.round(rect.height),
                     },
                     ok: changed,
+                    obscuredBy,
                     outlineStyle: focusedSnapshot.self.outlineStyle,
                     outlineWidth: focusedSnapshot.self.outlineWidth,
                 };
@@ -300,6 +370,20 @@ export async function checkFocusVisibility(page, maxSamples = 6) {
                 }
                 warnings.push(warning);
             }
+            if (probe.obscuredBy && !seenObscured.has(probe.element)) {
+                seenObscured.add(probe.element);
+                const finding = {
+                    kind: "focus-obscured",
+                    element: probe.element,
+                    selector: probe.selector,
+                    box: probe.box,
+                    message: `Focused control ${probe.element} is completely obscured by fixed/sticky ${probe.obscuredBy}`,
+                };
+                if (probe.source) {
+                    finding.source = probe.source;
+                }
+                obscuredFindings.push(finding);
+            }
         }
     } finally {
         await page.evaluate(() => {
@@ -310,6 +394,7 @@ export async function checkFocusVisibility(page, maxSamples = 6) {
         }).catch(() => {});
     }
 
+    warnings.obscuredFindings = obscuredFindings;
     return warnings;
 }
 

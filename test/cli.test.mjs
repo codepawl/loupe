@@ -12,6 +12,9 @@ import {
     formatAgentSummary,
     formatBatchSummary,
     formatFindingDetail,
+    formatGitHubBatchSummary,
+    formatGitHubSummary,
+    formatSarifReport,
     formatSummary,
     loadConfigFile,
     parseArguments,
@@ -748,4 +751,96 @@ test("a11y flag and .louperc.json precedence", () => {
     } finally {
         fs.rmSync(tempDirectory, { recursive: true, force: true });
     }
+});
+
+test("CLI ergonomics: --crawl, optional --proof, --out, --storage-state, --header, and Did you mean hints", () => {
+    assert.equal(parseArguments(["https://a.test", "--no-crawl", "--crawl"]).crawl, true);
+    assert.equal(parseArguments(["https://a.test", "--out", "shots"]).screenshotsDirectory, "shots");
+
+    const autoProof = resolveCliOptions(["https://a.test", "--proof"]);
+    assert.ok(autoProof.proofDirectory.includes("loupe-proof-"), autoProof.proofDirectory);
+
+    const proofWithOut = resolveCliOptions(["https://a.test", "--proof", "--out", "proof-custom"], os.tmpdir());
+    assert.equal(proofWithOut.proofDirectory, path.resolve(os.tmpdir(), "proof-custom"));
+
+    const proofBeforeUrl = resolveCliOptions(["--proof", "https://a.test"]);
+    assert.equal(proofBeforeUrl.url, "https://a.test");
+    assert.ok(proofBeforeUrl.proofDirectory.includes("loupe-proof-"));
+
+    const authOptions = resolveCliOptions(
+        ["https://a.test", "--storage-state", "auth.json", "--header", "Authorization: Bearer tok", "--header", "X-Test: 1"],
+        os.tmpdir()
+    );
+    assert.equal(authOptions.storageStatePath, path.resolve(os.tmpdir(), "auth.json"));
+    assert.deepEqual(authOptions.extraHTTPHeaders, { Authorization: "Bearer tok", "X-Test": "1" });
+
+    assert.throws(() => parseArguments(["https://a.test", "--prooff"]), /Did you mean "--proof"\?/);
+    assert.throws(() => parseArguments(["https://a.test", "--header", "badheader"]), /Expected "Key: Value"/);
+});
+
+test("formatGitHubSummary and formatSarifReport emit valid CI annotations and SARIF 2.1.0", () => {
+    const sample = {
+        url: "https://example.test",
+        durationMs: 500,
+        totalFindings: 1,
+        totalWarnings: 1,
+        passed: false,
+        viewports: [
+            {
+                viewport: "desktop-1280x720",
+                runtimeErrors: [],
+                base: {
+                    interactiveCount: 2,
+                    findingsTotal: 1,
+                    warningsTotal: 1,
+                    findings: [
+                        {
+                            kind: "cramped-spacing",
+                            element: "div.card",
+                            selector: "div.card",
+                            source: "src/Card.tsx:42",
+                            cssRule: "styles.css:10 div.card { padding: 4px }",
+                            message: "Tight padding",
+                        },
+                    ],
+                    warnings: [
+                        {
+                            kind: "apca-contrast",
+                            element: "p.note",
+                            source: "src/Card.tsx:50",
+                            message: "Low Lc 38",
+                        },
+                    ],
+                    screenshot: null,
+                    screenshotCrop: null,
+                },
+                deadControls: [],
+                statesWithNewIssues: [],
+            },
+        ],
+    };
+
+    const githubOut = formatGitHubSummary(sample);
+    assert.match(githubOut, /::error file=src\/Card\.tsx,line=42,title=loupe \[cramped-spacing\]::/);
+    assert.match(githubOut, /::warning file=src\/Card\.tsx,line=50,title=loupe \[apca-contrast\]::/);
+
+    const batchOut = formatGitHubBatchSummary({
+        passed: false,
+        durationMs: 500,
+        totalFindings: 1,
+        totalWarnings: 1,
+        targets: [sample],
+    });
+    assert.match(batchOut, /1 targets, 1 findings, 1 warnings/);
+
+    const agentOut = formatAgentSummary(sample);
+    assert.match(agentOut, /css: styles\.css:10 div\.card \{ padding: 4px \}/);
+
+    const sarif = JSON.parse(formatSarifReport(sample));
+    assert.equal(sarif.version, "2.1.0");
+    assert.equal(sarif.runs[0].tool.driver.name, "loupe");
+    assert.equal(sarif.runs[0].results.length, 2);
+    assert.equal(sarif.runs[0].results[0].ruleId, "loupe/cramped-spacing");
+    assert.equal(sarif.runs[0].results[0].locations[0].physicalLocation.artifactLocation.uri, "src/Card.tsx");
+    assert.equal(sarif.runs[0].results[0].locations[0].physicalLocation.region.startLine, 42);
 });

@@ -537,6 +537,29 @@ export function createInspectContext(evalOptions) {
 
     const finalize = () => {
         const { coveredHeight, chromeRatio, pillCount } = metricsState;
+    const descriptionToElement = new Map();
+    const isRuleIgnoredOnElement = (element, kind) => {
+        if (!element || typeof element.closest !== "function" || !kind) {
+            return false;
+        }
+        let current = element;
+        while (current && typeof current.closest === "function") {
+            const carrier = current.closest("[data-loupe-ignore]");
+            if (!carrier) {
+                break;
+            }
+            const tokens = (carrier.getAttribute("data-loupe-ignore") || "")
+                .split(/[\s,]+/)
+                .map((token) => token.trim().toLowerCase())
+                .filter(Boolean);
+            if (tokens.includes("*") || tokens.includes("all") || tokens.includes(String(kind).toLowerCase())) {
+                return true;
+            }
+            current = carrier.parentElement;
+        }
+        return false;
+    };
+
     const enrichWithLocation = (entry) => {
         const targetKey = entry.first || entry.element || "";
         const next = { ...entry };
@@ -552,6 +575,9 @@ export function createInspectContext(evalOptions) {
     const attachSelectorMap = () => {
         for (const element of allElements) {
             const desc = describeElement(element);
+            if (!descriptionToElement.has(desc)) {
+                descriptionToElement.set(desc, element);
+            }
             if (!descriptionToSelector.has(desc)) {
                 descriptionToSelector.set(desc, buildCssSelector(element));
             }
@@ -566,8 +592,19 @@ export function createInspectContext(evalOptions) {
     if (findings.length > 0 || warnings.length > 0) {
         attachSelectorMap();
     }
-    const enrichedFindings = findings.slice(0, 30).map((entry) => enrichWithLocation(entry));
-    const enrichedWarnings = warnings.slice(0, 20).map((entry) => enrichWithLocation(entry));
+    const filterInlineIgnored = (items) =>
+        items.filter((entry) => {
+            const targetKey = entry.first || entry.element || "";
+            const targetElement = targetKey ? descriptionToElement.get(targetKey) : null;
+            if (targetElement && isRuleIgnoredOnElement(targetElement, entry.kind)) {
+                return false;
+            }
+            return true;
+        });
+    const visibleFindings = filterInlineIgnored(findings);
+    const visibleWarnings = filterInlineIgnored(warnings);
+    const enrichedFindings = visibleFindings.slice(0, 30).map((entry) => enrichWithLocation(entry));
+    const enrichedWarnings = visibleWarnings.slice(0, 20).map((entry) => enrichWithLocation(entry));
 
     const buttonCount = interactive.filter((element) => element.matches('button, [role="button"], [role="tab"]')).length;
     const linkCount = interactive.filter((element) => element.matches("a[href]")).length;
@@ -587,9 +624,9 @@ export function createInspectContext(evalOptions) {
         interactiveCount: interactive.length,
         metrics,
         findings: enrichedFindings,
-        findingsTotal: findings.length,
+        findingsTotal: visibleFindings.length,
         warnings: enrichedWarnings,
-        warningsTotal: warnings.length,
+        warningsTotal: visibleWarnings.length,
         highlightBoxes: highlightBoxes.slice(0, 20),
     };
     };
