@@ -1,0 +1,122 @@
+# Checks Reference
+
+`loupe` runs deterministic DOM, geometry, visual, CDP, and interaction detectors with zero project-specific selectors. `src/inspect.mjs` composes the in-page detectors into one CSP-safe function without `eval`.
+
+## Inline suppression and CSS blame
+
+Add `data-loupe-ignore="rule-name"` on an element to suppress known exceptions inline. Pass a comma-separated list or `*` to suppress all rules on that element.
+
+When a finding has a CSS root cause, `loupe` lazily queries CDP `CSS.getMatchedStylesForNode` and prints the winning rule and line number (`css: billing.css:73 .card.cramped-card { padding: 2px 3px }`). Clean pages pay zero CDP style-lookup cost.
+
+On local dev servers (React, Vue, Svelte, or Astro), `loupe` also extracts normalized component source paths such as `src/components/Topbar.tsx:42` when available.
+
+When a dialog is open (`dialog[open]`, `[role="dialog"]`, `[role="alertdialog"]`, or `[aria-modal="true"]`), checks scope inside the dialog and ignore full-screen backdrops. Failure screenshots capture the page before dismissing open or stuck overlays.
+
+## Findings (fail the run)
+
+Findings return exit code `1`.
+
+### Layout and responsive geometry
+
+| Rule | What it catches |
+| --- | --- |
+| `horizontal-overflow` | Document scroll width exceeds the viewport width. |
+| `backdrop-gap` | Wide decorative backdrop or `object-fit: contain` media leaves blank side bands on wide viewports. |
+| `cramped-spacing` | Text or controls sit too tightly against borders inside cards, pills, or squeezed headings. |
+| `overlap` | Two visible interactive controls in the same layer overlap at their shared center. |
+| `surface-overlap` | An interactive control overlaps chrome such as a header, nav bar, or sticky surface. |
+| `text-occluded` | A fixed top bar covers a heading or paragraph at the top of the page (`scrollY <= 2`). |
+| `text-collision` | Two separate text nodes visibly collide in the same layer. |
+| `bad-control-wrap` | A compact header, nav, toolbar, or tab control wraps onto 2 or more lines. |
+| `grid-blowout` | A child overflows an `overflow-x: visible` grid or bordered container without a clipping ancestor. |
+| `viewport-clip` | An interactive control extends outside the viewport bounds. |
+| `orphan-wrap` | A wrapping flex row of 3 to 12 controls drops 1 lone item onto the last line. |
+| `sibling-size-mismatch` | Same-row icon-only buttons differ in width or height by `3px` or more. |
+| `asymmetric-sibling-alignment` | Full-width peer controls inside a sidebar `aside` drift by `2px` to `8px` in width. |
+| `transformed-fixed-trap` | A `position: fixed` element sits under a `transform`, `filter`, `perspective`, `backdrop-filter`, or `contain` ancestor. |
+| `stacking-context-clip` | A popup or menu is clipped by an ancestor with `overflow: hidden` or `overflow: clip`. |
+| `empty-layout-pane` | A semantic pane (`aside`, `nav`, `section`) or layout column renders empty with zero visible content. |
+| `main-content-collapsed` | A narrow viewport collapses the main content pane while a secondary pane stays visible. |
+
+### Interactive states and focus
+
+| Rule | What it catches |
+| --- | --- |
+| `disclosure-sibling-shift` | Opening a disclosure shifts a horizontal peer control vertically by more than `8px`. |
+| `popover-covers-trigger` | An opened popover or menu covers the trigger button that opened it. |
+| `nested-scroll` | A floating overlay contains both an outer and inner vertically scrollable element. |
+| `all-disabled-menu` | A visible floating menu has 2 or more items and every item is disabled. |
+| `undismissible-popover` | An opened popover or dialog fails to close on outside click or `Escape`. |
+| `focus-trap` | Pressing `Tab` inside an open modal escapes focus to the background page. |
+| `focus-obscured` | Tabbed focus lands behind fixed or sticky chrome (WCAG 2.2 SC 2.4.11). |
+| `broken-anchor-link` | A visible `href="#id"` link points to a missing target element. |
+| `click-intercepted` | An enabled visible control has `pointer-events: none` or is covered by another element. |
+| `click-error` | Clicking a safe control during crawl triggers a runtime error. |
+
+### Visual, media, and copy
+
+| Rule | What it catches |
+| --- | --- |
+| `contrast-check` | Critically low text contrast (`< 2.5:1` normal, `< 2.0:1` large) against composited background. |
+| `pixel-contrast` | Dual-capture rendered text over images, videos, canvases, gradients, or blur fails AA contrast. |
+| `chrome-budget` | Persistent fixed or sticky bars cover `>= 25%` mobile or `>= 30%` desktop viewport height. |
+| `placeholder-copy` | Visible text contains leaked tokens such as `[object Object]`, `Invalid Date`, `Lorem ipsum`, or `$NaN`. |
+| `distorted-image` | A visible raster `<img>` is stretched by `1.35x` or more via `object-fit: fill`. |
+| `broken-image` | A visible `<img>` finishes loading with `naturalWidth === 0`. |
+| `unlabeled-control` | A button has no visible text, `aria-label`, `title`, or `aria-labelledby`. |
+| `unlabeled-input` | A visible form control (`input`, `select`, `textarea`) has no label, `aria-label`, `title`, or `placeholder`. |
+| `dark-mode-native-control-mismatch` | A dark page lacks `color-scheme: dark`, leaving native controls light. |
+
+### Runtime, loading, CDP, and regressions
+
+| Rule | What it catches |
+| --- | --- |
+| `hydration-mismatch` | Runtime errors report React, Next, Vue, Nuxt, Svelte, or Angular SSR hydration mismatches. |
+| `failed-stylesheet` | An active stylesheet fails to load (network error, HTTP `>= 400`, or `link.sheet === null`). |
+| `webfont-failure` | A webfont fails to load (HTTP `>= 400`, network error, or `FontFace.status === "error"`). |
+| `layout-shift` | Session-window Cumulative Layout Shift (CLS) reaches `>= 0.25`. |
+| `mixed-content` | CDP detects a blocked insecure HTTP subresource on an HTTPS page. |
+| `cors-error` | CDP detects a cross-origin resource failure (non-warning). |
+| `baseline-bloat` | Chrome height, button count, or badge pill count grows past threshold versus `--baseline`. |
+| `a11y` | Opt-in `--a11y` critical or serious `axe-core` violation. Filter with `a11y:<rule-id>`. |
+| `page-error` | Uncaught runtime JavaScript exception. |
+| `console-error` | Error logged through `console.error`. |
+| `http-error` | Network response with status `>= 400` (excludes `/favicon.ico`). |
+
+## Warnings (fail only with `--strict-warnings`)
+
+| Rule | What it catches |
+| --- | --- |
+| `sibling-size-mismatch` | Same-row peer text buttons in the same tier differ in height by `3px` or more. |
+| `asymmetric-sibling-alignment` | Full-width peer controls in a column drift by `2px` to `8px` in left, right, or width. |
+| `vertical-align-drift` | Single-line nowrap flex row siblings drift vertically from missing `align-items: center`. |
+| `column-action-misaligned` | Trailing row action buttons misalign horizontally across stacked rows. |
+| `hover-geometry-shift` | Hovering a control changes its padding, border, or bounding box geometry. |
+| `trigger-position-jump` | Expanding a disclosure shifts its own trigger button position. |
+| `prose-block-cramped` | Tables, code blocks, or blockquotes lack vertical margin above or below. |
+| `contrast-check` | Text contrast falls below WCAG AA (`4.5:1` normal, `3.0:1` large) above critical floor. |
+| `apca-contrast` | APCA (`0.0.98G-4g`) perceptual contrast warning on dark-mode body text or thin fonts (`<= 300`). |
+| `chrome-budget` | Multiple persistent bars cover `>= 20%` mobile or `>= 23%` desktop viewport height. |
+| `badge-pill-sprawl` | One container holds `5` or more compact pill badges. |
+| `action-overload` | A toolbar exposes `8` or more peer actions or `2` or more competing primary CTAs. |
+| `unlabeled-input` | A form control relies only on `placeholder` text without a real label. |
+| `crowded-targets` | Small interactive targets (`< 24x24px`) sit closer than `24px` center-to-center (WCAG 2.2 SC 2.5.8). |
+| `nested-card-depth` | Bordered or elevated cards nest `3` or more levels deep. |
+| `weak-hierarchy` | Flat or inverted `h1` size, micro text under `10px`, overly wide prose, or narrow text columns. |
+| `missing-alt-text` | A visible loaded `<img>` has no `alt` attribute (use `alt=""` for decorative images). |
+| `unsized-media` | An image or video lacks intrinsic `width`/`height` attributes or `aspect-ratio`. |
+| `focus-visible` | Tabbed focus shows no outline or visual style change on the control, pseudos, parent, or first child. |
+| `silent-truncation` | Text overflows a clipped box with no `title` tooltip. |
+| `tiny-target` | An interactive control is smaller than `20x20px` (inline text links exempt). |
+| `duplicate-control` | Duplicate search inputs, redundant back buttons, or identical sibling button labels. |
+| `slop-copy` | Opt-in (`--slop-copy`, on in `landing`) warning for generic AI marketing slogans. |
+| `dark-mode-native-control-mismatch` | Scrollable dark page lacks `color-scheme: dark` or custom scrollbar styling. |
+| `layout-shift` | Session-window CLS falls in the `0.10` to `0.24` range. |
+| `long-animation-frame` | Forced style or layout work exceeds `50ms` in an animation frame. |
+| `reduced-motion-ignored` | Infinite or long animations do not pause under `prefers-reduced-motion: reduce`. |
+| `quirks-mode` | CDP detects a missing or malformed `<!doctype html>` declaration. |
+| `csp-violation` | CDP detects an enforced Content Security Policy violation. |
+| `webfont-fallback` | A declared `@font-face` family fails to render and falls back to a system font. |
+| `login-wall` | `--discover` hits an unauthenticated login redirect without `--storage-state` or `--header`. |
+| `a11y` | Opt-in `--a11y` moderate or minor `axe-core` violation. |
+| `dead-control` | A safe clicked control produces no DOM, URL, state, or error change. |

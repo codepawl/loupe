@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" role="img" aria-label="loupe">
+  <style>
+    .ink { stroke: #111114; }
+    .fill-ink { fill: #111114; }
+    @media (prefers-color-scheme: dark) {
+      .ink { stroke: #f4f4f5; }
+      .fill-ink { fill: #f4f4f5; }
+    }
+  </style>
+  <circle class="ink" cx="26" cy="26" r="16.25" stroke-width="7.5"/>
+  <rect class="fill-ink" x="22" y="22" width="8" height="8" rx="1.75"/>
+  <line class="ink" x1="38.5" y1="38.5" x2="53.5" y2="53.5" stroke-width="8" stroke-linecap="round"/>
+</svg>
