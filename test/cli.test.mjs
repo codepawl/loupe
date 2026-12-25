@@ -20,6 +20,7 @@ import {
     parseArguments,
     resolveCliOptions,
 } from "../src/index.mjs";
+import { writeLastRunReceipt } from "../src/receipt.mjs";
 
 test("parseArguments applies default options", () => {
     const options = parseArguments(["--url", "http://127.0.0.1:4173"]);
@@ -843,4 +844,66 @@ test("formatGitHubSummary and formatSarifReport emit valid CI annotations and SA
     assert.equal(sarif.runs[0].results[0].ruleId, "loupe/cramped-spacing");
     assert.equal(sarif.runs[0].results[0].locations[0].physicalLocation.artifactLocation.uri, "src/Card.tsx");
     assert.equal(sarif.runs[0].results[0].locations[0].physicalLocation.region.startLine, 42);
+});
+
+test("writeLastRunReceipt atomically records findings, warnings, and batch results", () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "loupe-receipt-"));
+    const receiptPath = path.join(tempDir, "last-run.json");
+    const previousValue = process.env.LOUPE_LAST_RUN_FILE;
+    process.env.LOUPE_LAST_RUN_FILE = receiptPath;
+    try {
+        const writtenPath = writeLastRunReceipt({
+            url: "http://127.0.0.1:5173/",
+            passed: false,
+            totalFindings: 2,
+            totalWarnings: 1,
+            viewports: [
+                {
+                    viewport: "desktop-1280x720",
+                    runtimeErrors: [{ kind: "console-error", message: "boom" }],
+                    base: {
+                        findings: [{ kind: "overlap" }],
+                        warnings: [{ kind: "vertical-align-drift" }],
+                    },
+                    deadControls: ["Retry"],
+                    statesWithNewIssues: [{ state: "Menu", findings: [{ kind: "popover-covers-trigger" }] }],
+                },
+            ],
+        });
+        assert.equal(writtenPath, receiptPath);
+        const single = JSON.parse(fs.readFileSync(receiptPath, "utf8"));
+        assert.equal(single.passed, false);
+        assert.equal(single.totalFindings, 2);
+        assert.equal(single.totalWarnings, 1);
+        assert.deepEqual(
+            single.findingKinds.sort(),
+            ["console-error", "overlap", "popover-covers-trigger"]
+        );
+        assert.deepEqual(single.warningKinds.sort(), ["dead-control", "vertical-align-drift"]);
+        assert.equal(typeof single.finishedAtMs, "number");
+
+        writeLastRunReceipt({
+            passed: true,
+            totalFindings: 0,
+            totalWarnings: 0,
+            targets: [
+                { url: "https://a.example", viewports: [] },
+                { url: "https://b.example", viewports: [] },
+            ],
+        });
+        const batch = JSON.parse(fs.readFileSync(receiptPath, "utf8"));
+        assert.equal(batch.passed, true);
+        assert.equal(batch.totalFindings, 0);
+        assert.equal(batch.totalWarnings, 0);
+        assert.equal(batch.url, "https://a.example, https://b.example");
+        assert.deepEqual(batch.findingKinds, []);
+        assert.deepEqual(batch.warningKinds, []);
+    } finally {
+        if (previousValue === undefined) {
+            delete process.env.LOUPE_LAST_RUN_FILE;
+        } else {
+            process.env.LOUPE_LAST_RUN_FILE = previousValue;
+        }
+        fs.rmSync(tempDir, { recursive: true, force: true });
+    }
 });

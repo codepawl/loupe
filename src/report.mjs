@@ -41,7 +41,7 @@ const FIX_HINTS = Object.freeze({
     "popover-covers-trigger": "Flip or offset the popover/menu so it opens beside or below the trigger instead of covering it.",
     "empty-layout-pane": "Hide empty sidebar/pane containers when they have no content (check conditional rendering truthiness).",
     "main-content-collapsed": "Collapse secondary sidebars first on narrow viewports so main content remains visible.",
-    "vertical-align-drift": "Add align-items: center (or matching line-height/padding) to keep row items vertically centered.",
+    "vertical-align-drift": "Match vertical-align, align-items: center, and line-height, or remove vertical offsets across mixed fonts and icons.",
     "column-action-misaligned": "Place row actions in a fixed-width trailing flex/grid column so buttons align vertically across rows.",
     "hover-geometry-shift": "Avoid changing padding/border width or using unaligned negative margins on :hover.",
     "trigger-position-jump": "Keep trigger container height stable or render expanded details below/outside the button row.",

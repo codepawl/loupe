@@ -535,9 +535,6 @@ export function createInspectContext(evalOptions) {
 
     const metricsState = { coveredHeight: 0, chromeRatio: 0, pillCount: 0 };
 
-    const finalize = () => {
-        const { coveredHeight, chromeRatio, pillCount } = metricsState;
-    const descriptionToElement = new Map();
     const isRuleIgnoredOnElement = (element, kind) => {
         if (!element || typeof element.closest !== "function" || !kind) {
             return false;
@@ -559,6 +556,10 @@ export function createInspectContext(evalOptions) {
         }
         return false;
     };
+
+    const finalize = () => {
+        const { coveredHeight, chromeRatio, pillCount } = metricsState;
+    const descriptionToElement = new Map();
 
     const enrichWithLocation = (entry) => {
         const targetKey = entry.first || entry.element || "";
@@ -666,6 +667,7 @@ export function createInspectContext(evalOptions) {
         readNormalizedLabel,
         describeElement,
         buildCssSelector,
+        isRuleIgnoredOnElement,
         resolveSourceLocation,
         boxOf,
         isFixedOrStickyOverlay,

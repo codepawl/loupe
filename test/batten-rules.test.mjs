@@ -164,6 +164,74 @@ test("vertical-align-drift warns on unaligned flex row and passes centered row",
     });
 });
 
+test("vertical-align-drift catches centered flex row and inline mixed-font baseline drift while ignoring sup/sub/KPI", async () => {
+    const centeredMixedBroken = `<!doctype html>
+    <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <style>
+      body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; }
+      .meta { display: flex; align-items: center; gap: 6px; height: 22px; font-size: 13px; }
+      .meta svg { width: 14px; height: 14px; flex-shrink: 0; }
+      .meta code { font-family: ui-monospace, monospace; font-size: 12px; transform: translateY(3px); }
+    </style></head>
+    <body>
+      <div class="meta">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6"/></svg>
+        <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2" width="12" height="12"/></svg>
+        <span>batten, Codex</span>
+        <code>ChatCut/chatcut-mcp.cmd</code>
+      </div>
+    </body></html>`;
+
+    await withHtml(centeredMixedBroken, async (filePath) => {
+        const result = await runProbe({ file: filePath, viewports: [VIEWPORT_PRESETS.desktop], crawl: false, noScreenshots: true });
+        assert.ok(result.viewports[0].base.warnings.some((item) => item.kind === "vertical-align-drift"), formatSummary(result));
+    });
+
+    const centeredMixedClean = centeredMixedBroken.replace("transform: translateY(3px);", "transform: none;");
+    await withHtml(centeredMixedClean, async (filePath) => {
+        const result = await runProbe({ file: filePath, viewports: [VIEWPORT_PRESETS.desktop], crawl: false, noScreenshots: true, strictWarnings: true });
+        assert.equal(result.passed, true, formatSummary(result));
+    });
+
+    const inlineMixedBroken = `<!doctype html>
+    <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <style>
+      body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; font-size: 13px; }
+      .line code { font-family: ui-monospace, monospace; font-size: 12px; vertical-align: -3px; }
+    </style></head>
+    <body><div class="line"><span>batten, Codex</span> <code>ChatCut/chatcut-mcp.cmd</code></div></body></html>`;
+
+    await withHtml(inlineMixedBroken, async (filePath) => {
+        const result = await runProbe({ file: filePath, viewports: [VIEWPORT_PRESETS.desktop], crawl: false, noScreenshots: true });
+        assert.ok(result.viewports[0].base.warnings.some((item) => item.kind === "vertical-align-drift"), formatSummary(result));
+    });
+
+    const inlineMixedClean = inlineMixedBroken.replace("vertical-align: -3px;", "vertical-align: baseline;");
+    await withHtml(inlineMixedClean, async (filePath) => {
+        const result = await runProbe({ file: filePath, viewports: [VIEWPORT_PRESETS.desktop], crawl: false, noScreenshots: true, strictWarnings: true });
+        assert.equal(result.passed, true, formatSummary(result));
+    });
+
+    const guardsClean = `<!doctype html>
+    <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <style>
+      body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; }
+      .kpi { display: flex; align-items: baseline; gap: 4px; }
+      .kpi .val { font-size: 26px; font-weight: 600; }
+      .kpi .unit { font-size: 12px; color: #52525b; }
+      .formula { font-size: 14px; }
+    </style></head>
+    <body>
+      <div class="kpi"><span class="val">$142</span><span class="unit">/mo</span></div>
+      <p class="formula"><span>x</span><sup>2</sup> + <span>y</span><sub>i</sub></p>
+    </body></html>`;
+
+    await withHtml(guardsClean, async (filePath) => {
+        const result = await runProbe({ file: filePath, viewports: [VIEWPORT_PRESETS.desktop], crawl: false, noScreenshots: true, strictWarnings: true });
+        assert.equal(result.viewports[0].base.warnings.some((item) => item.kind === "vertical-align-drift"), false, formatSummary(result));
+    });
+});
+
 test("column-action-misaligned warns on zig-zagging Edit buttons and passes aligned column", async () => {
     const brokenHtml = `<!doctype html>
     <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">

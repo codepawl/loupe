@@ -89,7 +89,7 @@ Findings return exit code `1`.
 | --- | --- |
 | `sibling-size-mismatch` | Same-row peer text buttons in the same tier differ in height by `3px` or more. |
 | `asymmetric-sibling-alignment` | Full-width peer controls in a column drift by `2px` to `8px` in left, right, or width. |
-| `vertical-align-drift` | Single-line nowrap flex row siblings drift vertically from missing `align-items: center`. |
+| `vertical-align-drift` | Flex rows, inline rows, mixed fonts, or icons drift vertically or miss baseline alignment. |
 | `column-action-misaligned` | Trailing row action buttons misalign horizontally across stacked rows. |
 | `hover-geometry-shift` | Hovering a control changes its padding, border, or bounding box geometry. |
 | `trigger-position-jump` | Expanding a disclosure shifts its own trigger button position. |

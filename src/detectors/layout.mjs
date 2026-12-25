@@ -7,6 +7,8 @@ export function runLayoutDetectors(ctx) {
         isScrolledOutsideScrollContainer,
         readNormalizedLabel,
         describeElement,
+        buildCssSelector,
+        isRuleIgnoredOnElement,
         boxOf,
         isFixedOrStickyOverlay,
         isClearColor,
@@ -1388,28 +1390,140 @@ export function runLayoutDetectors(ctx) {
         highlightBoxes.push({ label: "EMPTY-PANE", ...boxOf(rect) });
     }
 
-    // vertical-align-drift: single-line nowrap flex row whose siblings drift vertically (missing items-center)
+    // vertical-align-drift: Mode A checks unaligned flex nowrap boxes; Mode B checks inline/mixed-font text range & icon baselines
+    const verticalDriftSeen = new Set();
+    const pushVerticalDrift = (container, targetElement, targetRect, message) => {
+        if (alignDriftWarnings >= 3 || verticalDriftSeen.has(container)) {
+            return;
+        }
+        if (isRuleIgnoredOnElement(container, "vertical-align-drift") || isRuleIgnoredOnElement(targetElement, "vertical-align-drift")) {
+            return;
+        }
+        verticalDriftSeen.add(container);
+        alignDriftWarnings += 1;
+        warnings.push({
+            kind: "vertical-align-drift",
+            element: describeElement(targetElement),
+            selector: buildCssSelector(targetElement),
+            box: boxOf(targetRect),
+            message,
+        });
+    };
+
+    const measureSingleLineTextRange = (element) => {
+        if (element.matches("sup, sub, svg, img, input, select, textarea, script, style")) {
+            return null;
+        }
+        const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+        let node = walker.nextNode();
+        while (node) {
+            const textValue = node.nodeValue || "";
+            if (textValue.trim().length > 0) {
+                const parent = node.parentElement;
+                if (parent && !parent.closest('sup, sub, [aria-hidden="true"], [hidden]')) {
+                    const parentStyle = getStyle(parent);
+                    if (
+                        parentStyle.display !== "none" &&
+                        parentStyle.visibility !== "hidden" &&
+                        parentStyle.position !== "absolute" &&
+                        parentStyle.position !== "fixed" &&
+                        parentStyle.verticalAlign !== "super" &&
+                        parentStyle.verticalAlign !== "sub"
+                    ) {
+                        const range = document.createRange();
+                        range.selectNodeContents(node);
+                        const clientRects = range.getClientRects();
+                        if (clientRects.length === 1) {
+                            const rect = clientRects[0];
+                            const fontSize = parseFloat(parentStyle.fontSize) || 14;
+                            if (rect.width >= 4 && rect.height >= 8 && rect.height <= 34 && rect.height <= fontSize * 1.9) {
+                                return {
+                                    kind: "text",
+                                    top: rect.top,
+                                    bottom: rect.bottom,
+                                    midY: rect.top + rect.height / 2,
+                                    left: rect.left,
+                                    right: rect.right,
+                                    height: rect.height,
+                                    fontSize,
+                                    element: parent,
+                                    rect,
+                                };
+                            }
+                        }
+                    }
+                }
+            }
+            node = walker.nextNode();
+        }
+        return null;
+    };
+
     let alignDriftWarnings = 0;
     for (const container of allElements) {
-        if (alignDriftWarnings >= 2) {
+        if (alignDriftWarnings >= 3) {
             break;
         }
+        if (container.matches("pre, code, textarea, script, style, svg")) {
+            continue;
+        }
         const style = getStyle(container);
-        if (
-            (style.display !== "flex" && style.display !== "inline-flex") ||
-            !style.flexDirection.startsWith("row") ||
-            style.flexWrap !== "nowrap"
-        ) {
-            continue;
-        }
-        if (style.alignItems === "center" || style.alignItems === "baseline") {
-            continue;
-        }
         const containerRect = getRect(container);
-        if (containerRect.height < 24 || containerRect.height > 56) {
+        const isFlexRow =
+            (style.display === "flex" || style.display === "inline-flex") &&
+            style.flexDirection.startsWith("row") &&
+            style.flexWrap === "nowrap";
+
+        // Mode A: unaligned flex nowrap row (missing align-items: center/baseline)
+        if (
+            isFlexRow &&
+            style.alignItems !== "center" &&
+            style.alignItems !== "baseline" &&
+            containerRect.height >= 24 &&
+            containerRect.height <= 56
+        ) {
+            const flexChildren = [...container.children].filter((child) => {
+                if (!isVisible(child)) {
+                    return false;
+                }
+                const childStyle = getStyle(child);
+                if (childStyle.position === "absolute" || childStyle.position === "fixed") {
+                    return false;
+                }
+                const childRect = getRect(child);
+                return childRect.height > 2 && childRect.height <= 34;
+            });
+            if (flexChildren.length >= 2 && flexChildren.length <= 5) {
+                const rects = flexChildren.map((child) => getRect(child));
+                const midYs = rects.map((rect) => rect.top + rect.height / 2);
+                const heights = rects.map((rect) => rect.height);
+                const midDrift = Math.max(...midYs) - Math.min(...midYs);
+                const heightDelta = Math.max(...heights) - Math.min(...heights);
+                const hasTopPinnedShortChild = rects.some(
+                    (rect) => rect.top - containerRect.top <= 2 && rect.height <= Math.max(...heights) - 6
+                );
+                if (midDrift >= 5 && (heightDelta >= 6 || hasTopPinnedShortChild)) {
+                    pushVerticalDrift(
+                        container,
+                        container,
+                        containerRect,
+                        `Row items drift ${Math.round(midDrift)}px vertically inside ${describeElement(container)} (align-items: ${style.alignItems})`
+                    );
+                    continue;
+                }
+            }
+        }
+
+        // Mode B: single-line mixed-font text glyph range & inline icon vertical drift
+        const isInlineGrid = style.display === "inline-grid";
+        const isStandardRow = container.matches("div, p, li, a, button, header, span, nav, dt, dd");
+        if (!isFlexRow && !isInlineGrid && !isStandardRow) {
             continue;
         }
-        const children = [...container.children].filter((child) => {
+        if (containerRect.height < 14 || containerRect.height > 56) {
+            continue;
+        }
+        const visibleChildren = [...container.children].filter((child) => {
             if (!isVisible(child)) {
                 return false;
             }
@@ -1417,25 +1531,83 @@ export function runLayoutDetectors(ctx) {
             if (childStyle.position === "absolute" || childStyle.position === "fixed") {
                 return false;
             }
-            const childRect = getRect(child);
-            return childRect.height > 2 && childRect.height <= 34;
+            return childStyle.verticalAlign !== "super" && childStyle.verticalAlign !== "sub";
         });
-        if (children.length < 2 || children.length > 5) {
+        if (visibleChildren.length < 2 || visibleChildren.length > 10) {
             continue;
         }
-        const rects = children.map((child) => getRect(child));
-        const midYs = rects.map((rect) => rect.top + rect.height / 2);
-        const heights = rects.map((rect) => rect.height);
-        const midDrift = Math.max(...midYs) - Math.min(...midYs);
-        const heightDelta = Math.max(...heights) - Math.min(...heights);
-        const hasTopPinnedShortChild = rects.some((rect) => rect.top - containerRect.top <= 2 && rect.height <= Math.max(...heights) - 6);
-        if (midDrift >= 5 && (heightDelta >= 6 || hasTopPinnedShortChild)) {
-            alignDriftWarnings += 1;
-            warnings.push({
-                kind: "vertical-align-drift",
-                element: describeElement(container),
-                message: `Row items drift ${Math.round(midDrift)}px vertically inside ${describeElement(container)} (align-items: ${style.alignItems})`,
-            });
+        const measuredItems = [];
+        for (const child of visibleChildren) {
+            if (child.matches('svg, img, [role="img"]')) {
+                const iconRect = getRect(child);
+                if (iconRect.width >= 10 && iconRect.width <= 24 && iconRect.height >= 10 && iconRect.height <= 24) {
+                    measuredItems.push({
+                        kind: "icon",
+                        top: iconRect.top,
+                        bottom: iconRect.bottom,
+                        midY: iconRect.top + iconRect.height / 2,
+                        left: iconRect.left,
+                        right: iconRect.right,
+                        height: iconRect.height,
+                        element: child,
+                        rect: iconRect,
+                    });
+                    continue;
+                }
+            }
+            const textMetric = measureSingleLineTextRange(child);
+            if (textMetric) {
+                measuredItems.push(textMetric);
+            }
+        }
+        if (measuredItems.length < 2) {
+            continue;
+        }
+        measuredItems.sort((first, second) => first.left - second.left);
+        for (let index = 0; index < measuredItems.length - 1; index += 1) {
+            const first = measuredItems[index];
+            const second = measuredItems[index + 1];
+            const horizontalGap = second.left - first.right;
+            if (horizontalGap < -4 || horizontalGap > 64) {
+                continue;
+            }
+            if (Math.abs(first.midY - second.midY) >= 14) {
+                continue;
+            }
+            if (isRuleIgnoredOnElement(first.element, "vertical-align-drift") || isRuleIgnoredOnElement(second.element, "vertical-align-drift")) {
+                continue;
+            }
+            if (first.kind === "text" && second.kind === "text") {
+                const fontRatio = Math.max(first.fontSize, second.fontSize) / Math.max(1, Math.min(first.fontSize, second.fontSize));
+                if (fontRatio > 1.35) {
+                    continue;
+                }
+                const midDrift = Math.abs(first.midY - second.midY);
+                const topDrift = Math.abs(first.top - second.top);
+                const bottomDrift = Math.abs(first.bottom - second.bottom);
+                if (midDrift >= 2.5 && topDrift >= 1.5 && bottomDrift >= 1.5) {
+                    pushVerticalDrift(
+                        container,
+                        second.element,
+                        second.rect,
+                        `Inline text "${readNormalizedLabel(first.element).slice(0, 24)}" and "${readNormalizedLabel(second.element).slice(0, 24)}" drift ${midDrift.toFixed(1)}px vertically (baseline ${bottomDrift.toFixed(1)}px) inside ${describeElement(container)}`
+                    );
+                    break;
+                }
+            } else if (horizontalGap <= 16) {
+                const iconItem = first.kind === "icon" ? first : second;
+                const textItem = first.kind === "text" ? first : second;
+                const midDrift = Math.abs(iconItem.midY - textItem.midY);
+                if (midDrift >= 3.5) {
+                    pushVerticalDrift(
+                        container,
+                        iconItem.element,
+                        iconItem.rect,
+                        `Icon and text "${readNormalizedLabel(textItem.element).slice(0, 24)}" drift ${midDrift.toFixed(1)}px vertically inside ${describeElement(container)}`
+                    );
+                    break;
+                }
+            }
         }
     }
 

@@ -3,6 +3,7 @@ import path from "node:path";
 import readline from "node:readline";
 import { getDaemonStatus, runViaDaemon, startDaemon, stopDaemon } from "./daemon.mjs";
 import { runProbe } from "./probe.mjs";
+import { writeLastRunReceipt } from "./receipt.mjs";
 import { discoverRoutes } from "./routes.mjs";
 import { formatAgentSummary, formatSummary } from "./report.mjs";
 import { buildVlmHandoff } from "./vlm-handoff.mjs";
@@ -369,6 +370,7 @@ export function createMcpHandler({
             const result = useDaemon
                 ? await runViaDaemonFn(payload, "/probe")
                 : await runProbeFn({ ...payload, onProgress: null });
+            writeLastRunReceipt(result);
             return {
                 content: [{ type: "text", text: renderResult(result, format) }],
                 isError: false,

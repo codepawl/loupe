@@ -600,7 +600,7 @@ const count = Number.isNaN(value) ? 0 : value;</code></pre>
           body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; color: #111114; background: #fff; }
           .card { max-width: 420px; padding: 20px; border: 1px solid #e4e4e7; border-radius: 10px; }
           h2 { font-size: 20px; margin: 0 0 8px; }
-          .meta { display: flex; gap: 12px; font-size: 13px; color: #52525b; }
+          .meta { display: flex; align-items: center; gap: 12px; font-size: 13px; color: #52525b; }
           .tag { padding: 4px 10px; border-radius: 999px; background: #f4f4f5; color: #18181b; }
         </style></head>
         <body>
@@ -1733,6 +1733,21 @@ export const BROKEN_FIXTURES = [
           .sub { font-size: 11px; line-height: 14px; }
         </style></head>
         <body><div class="row"><span class="title">Title</span><span class="sub">Meta</span></div></body></html>`,
+    },
+    {
+        name: "vertical-align-drift-mixed-mono",
+        viewports: ["desktop"],
+        crawl: false,
+        expectedFindings: [],
+        expectedWarnings: ["vertical-align-drift"],
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; }
+          .meta { display: flex; align-items: center; gap: 6px; height: 22px; font-size: 13px; }
+          .meta code { font-family: ui-monospace, monospace; font-size: 12px; transform: translateY(3px); }
+        </style></head>
+        <body><div class="meta"><span>batten, Codex</span><code>ChatCut/chatcut-mcp.cmd</code></div></body></html>`,
     },
     {
         name: "column-action-zigzag",

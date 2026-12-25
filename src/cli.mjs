@@ -6,6 +6,7 @@ import { PROBE_PRESETS, createDefaultOptions, parseViewportToken } from "./const
 import { getDaemonStatus, runViaDaemon, serveDaemon, startDaemon, stopDaemon } from "./daemon.mjs";
 import { runMcpServer } from "./mcp.mjs";
 import { runProbe, runProbeBatch } from "./probe.mjs";
+import { writeLastRunReceipt } from "./receipt.mjs";
 import { discoverRoutes } from "./routes.mjs";
 import { startManagedServer } from "./serve.mjs";
 import { runStorybookProbe } from "./storybook.mjs";
@@ -794,6 +795,7 @@ async function handleStorybookCommand(restArgs) {
     const probeOptions = resolveCliOptions(forwarded, process.cwd());
     const effectiveFormat = probeOptions.asJson ? "json" : probeOptions.format || "text";
     const result = await runStorybookProbe({ target, filter, limit, probeOptions });
+    writeLastRunReceipt(result);
     process.stdout.write(renderBatchResult(result, effectiveFormat));
     process.exitCode = result.passed ? 0 : 1;
 }
@@ -885,6 +887,7 @@ export async function runCli(argv) {
                 process.stderr.write("\r\x1b[2K");
                 wroteProgress = false;
             }
+            writeLastRunReceipt(result);
             process.stdout.write(renderSingleResult(result, effectiveFormat));
             process.exitCode = result.passed ? 0 : 1;
             return;
@@ -896,6 +899,7 @@ export async function runCli(argv) {
             process.stderr.write("\r\x1b[2K");
             wroteProgress = false;
         }
+        writeLastRunReceipt(batchResult);
         process.stdout.write(renderBatchResult(batchResult, effectiveFormat));
         process.exitCode = batchResult.passed ? 0 : 1;
     } catch (error) {

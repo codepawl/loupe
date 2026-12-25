@@ -28,7 +28,7 @@ const CULPRIT_PROPERTIES_BY_KIND = Object.freeze({
     "popover-covers-trigger": ["position", "top", "bottom", "left", "right", "max-height", "transform"],
     "empty-layout-pane": ["width", "min-width", "display", "flex", "grid-template-columns"],
     "main-content-collapsed": ["display", "width", "min-width", "flex"],
-    "vertical-align-drift": ["align-items", "align-self", "line-height", "margin-top", "padding-top"],
+    "vertical-align-drift": ["vertical-align", "align-items", "align-self", "line-height", "margin-top", "padding-top", "transform", "top", "font-family"],
     "column-action-misaligned": ["width", "margin-left", "margin-right", "justify-content", "grid-template-columns"],
     "hover-geometry-shift": ["margin", "margin-left", "margin-right", "padding", "border-width", "width"],
     "prose-block-cramped": ["margin", "margin-top", "margin-bottom"],
