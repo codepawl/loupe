@@ -405,17 +405,46 @@ export function runSpacingDetectors(ctx) {
         }
 
         const hasBorder = hasVisibleBorderEdge(style);
+        const borderTopVisible = borderTop >= 1 && !isClearColor(style.borderTopColor);
+        const borderRightVisible = borderRight >= 1 && !isClearColor(style.borderRightColor);
+        const borderBottomVisible = borderBottom >= 1 && !isClearColor(style.borderBottomColor);
+        const borderLeftVisible = borderLeft >= 1 && !isClearColor(style.borderLeftColor);
+        const hasInsetShadow =
+            style.boxShadow !== "none" && /\binset\b/i.test(style.boxShadow) && /\b1px\b/i.test(style.boxShadow);
+        const ownBgRgb = parseSpacingRgb(style.backgroundColor);
+        const parentBgRgb = nearestOpaqueAncestorBg(container);
+        const hasBgSurface =
+            Boolean(ownBgRgb && ownBgRgb.alpha > 0.15) &&
+            Math.abs(ownBgRgb.red - parentBgRgb.red) +
+                Math.abs(ownBgRgb.green - parentBgRgb.green) +
+                Math.abs(ownBgRgb.blue - parentBgRgb.blue) >
+                12;
+        const topBounded = hasBgSurface || hasInsetShadow || borderTopVisible;
+        const bottomBounded = hasBgSurface || hasInsetShadow || borderBottomVisible;
+        const leftBounded = hasBgSurface || hasInsetShadow || borderLeftVisible;
+        const rightBounded = hasBgSurface || hasInsetShadow || borderRightVisible;
+        const boundedTop = topBounded ? minTop : Infinity;
+        const boundedBottom = bottomBounded ? minBottom : Infinity;
+        const boundedLeft = leftBounded ? minLeft : Infinity;
+        const boundedRight = rightBounded ? minRight : Infinity;
         const radius = parseFloat(style.borderTopLeftRadius) || 0;
-        const minVert = Math.min(minTop, minBottom);
-        const minHoriz = Math.min(minLeft, minRight);
+        const minVert = Math.min(boundedTop, boundedBottom);
+        const minHoriz = Math.min(boundedLeft, boundedRight);
         const textLength = (container.innerText || "").trim().length;
 
         if (rect.height >= 24 && (hasBorder || radius >= 6) && (minVert < 5 || minHoriz < 6)) {
             reportedCrampedContainers.add(container);
+            const parts = [];
+            if (Number.isFinite(minVert)) {
+                parts.push(`top/bottom min ${Math.round(minVert)}px`);
+            }
+            if (Number.isFinite(minHoriz)) {
+                parts.push(`left/right min ${Math.round(minHoriz)}px`);
+            }
             findings.push({
                 kind: "cramped-spacing",
                 element: describeElement(container),
-                message: `Text sits too close to container edge (top/bottom min ${Math.round(minVert)}px, left/right min ${Math.round(minHoriz)}px)`,
+                message: `Text sits too close to container edge (${parts.join(", ")})`,
             });
             highlightBoxes.push({ label: "CRAMPED", ...boxOf(rect) });
         } else if (
@@ -423,13 +452,20 @@ export function runSpacingDetectors(ctx) {
             rect.height >= 120 &&
             textLength >= 40 &&
             hasBorder &&
-            (minLeft < 12 || minTop < 10)
+            (boundedLeft < 12 || boundedTop < 10)
         ) {
             reportedCrampedContainers.add(container);
+            const tightParts = [];
+            if (Number.isFinite(boundedLeft)) {
+                tightParts.push(`left ${Math.round(boundedLeft)}px`);
+            }
+            if (Number.isFinite(boundedTop)) {
+                tightParts.push(`top ${Math.round(boundedTop)}px`);
+            }
             warnings.push({
                 kind: "cramped-spacing",
                 element: describeElement(container),
-                message: `Card/code container padding feels tight (left ${Math.round(minLeft)}px, top ${Math.round(minTop)}px)`,
+                message: `Card/code container padding feels tight (${tightParts.join(", ")})`,
             });
         }
     }

@@ -245,3 +245,69 @@ test("slop-copy catches UI self-narration and buildVlmHandoff includes the 3 ant
     const trustRule = packet.walkthrough.protocol.reportRubric.find((item) => item.dimension === "trust-transparency");
     assert.match(trustRule.prompt, /beside the commit CTA/i);
 });
+
+test("cramped-spacing bounds checks per visible edge while still catching cramped top-bordered sections", async () => {
+    const cleanDividerHtml = `<!doctype html>
+    <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <style>
+      body { margin: 0; padding: 24px 40px; font-family: system-ui, sans-serif; background: #fff; color: #111114; }
+      section { max-width: 960px; border-top: 1px solid #e4e4e7; padding-top: 32px; padding-inline: 0; }
+      h2 { margin: 0 0 12px; font-size: 22px; }
+      p { margin: 0; line-height: 1.6; max-width: 65ch; }
+    </style></head>
+    <body><main><section><h2>Method</h2><p>Open-sided divider sections have no left or right frame edges.</p></section></main></body></html>`;
+
+    await withHtml(cleanDividerHtml, async (filePath) => {
+        const result = await runProbe({ file: filePath, viewports: [VIEWPORT_PRESETS.desktop], crawl: false, noScreenshots: true });
+        assert.equal(result.viewports[0].base.findings.some((item) => item.kind === "cramped-spacing"), false, formatSummary(result));
+    });
+
+    const crampedTopHtml = cleanDividerHtml.replace("padding-top: 32px;", "padding-top: 2px;");
+    await withHtml(crampedTopHtml, async (filePath) => {
+        const result = await runProbe({ file: filePath, viewports: [VIEWPORT_PRESETS.desktop], crawl: false, noScreenshots: true });
+        const finding = result.viewports[0].base.findings.find((item) => item.kind === "cramped-spacing");
+        assert.ok(finding, formatSummary(result));
+        assert.doesNotMatch(finding.message, /Infinity/);
+    });
+});
+
+test("click-intercepted ignores controls scrolled behind sticky chrome when scrollY > 2 while catching static overlays", async () => {
+    const scrolledHtml = `<!doctype html>
+    <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <style>
+      body { margin: 0; font-family: system-ui, sans-serif; }
+      header { position: sticky; top: 0; height: 60px; background: #111; color: #fff; z-index: 30; }
+      .spacer { height: 220px; }
+      button.target { height: 40px; padding: 0 16px; }
+      .tail { height: 1200px; }
+    </style></head>
+    <body>
+      <header>Sticky Header</header>
+      <div class="spacer"></div>
+      <button type="button" class="target">Target</button>
+      <div class="tail"></div>
+      <script>window.scrollTo(0, 220);</script>
+    </body></html>`;
+
+    await withHtml(scrolledHtml, async (filePath) => {
+        const result = await runProbe({ file: filePath, viewports: [VIEWPORT_PRESETS.desktop], crawl: false, noScreenshots: true });
+        assert.equal(result.viewports[0].base.findings.some((item) => item.kind === "click-intercepted"), false, formatSummary(result));
+    });
+
+    const staticCoveredHtml = `<!doctype html>
+    <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <style>
+      body { margin: 0; font-family: system-ui, sans-serif; }
+      header { position: fixed; top: 0; left: 0; right: 0; height: 60px; background: #111; color: #fff; z-index: 30; }
+      button.target { position: relative; top: 10px; left: 20px; height: 40px; padding: 0 16px; }
+    </style></head>
+    <body>
+      <header>Fixed Header</header>
+      <button type="button" class="target">Covered</button>
+    </body></html>`;
+
+    await withHtml(staticCoveredHtml, async (filePath) => {
+        const result = await runProbe({ file: filePath, viewports: [VIEWPORT_PRESETS.desktop], crawl: false, noScreenshots: true });
+        assert.ok(result.viewports[0].base.findings.some((item) => item.kind === "click-intercepted"), formatSummary(result));
+    });
+});

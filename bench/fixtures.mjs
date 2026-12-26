@@ -1129,6 +1129,20 @@ const count = Number.isNaN(value) ? 0 : value;</code></pre>
         <style>body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; background: #fff; color: #111114; }</style></head>
         <body><main><h1>Messages</h1><p>No messages yet</p></main></body></html>`,
     },
+    {
+        name: "section-top-divider-open-sides",
+        viewports: ["desktop"],
+        crawl: false,
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          body { margin: 0; padding: 24px 40px; font-family: system-ui, sans-serif; background: #fff; color: #111114; }
+          section { max-width: 960px; border-top: 1px solid #e4e4e7; padding-top: 32px; padding-inline: 0; }
+          h2 { margin: 0 0 12px; font-size: 22px; }
+          p { margin: 0; line-height: 1.6; max-width: 65ch; }
+        </style></head>
+        <body><main><section><h2>Method</h2><p>Sections separated only by a top hairline rule have no visible left or right borders to feel cramped against.</p></section></main></body></html>`,
+    },
 ];
 
 export const BROKEN_FIXTURES = [

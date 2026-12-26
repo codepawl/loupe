@@ -1139,6 +1139,18 @@ export function runLayoutDetectors(ctx) {
             if (!activeModal && isFullscreenBackdrop(hitNode)) {
                 continue;
             }
+            if (window.scrollY > 2 && !item.isOverlay) {
+                let insideStickyChrome = false;
+                for (let ancestor = hitNode; ancestor && ancestor !== document.body && ancestor !== document.documentElement; ancestor = ancestor.parentElement) {
+                    if (isFixedOrStickyOverlay(ancestor)) {
+                        insideStickyChrome = true;
+                        break;
+                    }
+                }
+                if (insideStickyChrome) {
+                    continue;
+                }
+            }
             const blockerLayer = getFloatingLayer(hitNode);
             if (blockerLayer && blockerLayer !== item.floatingLayer) {
                 continue;
