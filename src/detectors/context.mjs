@@ -27,7 +27,19 @@ export function createInspectContext(evalOptions) {
             return visibilityCache.get(element);
         }
         let visible = false;
-        if (!element.closest('[hidden], [hidden="until-found"], [aria-hidden="true"]')) {
+        let inClosedDetails = false;
+        for (
+            let closedDetails = element.parentElement?.closest("details:not([open])");
+            closedDetails;
+            closedDetails = closedDetails.parentElement?.closest("details:not([open])")
+        ) {
+            const directSummary = closedDetails.querySelector(":scope > summary");
+            if (!(directSummary && (directSummary === element || directSummary.contains(element)))) {
+                inClosedDetails = true;
+                break;
+            }
+        }
+        if (!inClosedDetails && !element.closest('[hidden], [hidden="until-found"], [aria-hidden="true"]')) {
             const style = getStyle(element);
             if (style.display !== "none" && style.visibility !== "hidden" && parseFloat(style.opacity) !== 0) {
                 const box = getRect(element);

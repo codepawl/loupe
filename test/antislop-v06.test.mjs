@@ -311,3 +311,22 @@ test("click-intercepted ignores controls scrolled behind sticky chrome when scro
         assert.ok(result.viewports[0].base.findings.some((item) => item.kind === "click-intercepted"), formatSummary(result));
     });
 });
+
+test("isVisible excludes links inside closed <details> while keeping <summary> visible", async () => {
+    const closedDetailsHtml = `<!doctype html>
+    <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <style>
+      body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; }
+      summary { cursor: pointer; padding: 8px 0; }
+      .cover { position: relative; margin-top: -12px; height: 60px; background: #fff; border: 1px solid #d4d4d8; z-index: 5; }
+    </style></head>
+    <body>
+      <details><summary>Method</summary><p><a href="/data.json">Download results</a></p></details>
+      <div class="cover">Next section table cell</div>
+    </body></html>`;
+
+    await withHtml(closedDetailsHtml, async (filePath) => {
+        const result = await runProbe({ file: filePath, viewports: [VIEWPORT_PRESETS.desktop], crawl: false, noScreenshots: true });
+        assert.equal(result.viewports[0].base.findings.some((item) => item.kind === "click-intercepted"), false, formatSummary(result));
+    });
+});
