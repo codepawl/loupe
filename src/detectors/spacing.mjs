@@ -5,6 +5,9 @@ export function runSpacingDetectors(ctx) {
         isVisible,
         isClearColor,
         describeElement,
+        buildCssSelector,
+        isRuleIgnoredOnElement,
+        getTightTextRect,
         boxOf,
         viewportWidth,
         getFloatingLayer,
@@ -603,6 +606,276 @@ export function runSpacingDetectors(ctx) {
                 kind: "prose-block-cramped",
                 element: describeElement(block),
                 message: `Block ${describeElement(block)} has only ${tightGap}px vertical spacing to text ${side}`,
+            });
+        }
+    }
+
+    // gestalt-proximity-violation: Law of Proximity inversions for form labels (Mode A) and flat-sibling headings (Mode B)
+    let gestaltWarnings = 0;
+    const hasHorizontalOverlap = (firstRect, secondRect, minRatio) => {
+        const overlap = Math.min(firstRect.right, secondRect.right) - Math.max(firstRect.left, secondRect.left);
+        const minWidth = Math.min(firstRect.width, secondRect.width);
+        return minWidth > 0 && overlap / minWidth >= minRatio;
+    };
+    const hasVisibleRegionBoundary = (element) => {
+        if (!element || element.nodeType !== 1) {
+            return false;
+        }
+        const style = getStyle(element);
+        const hasBorderTop = parseFloat(style.borderTopWidth) > 0 && !isClearColor(style.borderTopColor);
+        const hasBorderBottom = parseFloat(style.borderBottomWidth) > 0 && !isClearColor(style.borderBottomColor);
+        const hasFullBorder =
+            hasBorderTop &&
+            hasBorderBottom &&
+            parseFloat(style.borderLeftWidth) > 0 &&
+            parseFloat(style.borderRightWidth) > 0;
+        if (hasFullBorder) {
+            return true;
+        }
+        if (style.boxShadow && style.boxShadow !== "none") {
+            return true;
+        }
+        const parentBg = element.parentElement ? getStyle(element.parentElement).backgroundColor : "";
+        if (!isClearColor(style.backgroundColor) && style.backgroundColor !== parentBg) {
+            return true;
+        }
+        return false;
+    };
+    const getLabelTextBounds = (label, control) => {
+        if (!label.contains(control)) {
+            return getRect(label);
+        }
+        const walker = document.createTreeWalker(label, NodeFilter.SHOW_TEXT);
+        let minTop = Infinity;
+        let maxBottom = -Infinity;
+        let minLeft = Infinity;
+        let maxRight = -Infinity;
+        let node = walker.nextNode();
+        while (node) {
+            if ((node.nodeValue || "").trim().length > 0 && !control.contains(node)) {
+                const parent = node.parentElement;
+                if (parent && isVisible(parent)) {
+                    const range = document.createRange();
+                    range.selectNodeContents(node);
+                    const rect = range.getBoundingClientRect();
+                    if (rect.width > 1 && rect.height > 1) {
+                        minTop = Math.min(minTop, rect.top);
+                        maxBottom = Math.max(maxBottom, rect.bottom);
+                        minLeft = Math.min(minLeft, rect.left);
+                        maxRight = Math.max(maxRight, rect.right);
+                    }
+                }
+            }
+            node = walker.nextNode();
+        }
+        if (minTop < Infinity && maxBottom > minTop) {
+            return {
+                top: minTop,
+                bottom: maxBottom,
+                left: minLeft,
+                right: maxRight,
+                width: maxRight - minLeft,
+                height: maxBottom - minTop,
+            };
+        }
+        return getTightTextRect(label);
+    };
+    const hasDividerBetween = (upperElement, lowerElement, scope) => {
+        if (!scope) {
+            return false;
+        }
+        const upperRect = getRect(upperElement);
+        const lowerRect = getRect(lowerElement);
+        const isFormControl = (element) => element.matches("input, select, textarea, button");
+        const upperBorderBottom =
+            !isFormControl(upperElement) &&
+            parseFloat(getStyle(upperElement).borderBottomWidth) > 0 &&
+            !isClearColor(getStyle(upperElement).borderBottomColor);
+        const lowerBorderTop =
+            !isFormControl(lowerElement) &&
+            parseFloat(getStyle(lowerElement).borderTopWidth) > 0 &&
+            !isClearColor(getStyle(lowerElement).borderTopColor);
+        if (upperBorderBottom || lowerBorderTop) {
+            return true;
+        }
+        const rules = scope.querySelectorAll('hr, [role="separator"]');
+        for (const rule of rules) {
+            if (!isVisible(rule)) {
+                continue;
+            }
+            const rect = getRect(rule);
+            const midY = rect.top + rect.height / 2;
+            if (midY >= upperRect.bottom - 2 && midY <= lowerRect.top + 2) {
+                return true;
+            }
+        }
+        let upperCard = upperElement.parentElement;
+        while (upperCard && upperCard !== scope) {
+            if (hasVisibleRegionBoundary(upperCard) && !upperCard.contains(lowerElement)) {
+                return true;
+            }
+            upperCard = upperCard.parentElement;
+        }
+        let lowerCard = lowerElement.parentElement;
+        while (lowerCard && lowerCard !== scope) {
+            if (hasVisibleRegionBoundary(lowerCard) && !lowerCard.contains(upperElement)) {
+                return true;
+            }
+            lowerCard = lowerCard.parentElement;
+        }
+        return false;
+    };
+
+    const excludedLabelControls = new Set(["hidden", "checkbox", "radio", "submit", "button", "reset"]);
+    for (const label of allElements) {
+        if (gestaltWarnings >= 3) {
+            break;
+        }
+        if (label.tagName !== "LABEL" || !isVisible(label)) {
+            continue;
+        }
+        if (isRuleIgnoredOnElement(label, "gestalt-proximity-violation")) {
+            continue;
+        }
+        const control = label.control;
+        if (!control || !isVisible(control)) {
+            continue;
+        }
+        if (control.tagName === "INPUT" && excludedLabelControls.has(String(control.type || "").toLowerCase())) {
+            continue;
+        }
+        const labelBounds = getLabelTextBounds(label, control);
+        const controlRect = getRect(control);
+        if (labelBounds.bottom > controlRect.top + 2) {
+            continue;
+        }
+        if (!hasHorizontalOverlap(labelBounds, controlRect, 0.5)) {
+            continue;
+        }
+        const scope = label.closest("form, fieldset") || label.parentElement?.parentElement || document.body;
+        const candidateHelpers = scope.querySelectorAll("p, small, span, div");
+        let hasHelperBetween = false;
+        for (const helper of candidateHelpers) {
+            if (helper === label || helper === control || helper.contains(label) || helper.contains(control) || label.contains(helper) || !isVisible(helper)) {
+                continue;
+            }
+            if ((helper.innerText || "").trim().length === 0) {
+                continue;
+            }
+            const helperRect = getRect(helper);
+            const helperMidY = helperRect.top + helperRect.height / 2;
+            if (helperMidY > labelBounds.bottom && helperMidY < controlRect.top && hasHorizontalOverlap(helperRect, controlRect, 0.35)) {
+                hasHelperBetween = true;
+                break;
+            }
+        }
+        if (hasHelperBetween) {
+            continue;
+        }
+        const gapWithin = controlRect.top - labelBounds.bottom;
+        if (gapWithin < 6) {
+            continue;
+        }
+        let nearestPrev = null;
+        let nearestPrevBottom = -Infinity;
+        const prevCandidates = scope.querySelectorAll("input, select, textarea, p, small, label, button");
+        for (const candidate of prevCandidates) {
+            if (
+                candidate === label ||
+                candidate === control ||
+                label.contains(candidate) ||
+                candidate.contains(label) ||
+                !isVisible(candidate)
+            ) {
+                continue;
+            }
+            if (candidate.tagName === "INPUT" && String(candidate.type || "").toLowerCase() === "hidden") {
+                continue;
+            }
+            const rect = getRect(candidate);
+            if (rect.bottom <= labelBounds.top + 2 && labelBounds.top - rect.bottom <= 160 && hasHorizontalOverlap(rect, labelBounds, 0.35)) {
+                if (rect.bottom > nearestPrevBottom) {
+                    nearestPrevBottom = rect.bottom;
+                    nearestPrev = candidate;
+                }
+            }
+        }
+        if (!nearestPrev) {
+            continue;
+        }
+        if (hasDividerBetween(nearestPrev, label, scope)) {
+            continue;
+        }
+        const gapBetween = labelBounds.top - nearestPrevBottom;
+        if (gapBetween >= 0 && gapBetween <= gapWithin) {
+            gestaltWarnings += 1;
+            warnings.push({
+                kind: "gestalt-proximity-violation",
+                element: describeElement(label),
+                selector: buildCssSelector(label),
+                box: boxOf(labelBounds),
+                message: `Label ${describeElement(label)} sits ${Math.round(gapWithin)}px from its control but only ${Math.round(gapBetween)}px from the previous field`,
+            });
+        }
+    }
+
+    for (const heading of allElements) {
+        if (gestaltWarnings >= 3) {
+            break;
+        }
+        if (!heading.matches("h2, h3, h4") || !isVisible(heading)) {
+            continue;
+        }
+        if (!heading.closest("main, article, section") || heading.closest("header, nav, aside, footer, table")) {
+            continue;
+        }
+        if (isRuleIgnoredOnElement(heading, "gestalt-proximity-violation")) {
+            continue;
+        }
+        const parent = heading.parentElement;
+        if (parent) {
+            const parentRect = getRect(parent);
+            if (hasVisibleRegionBoundary(parent) && parentRect.height < 160) {
+                continue;
+            }
+        }
+        const previousSibling = heading.previousElementSibling;
+        const nextSibling = heading.nextElementSibling;
+        if (!previousSibling || !nextSibling || !isVisible(previousSibling) || !isVisible(nextSibling)) {
+            continue;
+        }
+        if (!nextSibling.matches("p, ul, ol, div, pre, table, dl, blockquote, figure")) {
+            continue;
+        }
+        if (!previousSibling.matches("p, ul, ol, pre, table, blockquote, figure, div, section")) {
+            continue;
+        }
+        const prevRect = getRect(previousSibling);
+        const prevTextLength = (previousSibling.innerText || "").trim().length;
+        if (prevRect.height < 36 && prevTextLength < 60) {
+            continue;
+        }
+        const headingRect = getRect(heading);
+        const nextRect = getRect(nextSibling);
+        if (prevRect.bottom > headingRect.top + 2 || headingRect.bottom > nextRect.top + 2) {
+            continue;
+        }
+        if (!hasHorizontalOverlap(prevRect, headingRect, 0.4) || !hasHorizontalOverlap(headingRect, nextRect, 0.4)) {
+            continue;
+        }
+        if (hasVisibleRegionBoundary(previousSibling) || hasVisibleRegionBoundary(nextSibling)) {
+            continue;
+        }
+        const gapAbove = headingRect.top - prevRect.bottom;
+        const gapBelow = nextRect.top - headingRect.bottom;
+        if (gapBelow >= 6 && gapAbove >= 0 && gapAbove <= gapBelow - 4) {
+            gestaltWarnings += 1;
+            warnings.push({
+                kind: "gestalt-proximity-violation",
+                element: describeElement(heading),
+                selector: buildCssSelector(heading),
+                box: boxOf(headingRect),
+                message: `Heading ${describeElement(heading)} sits closer to the preceding block (${Math.round(gapAbove)}px) than its own content (${Math.round(gapBelow)}px)`,
             });
         }
     }

@@ -136,6 +136,16 @@ const VLM_HANDOFF_SCHEMA = {
         tasteBankDir: { type: "string", description: "Optional Taste Bank directory for anchored references." },
         archetype: { type: "string" },
         scope: { type: "string" },
+        mode: {
+            type: "string",
+            enum: ["craft", "walkthrough", "both"],
+            default: "craft",
+            description: "Review mode: visual craft rubric, SCW Study 2 interactive walkthrough protocol, or both.",
+        },
+        userGoal: {
+            type: "string",
+            description: "Concrete first-time-user goal for walkthrough or both mode.",
+        },
     },
 };
 
@@ -356,6 +366,8 @@ export function createMcpHandler({
                 tasteBankDir: args.tasteBankDir ? path.resolve(cwd, String(args.tasteBankDir)) : "",
                 archetype: args.archetype || "",
                 scope: args.scope || "",
+                mode: args.mode || "craft",
+                userGoal: args.userGoal || "",
             });
             return { content: [{ type: "text", text: JSON.stringify(packet, null, 2) }], isError: false };
         }

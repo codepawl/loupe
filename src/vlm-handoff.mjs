@@ -24,10 +24,99 @@ const CRAFT_RUBRIC = Object.freeze([
     },
 ]);
 
-export function buildVlmHandoff(probeResult, { tasteBankDir = "", archetype = "", scope = "" } = {}) {
+const SCW_WALKTHROUGH_PROTOCOL = Object.freeze({
+    executionMode: "interactive-browser-trajectory",
+    references: [
+        "CHI 2026 Synthetic Cognitive Walkthrough Study 2 (arXiv:2512.03568)",
+        "UXBench-Web Coverage-Gated Exploration (arXiv:2606.16262)",
+    ],
+    facilitatorRules: Object.freeze([
+        "Assign one concrete first-time-user goal without naming hidden UI selectors or optimal paths.",
+        "Forbid reading source code during the walkthrough so judgments reflect real user perception.",
+        "Enforce coverage gating: block early finish until every target screen or primary control in the flow is exercised.",
+        "Keep the full multi-step interaction history visible at every step; never judge from a single static screenshot.",
+        "Explicitly report when an action leaves the screen unchanged so the evaluator flags no-op feedback or loops.",
+    ]),
+    evaluatorPerScreenSchema: Object.freeze({
+        currentState: "Plain-language summary of what the user thinks this screen is for.",
+        possibleActions: Object.freeze([
+            Object.freeze({
+                action: "Visible interactive control or navigation path",
+                rationale: "Why a first-time user might consider clicking it",
+                confidence: "low | medium | high",
+            }),
+        ]),
+        nextAction: "Chosen action (or explicit back, scroll, or escape if stuck).",
+        nextActionRationale: "Why this step appears to advance the goal.",
+        confusionRating: "not at all confusing | slightly confusing | very confusing",
+        confusionRationale:
+            "Decoupled from next-action picking: judge whether this screen clearly contributes to the goal, signals the next step, and confirms the prior action.",
+    }),
+    reportRubric: Object.freeze([
+        {
+            dimension: "goal-state-clarity",
+            prompt: "Is the screen purpose and current progress obvious on arrival?",
+            evidenceConfidence: "low | med | high",
+        },
+        {
+            dimension: "navigation-scent",
+            prompt: "Do labels and controls accurately predict where clicks lead before acting?",
+            evidenceConfidence: "low | med | high",
+        },
+        {
+            dimension: "action-feedback",
+            prompt: "Does every action show clear immediate state change, confirmation, or loading feedback?",
+            evidenceConfidence: "low | med | high",
+        },
+        {
+            dimension: "flow-efficiency",
+            prompt: "Can a first-time user complete the goal without redundant steps or distracting dead-ends?",
+            evidenceConfidence: "low | med | high",
+        },
+        {
+            dimension: "error-recovery",
+            prompt: "When validation or empty states occur, can the user understand what happened and recover?",
+            evidenceConfidence: "low | med | high",
+        },
+        {
+            dimension: "trust-transparency",
+            prompt: "Are destructive actions, scope, pricing, or irreversible steps clearly separated and explained?",
+            evidenceConfidence: "low | med | high",
+        },
+        {
+            dimension: "scanability-accessibility",
+            prompt: "Can the user scan hierarchy, key actions, and keyboard/focus flow without visual confusion?",
+            evidenceConfidence: "low | med | high",
+        },
+    ]),
+});
+
+const VALID_MODES = new Set(["craft", "walkthrough", "both"]);
+
+function resolveHandoffMode(rawMode) {
+    const cleaned = String(rawMode || "craft").trim().toLowerCase();
+    return VALID_MODES.has(cleaned) ? cleaned : "craft";
+}
+
+function resolveInteractiveCount(probeResult) {
+    if (!probeResult || !Array.isArray(probeResult.viewports) || probeResult.viewports.length === 0) {
+        return 0;
+    }
+    return probeResult.viewports.reduce(
+        (maxCount, report) => Math.max(maxCount, Number(report?.base?.interactiveCount || 0)),
+        0
+    );
+}
+
+export function buildVlmHandoff(
+    probeResult,
+    { tasteBankDir = "", archetype = "", scope = "", mode = "craft", userGoal = "" } = {}
+) {
+    const resolvedMode = resolveHandoffMode(mode);
     if (!probeResult || !probeResult.passed) {
         return {
             shouldEscalate: false,
+            mode: resolvedMode,
             reason: "Deterministic checks have unresolved findings. Fix all deterministic findings before escalating to VLM review.",
             url: probeResult?.url || "",
             deterministicFindings: probeResult?.totalFindings || 0,
@@ -56,7 +145,7 @@ export function buildVlmHandoff(probeResult, { tasteBankDir = "", archetype = ""
     pushIfPresent("diff-pair", proofFiles.diffPair);
 
     let tasteReferences = [];
-    if (tasteBankDir && fs.existsSync(tasteBankDir)) {
+    if (tasteBankDir && fs.existsSync(tasteBankDir) && resolvedMode !== "walkthrough") {
         try {
             const queried = queryTasteBank({
                 bankDir: tasteBankDir,
@@ -77,16 +166,28 @@ export function buildVlmHandoff(probeResult, { tasteBankDir = "", archetype = ""
         }
     }
 
-    return {
+    const packet = {
         shouldEscalate: true,
-        reason: "Deterministic checks passed with zero unresolved findings. Safe to run calibrated visual craft review.",
+        mode: resolvedMode,
+        reason: "Deterministic checks passed with zero unresolved findings. Safe to run calibrated review.",
         url: probeResult.url || "",
         deterministicFindings: 0,
         deterministicWarnings: probeResult.totalWarnings || 0,
         evidence,
         tasteReferences,
-        rubric: CRAFT_RUBRIC.slice(),
+        rubric: resolvedMode === "walkthrough" ? [] : CRAFT_RUBRIC.slice(),
         guardrail:
-            "Return PASS unless a clear visual craft defect is visible at 1:1 crop scale. Do not re-report contrast, overflow, overlap, or truncation already cleared by deterministic checks.",
+            "Return PASS unless a clear craft or usability defect is verified by evidence. Do not re-report contrast, overflow, overlap, or truncation already cleared by deterministic checks.",
     };
+
+    if (resolvedMode === "walkthrough" || resolvedMode === "both") {
+        packet.walkthrough = {
+            userGoal: String(userGoal || "").trim(),
+            targetUrl: probeResult.url || "",
+            interactiveCount: resolveInteractiveCount(probeResult),
+            protocol: SCW_WALKTHROUGH_PROTOCOL,
+        };
+    }
+
+    return packet;
 }

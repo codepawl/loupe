@@ -441,6 +441,32 @@ test("buildVlmHandoff and MCP vlm_handoff/discover_routes enforce deterministic 
     assert.equal(passed.evidence.length, 2);
     assert.equal(passed.rubric.length, 5);
 
+    const blockedWalkthrough = buildVlmHandoff(
+        { passed: false, totalFindings: 1, totalWarnings: 0, url: "http://127.0.0.1:5173" },
+        { mode: "walkthrough", userGoal: "Invite a teammate" }
+    );
+    assert.equal(blockedWalkthrough.shouldEscalate, false);
+    assert.equal(blockedWalkthrough.walkthrough, undefined);
+
+    const walkthroughOnly = buildVlmHandoff(
+        {
+            passed: true,
+            totalFindings: 0,
+            totalWarnings: 0,
+            url: "http://127.0.0.1:5173",
+            viewports: [{ viewport: "desktop-1280x720", base: { interactiveCount: 14 } }],
+        },
+        { mode: "walkthrough", userGoal: "Invite a teammate" }
+    );
+    assert.equal(walkthroughOnly.shouldEscalate, true);
+    assert.equal(walkthroughOnly.mode, "walkthrough");
+    assert.equal(walkthroughOnly.rubric.length, 0);
+    assert.equal(walkthroughOnly.walkthrough.userGoal, "Invite a teammate");
+    assert.equal(walkthroughOnly.walkthrough.interactiveCount, 14);
+    assert.equal(walkthroughOnly.walkthrough.protocol.executionMode, "interactive-browser-trajectory");
+    assert.equal(walkthroughOnly.walkthrough.protocol.reportRubric.length, 7);
+    assert.match(walkthroughOnly.walkthrough.protocol.evaluatorPerScreenSchema.confusionRating, /slightly confusing/);
+
     const handler = createMcpHandler();
     const listResp = await handler.handleMessage({ jsonrpc: "2.0", id: 1, method: "tools/list" });
     const names = listResp.result.tools.map((tool) => tool.name);
@@ -453,10 +479,17 @@ test("buildVlmHandoff and MCP vlm_handoff/discover_routes enforce deterministic 
         method: "tools/call",
         params: {
             name: "vlm_handoff",
-            arguments: { probeResult: { passed: true, totalFindings: 0, totalWarnings: 0, url: "http://127.0.0.1:5173" } },
+            arguments: {
+                probeResult: { passed: true, totalFindings: 0, totalWarnings: 0, url: "http://127.0.0.1:5173" },
+                mode: "both",
+                userGoal: "Export invoice PDF",
+            },
         },
     });
     assert.equal(callResp.result.isError, false);
     const parsedPacket = JSON.parse(callResp.result.content[0].text);
     assert.equal(parsedPacket.shouldEscalate, true);
+    assert.equal(parsedPacket.mode, "both");
+    assert.equal(parsedPacket.rubric.length, 5);
+    assert.equal(parsedPacket.walkthrough.userGoal, "Export invoice PDF");
 });

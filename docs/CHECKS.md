@@ -94,6 +94,11 @@ Findings return exit code `1`.
 | `hover-geometry-shift` | Hovering a control changes its padding, border, or bounding box geometry. |
 | `trigger-position-jump` | Expanding a disclosure shifts its own trigger button position. |
 | `prose-block-cramped` | Tables, code blocks, or blockquotes lack vertical margin above or below. |
+| `gestalt-proximity-violation` | Form labels or headings sit closer to the preceding block than to their own target. |
+| `non-concentric-radius` | Nested corner-hugging surfaces use pinched radii instead of concentric outer minus inset math. |
+| `orphan-radio-input` | Standalone unnamed radio input or unchecked lone radio that cannot be unselected. |
+| `destructive-cta-adjacent` | Destructive button touches a primary confirm CTA or shares similar styling within `12px`. |
+| `double-leading-icon` | Collapsible button stacks 2 or more leading SVG icons before its text label. |
 | `contrast-check` | Text contrast falls below WCAG AA (`4.5:1` normal, `3.0:1` large) above critical floor. |
 | `apca-contrast` | APCA (`0.0.98G-4g`) perceptual contrast warning on dark-mode body text or thin fonts (`<= 300`). |
 | `chrome-budget` | Multiple persistent bars cover `>= 20%` mobile or `>= 23%` desktop viewport height. |

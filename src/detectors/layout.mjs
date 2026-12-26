@@ -1681,4 +1681,209 @@ export function runLayoutDetectors(ctx) {
             });
         }
     }
+
+    // destructive-cta-adjacent: destructive action crowded next to a primary confirm CTA
+    const destructiveStrictPattern = /\b(?:delete|destroy|erase|wipe|revoke|purge|terminate|close account|cancel subscription|delete account)\b/i;
+    const destructiveRemovePattern = /^remove(?:\s+(?:account|project|workspace|member|key|token|user|team))?$/i;
+    const destructiveBenignExclude = /\b(?:remove filter|remove tag|remove chip|remove item|remove row|clear filter)\b/i;
+    const confirmCtaPattern = /\b(?:save|confirm|submit|publish|deploy|create|apply|checkout|pay|complete|continue)\b/i;
+    const confirmBenignExclude = /\b(?:save for later|save draft|cancel|close|back|dismiss)\b/i;
+    const classifyCtaRole = (element) => {
+        const label = readNormalizedLabel(element);
+        if (!label || label.length > 28) {
+            return "";
+        }
+        if (destructiveBenignExclude.test(label)) {
+            return "";
+        }
+        if (destructiveStrictPattern.test(label) || destructiveRemovePattern.test(label)) {
+            return "destructive";
+        }
+        if (confirmBenignExclude.test(label)) {
+            return "";
+        }
+        if (confirmCtaPattern.test(label)) {
+            return "confirm";
+        }
+        return "";
+    };
+    const rgbDistance = (firstColor, secondColor) => {
+        if (!firstColor || !secondColor) {
+            return 0;
+        }
+        return (
+            Math.abs(firstColor[0] - secondColor[0]) +
+            Math.abs(firstColor[1] - secondColor[1]) +
+            Math.abs(firstColor[2] - secondColor[2])
+        );
+    };
+    const resolveEffectiveButtonSurface = (element) => {
+        const style = getStyle(element);
+        const bg = compositeEffectiveBackground(element);
+        const fg = parseRgba(style.color);
+        return { bg, fg };
+    };
+    let destructiveWarnings = 0;
+    const checkedDestructivePairs = new Set();
+    for (const container of allElements) {
+        if (destructiveWarnings >= 3) {
+            break;
+        }
+        if (!isVisible(container)) {
+            continue;
+        }
+        const style = getStyle(container);
+        const isHorizontalRow =
+            (style.display === "flex" || style.display === "inline-flex") && style.flexDirection.startsWith("row");
+        const isActionContainer =
+            isHorizontalRow || container.matches("footer, dialog, [role='dialog'], [role='alertdialog']");
+        if (!isActionContainer) {
+            continue;
+        }
+        const controls = [...container.children].filter((child) => {
+            if (!isVisible(child)) {
+                return false;
+            }
+            if (!child.matches('button, [role="button"], a.btn, input[type="submit"], input[type="button"]')) {
+                return false;
+            }
+            return Boolean(classifyCtaRole(child));
+        });
+        if (controls.length < 2) {
+            continue;
+        }
+        const items = controls.map((control) => ({
+            element: control,
+            rect: getRect(control),
+            role: classifyCtaRole(control),
+            label: readNormalizedLabel(control),
+        }));
+        items.sort((first, second) => first.rect.left - second.rect.left);
+        for (let index = 0; index < items.length - 1; index += 1) {
+            if (destructiveWarnings >= 3) {
+                break;
+            }
+            const first = items[index];
+            const second = items[index + 1];
+            if (first.role === second.role) {
+                continue;
+            }
+            const firstMidY = first.rect.top + first.rect.height / 2;
+            const secondMidY = second.rect.top + second.rect.height / 2;
+            if (Math.abs(firstMidY - secondMidY) > 6) {
+                continue;
+            }
+            const gap = second.rect.left - first.rect.right;
+            if (gap < 0 || gap > 12) {
+                continue;
+            }
+            if (
+                isRuleIgnoredOnElement(first.element, "destructive-cta-adjacent") ||
+                isRuleIgnoredOnElement(second.element, "destructive-cta-adjacent")
+            ) {
+                continue;
+            }
+            const pairKey = `${buildCssSelector(first.element)}|${buildCssSelector(second.element)}`;
+            if (checkedDestructivePairs.has(pairKey)) {
+                continue;
+            }
+            const firstSurface = resolveEffectiveButtonSurface(first.element);
+            const secondSurface = resolveEffectiveButtonSurface(second.element);
+            const bgDelta = rgbDistance(firstSurface.bg, secondSurface.bg);
+            const fgDelta = rgbDistance(firstSurface.fg, secondSurface.fg);
+            const visuallySimilar = bgDelta <= 36 && fgDelta <= 36;
+            if (gap <= 6 || visuallySimilar) {
+                checkedDestructivePairs.add(pairKey);
+                destructiveWarnings += 1;
+                const destructiveItem = first.role === "destructive" ? first : second;
+                const confirmItem = first.role === "confirm" ? first : second;
+                warnings.push({
+                    kind: "destructive-cta-adjacent",
+                    element: describeElement(destructiveItem.element),
+                    selector: buildCssSelector(destructiveItem.element),
+                    box: boxOf(destructiveItem.rect),
+                    message: `Destructive button "${destructiveItem.label}" sits only ${Math.round(gap)}px from "${confirmItem.label}"${visuallySimilar ? " with similar visual styling" : ""}`,
+                });
+            }
+        }
+    }
+
+    // double-leading-icon: collapsible disclosure buttons stacking 2+ small SVG icons before the first text node
+    let doubleIconWarnings = 0;
+    for (const button of allElements) {
+        if (doubleIconWarnings >= 3) {
+            break;
+        }
+        if (!button.matches('button[aria-expanded], [role="button"][aria-expanded]') || !isVisible(button)) {
+            continue;
+        }
+        if (isRuleIgnoredOnElement(button, "double-leading-icon")) {
+            continue;
+        }
+        const walker = document.createTreeWalker(button, NodeFilter.SHOW_TEXT);
+        let firstTextLeft = null;
+        let textNode = walker.nextNode();
+        while (textNode) {
+            if ((textNode.nodeValue || "").trim().length > 0) {
+                const parent = textNode.parentElement;
+                if (parent && !parent.closest('.sr-only, [aria-hidden="true"], [hidden]')) {
+                    const parentStyle = getStyle(parent);
+                    const isVisuallyHidden =
+                        parentStyle.display === "none" ||
+                        parentStyle.visibility === "hidden" ||
+                        parentStyle.clip === "rect(0px, 0px, 0px, 0px)" ||
+                        parentStyle.clipPath === "inset(50%)";
+                    if (!isVisuallyHidden) {
+                        const range = document.createRange();
+                        range.selectNodeContents(textNode);
+                        const rect = range.getBoundingClientRect();
+                        if (rect.width > 1 && rect.height > 1) {
+                            firstTextLeft = rect.left;
+                            break;
+                        }
+                    }
+                }
+            }
+            textNode = walker.nextNode();
+        }
+        if (firstTextLeft === null) {
+            continue;
+        }
+        const leadingIcons = [];
+        const svgs = button.querySelectorAll("svg");
+        for (const svg of svgs) {
+            if (svg.parentElement && svg.parentElement.closest("svg")) {
+                continue;
+            }
+            const svgStyle = getStyle(svg);
+            if (svgStyle.display === "none" || svgStyle.visibility === "hidden" || parseFloat(svgStyle.opacity) === 0) {
+                continue;
+            }
+            const svgRect = getRect(svg);
+            if (svgRect.width <= 1 || svgRect.height <= 1 || svgRect.width > 22 || svgRect.height > 22) {
+                continue;
+            }
+            if (svgRect.right <= firstTextLeft + 2) {
+                leadingIcons.push(svgRect);
+            }
+        }
+        if (leadingIcons.length < 2) {
+            continue;
+        }
+        leadingIcons.sort((first, second) => first.left - second.left);
+        for (let index = 0; index < leadingIcons.length - 1; index += 1) {
+            const iconGap = leadingIcons[index + 1].left - leadingIcons[index].right;
+            if (iconGap <= 16) {
+                doubleIconWarnings += 1;
+                warnings.push({
+                    kind: "double-leading-icon",
+                    element: describeElement(button),
+                    selector: buildCssSelector(button),
+                    box: boxOf(getRect(button)),
+                    message: `Collapsible control ${describeElement(button)} stacks ${leadingIcons.length} leading icons before its label`,
+                });
+                break;
+            }
+        }
+    }
 }

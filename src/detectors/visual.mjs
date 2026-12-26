@@ -6,6 +6,8 @@ export function runVisualDetectors(ctx) {
         isVisible,
         readNormalizedLabel,
         describeElement,
+        buildCssSelector,
+        isRuleIgnoredOnElement,
         boxOf,
         isClearColor,
         parseRgba,
@@ -840,5 +842,200 @@ export function runVisualDetectors(ctx) {
             element: describeElement(img),
             message: `Image ${describeElement(img)} (${Math.round(rect.width)}x${Math.round(rect.height)}px) lacks width/height attributes or CSS aspect-ratio, risking CLS`,
         });
+    }
+
+    // non-concentric-radius: nested rounded surface/media corners violating R_inner ~= max(0, R_outer - outerInset)
+    const parseUniformCornerRadius = (rawValue) => {
+        const cleaned = String(rawValue || "").trim();
+        if (!cleaned) {
+            return 0;
+        }
+        if (cleaned.includes(" ")) {
+            const parts = cleaned.split(/\s+/);
+            const first = parseFloat(parts[0]);
+            const second = parseFloat(parts[1]);
+            if (!Number.isFinite(first) || !Number.isFinite(second) || Math.abs(first - second) > 0.5) {
+                return null;
+            }
+            return first;
+        }
+        if (cleaned.endsWith("%")) {
+            return null;
+        }
+        const value = parseFloat(cleaned);
+        return Number.isFinite(value) ? value : 0;
+    };
+    const isPillOrCircleCorner = (radius, rect) => radius >= Math.min(rect.width, rect.height) / 2 - 1;
+    const hasVisibleOuterSurface = (element, style) => {
+        const borderTop = parseFloat(style.borderTopWidth) > 0 && !isClearColor(style.borderTopColor);
+        const borderRight = parseFloat(style.borderRightWidth) > 0 && !isClearColor(style.borderRightColor);
+        const borderBottom = parseFloat(style.borderBottomWidth) > 0 && !isClearColor(style.borderBottomColor);
+        const borderLeft = parseFloat(style.borderLeftWidth) > 0 && !isClearColor(style.borderLeftColor);
+        if (borderTop || borderRight || borderBottom || borderLeft) {
+            return true;
+        }
+        if (style.boxShadow && style.boxShadow !== "none") {
+            return true;
+        }
+        const parentBg = element.parentElement ? getStyle(element.parentElement).backgroundColor : "";
+        return !isClearColor(style.backgroundColor) && style.backgroundColor !== parentBg;
+    };
+    const cornerSpecs = [
+        { name: "top-left", prop: "borderTopLeftRadius", dx: (parentBox, childBox) => childBox.left - parentBox.left, dy: (parentBox, childBox) => childBox.top - parentBox.top },
+        { name: "top-right", prop: "borderTopRightRadius", dx: (parentBox, childBox) => parentBox.right - childBox.right, dy: (parentBox, childBox) => childBox.top - parentBox.top },
+        { name: "bottom-right", prop: "borderBottomRightRadius", dx: (parentBox, childBox) => parentBox.right - childBox.right, dy: (parentBox, childBox) => parentBox.bottom - childBox.bottom },
+        { name: "bottom-left", prop: "borderBottomLeftRadius", dx: (parentBox, childBox) => childBox.left - parentBox.left, dy: (parentBox, childBox) => parentBox.bottom - childBox.bottom },
+    ];
+    let concentricWarnings = 0;
+    const checkedConcentricPairs = new Set();
+    for (const parent of allElements) {
+        if (concentricWarnings >= 3) {
+            break;
+        }
+        if (!parent.matches("section, article, div, aside, figure, dialog, li") || !isVisible(parent)) {
+            continue;
+        }
+        if (isRuleIgnoredOnElement(parent, "non-concentric-radius")) {
+            continue;
+        }
+        const parentRect = getRect(parent);
+        if (parentRect.width < 120 || parentRect.height < 64) {
+            continue;
+        }
+        const parentStyle = getStyle(parent);
+        if (!hasVisibleOuterSurface(parent, parentStyle)) {
+            continue;
+        }
+        const outerRadii = cornerSpecs.map((spec) => parseUniformCornerRadius(parentStyle[spec.prop]));
+        if (!outerRadii.some((value) => value !== null && value >= 10 && !isPillOrCircleCorner(value, parentRect))) {
+            continue;
+        }
+        const childCandidates = [];
+        for (const child of parent.children) {
+            childCandidates.push(child);
+            if (!child.matches("button, a, input, select, textarea, [role='button'], [role='tab']") && child.children.length <= 3) {
+                for (const grandchild of child.children) {
+                    childCandidates.push(grandchild);
+                }
+            }
+        }
+        for (const child of childCandidates) {
+            if (concentricWarnings >= 3) {
+                break;
+            }
+            if (!child.matches("div, section, article, figure, img, picture, video, canvas, pre")) {
+                continue;
+            }
+            if (child.matches("button, a, input, select, textarea, [role='button'], [role='tab']") || !isVisible(child)) {
+                continue;
+            }
+            if (isRuleIgnoredOnElement(child, "non-concentric-radius")) {
+                continue;
+            }
+            const childRect = getRect(child);
+            if (childRect.width < 80 || childRect.height < 48 || childRect.width / parentRect.width < 0.65) {
+                continue;
+            }
+            const childStyle = getStyle(child);
+            const childHasSurface =
+                hasVisibleOuterSurface(child, childStyle) ||
+                child.matches("img, picture, video, canvas, pre");
+            if (!childHasSurface) {
+                continue;
+            }
+            const pairKey = `${describeElement(parent)}->${describeElement(child)}`;
+            if (checkedConcentricPairs.has(pairKey)) {
+                continue;
+            }
+            for (let index = 0; index < cornerSpecs.length; index += 1) {
+                const spec = cornerSpecs[index];
+                const outerRadius = outerRadii[index];
+                if (outerRadius === null || outerRadius < 10 || isPillOrCircleCorner(outerRadius, parentRect)) {
+                    continue;
+                }
+                const innerRadius = parseUniformCornerRadius(childStyle[spec.prop]);
+                if (innerRadius === null || innerRadius < 6 || isPillOrCircleCorner(innerRadius, childRect)) {
+                    continue;
+                }
+                const dx = spec.dx(parentRect, childRect);
+                const dy = spec.dy(parentRect, childRect);
+                if (dx < 4 || dx > 16 || dy < 4 || dy > 16 || Math.abs(dx - dy) > 6) {
+                    continue;
+                }
+                const outerInset = (dx + dy) / 2;
+                if (outerInset >= outerRadius) {
+                    continue;
+                }
+                const expectedRadius = Math.max(0, outerRadius - outerInset);
+                const isPinched =
+                    innerRadius >= outerRadius ||
+                    (innerRadius >= outerRadius - 2 && innerRadius - expectedRadius >= 5 && outerInset <= 12);
+                if (isPinched) {
+                    checkedConcentricPairs.add(pairKey);
+                    concentricWarnings += 1;
+                    warnings.push({
+                        kind: "non-concentric-radius",
+                        element: describeElement(child),
+                        selector: buildCssSelector(child),
+                        box: boxOf(childRect),
+                        message: `Inner ${spec.name} radius ${Math.round(innerRadius)}px inside ${Math.round(outerRadius)}px frame with ${Math.round(outerInset)}px inset breaks concentricity; use ~${Math.round(expectedRadius)}px`,
+                    });
+                    break;
+                }
+            }
+        }
+    }
+
+    // orphan-radio-input: standalone unnamed radio or unchecked lone radio in its form/document group
+    const radioCountsByScope = new WeakMap();
+    const allRadios = document.querySelectorAll('input[type="radio"]');
+    for (const radio of allRadios) {
+        const scope = radio.form || document;
+        const radioName = String(radio.name || "").trim();
+        if (!radioName) {
+            continue;
+        }
+        let map = radioCountsByScope.get(scope);
+        if (!map) {
+            map = new Map();
+            radioCountsByScope.set(scope, map);
+        }
+        map.set(radioName, (map.get(radioName) || 0) + 1);
+    }
+    let orphanRadioWarnings = 0;
+    for (const element of allElements) {
+        if (orphanRadioWarnings >= 3) {
+            break;
+        }
+        if (element.tagName !== "INPUT" || String(element.type || "").toLowerCase() !== "radio" || !isVisible(element)) {
+            continue;
+        }
+        if (isRuleIgnoredOnElement(element, "orphan-radio-input")) {
+            continue;
+        }
+        const radioName = String(element.name || "").trim();
+        if (!radioName) {
+            orphanRadioWarnings += 1;
+            warnings.push({
+                kind: "orphan-radio-input",
+                element: describeElement(element),
+                selector: buildCssSelector(element),
+                box: boxOf(getRect(element)),
+                message: `Standalone unnamed radio input ${describeElement(element)} cannot belong to a mutual-exclusion group`,
+            });
+            continue;
+        }
+        const scope = element.form || document;
+        const groupCount = radioCountsByScope.get(scope)?.get(radioName) || 0;
+        if (groupCount === 1 && !element.checked) {
+            orphanRadioWarnings += 1;
+            warnings.push({
+                kind: "orphan-radio-input",
+                element: describeElement(element),
+                selector: buildCssSelector(element),
+                box: boxOf(getRect(element)),
+                message: `Lone unchecked radio "${radioName}" cannot be unchecked once selected; use a checkbox or add sibling options`,
+            });
+        }
     }
 }

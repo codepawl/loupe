@@ -882,6 +882,117 @@ const count = Number.isNaN(value) ? 0 : value;</code></pre>
         </style></head>
         <body><aside><h2>Sidebar</h2></aside><main><h1>Workspace</h1><p>Main pane stays visible at every width.</p></main></body></html>`,
     },
+    {
+        name: "wrapped-label-with-hint",
+        viewports: ["desktop"],
+        crawl: false,
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; background: #fff; color: #111114; }
+          form { max-width: 320px; }
+          label.wrapped { display: block; margin-bottom: 18px; }
+          label.wrapped span { display: block; margin-bottom: 4px; }
+          input { display: block; width: 100%; height: 36px; box-sizing: border-box; }
+          .hint { margin: 2px 0 6px; font-size: 12px; color: #52525b; }
+        </style></head>
+        <body><form>
+          <label class="wrapped"><span>Email</span><input type="email" aria-label="Email"></label>
+          <label for="token">API Token</label>
+          <p class="hint">Stored locally.</p>
+          <input id="token" type="text">
+        </form></body></html>`,
+    },
+    {
+        name: "article-date-kicker-heading",
+        viewports: ["desktop"],
+        crawl: false,
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; background: #fff; color: #111114; }
+          article { max-width: 560px; }
+          .kicker { margin: 0 0 4px; font-size: 12px; color: #52525b; }
+          h2 { margin: 0 0 12px; font-size: 20px; }
+          p { margin: 0; line-height: 1.5; }
+        </style></head>
+        <body><article><p class="kicker">Dec 2026</p><h2>Release notes</h2><p>Body paragraph beneath a short date kicker.</p></article></body></html>`,
+    },
+    {
+        name: "split-corner-media-card",
+        viewports: ["desktop"],
+        crawl: false,
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; background: #fff; }
+          .card { width: 320px; padding: 8px; border: 1px solid #d4d4d8; border-radius: 16px; background: #fff; }
+          .media { width: 100%; height: 120px; border-radius: 7px 7px 0 0; background: #e4e4e7; }
+        </style></head>
+        <body><div class="card"><div class="media"></div></div></body></html>`,
+    },
+    {
+        name: "tailwind-rounded-xl-inner-lg",
+        viewports: ["desktop"],
+        crawl: false,
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; background: #fff; }
+          .card { width: 320px; padding: 12px; border: 1px solid #d4d4d8; border-radius: 12px; background: #fff; }
+          .inner { width: 100%; height: 120px; border-radius: 8px; background: #f4f4f5; }
+        </style></head>
+        <body><div class="card"><div class="inner"></div></div></body></html>`,
+    },
+    {
+        name: "prechecked-single-address-radio",
+        viewports: ["desktop"],
+        crawl: false,
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; background: #fff; color: #111114; } input[type="radio"] { width: 20px; height: 20px; vertical-align: middle; }</style></head>
+        <body><form><label><input type="radio" name="address" checked> Primary saved address</label></form></body></html>`,
+    },
+    {
+        name: "cancel-delete-dialog-footer",
+        viewports: ["desktop"],
+        crawl: false,
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; background: #fff; }
+          .footer { display: flex; gap: 8px; }
+          button { height: 34px; padding: 0 14px; border-radius: 8px; border: 1px solid #d4d4d8; background: #fff; color: #111114; }
+          .danger { background: #dc2626; color: #fff; border-color: #dc2626; }
+        </style></head>
+        <body><div class="footer"><button type="button">Cancel</button><button type="button" class="danger">Delete</button></div></body></html>`,
+    },
+    {
+        name: "save-for-later-remove-row",
+        viewports: ["desktop"],
+        crawl: false,
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; background: #fff; }
+          .row { display: flex; gap: 8px; }
+          button { height: 34px; padding: 0 14px; border-radius: 8px; border: 1px solid #d4d4d8; background: #fff; color: #111114; }
+        </style></head>
+        <body><div class="row"><button type="button">Save for later</button><button type="button">Remove</button></div></body></html>`,
+    },
+    {
+        name: "trailing-chevron-accordion",
+        viewports: ["desktop"],
+        crawl: false,
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; background: #fff; }
+          button { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; }
+          svg { width: 14px; height: 14px; }
+        </style></head>
+        <body><button type="button" aria-expanded="false"><svg viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10"/></svg><span>Details</span><svg viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg></button></body></html>`,
+    },
 ];
 
 export const BROKEN_FIXTURES = [
@@ -1804,5 +1915,77 @@ export const BROKEN_FIXTURES = [
           th, td { border: 1px solid #d4d4d8; padding: 8px; }
         </style></head>
         <body><main><p>Above</p><table><thead><tr><th>A</th><th>B</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table><p>Below</p></main></body></html>`,
+    },
+    {
+        name: "gestalt-label-inverted",
+        viewports: ["desktop"],
+        crawl: false,
+        expectedFindings: [],
+        expectedWarnings: ["gestalt-proximity-violation"],
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; }
+          form { max-width: 320px; }
+          label, input { display: block; width: 100%; box-sizing: border-box; }
+          input { height: 36px; margin-bottom: 4px; }
+          label.bad { margin-top: 2px; margin-bottom: 16px; }
+        </style></head>
+        <body><form><label for="a">First</label><input id="a" type="text"><label class="bad" for="b">Last</label><input id="b" type="text"></form></body></html>`,
+    },
+    {
+        name: "non-concentric-nested-card",
+        viewports: ["desktop"],
+        crawl: false,
+        expectedFindings: [],
+        expectedWarnings: ["non-concentric-radius"],
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; background: #fff; }
+          .outer { width: 320px; padding: 8px; border: 1px solid #d4d4d8; border-radius: 16px; background: #fff; }
+          .inner { width: 100%; height: 120px; border-radius: 16px; background: #f4f4f5; }
+        </style></head>
+        <body><div class="outer"><div class="inner"></div></div></body></html>`,
+    },
+    {
+        name: "orphan-radio-standalone",
+        viewports: ["desktop"],
+        crawl: false,
+        expectedFindings: [],
+        expectedWarnings: ["orphan-radio-input"],
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+        <body><form><label><input type="radio" name="solo"> Only option</label></form></body></html>`,
+    },
+    {
+        name: "destructive-save-delete-touching",
+        viewports: ["desktop"],
+        crawl: false,
+        expectedFindings: [],
+        expectedWarnings: ["destructive-cta-adjacent"],
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; background: #fff; }
+          .actions { display: flex; gap: 6px; }
+          button { height: 34px; padding: 0 14px; border: 1px solid #d4d4d8; background: #fff; color: #111114; border-radius: 8px; }
+        </style></head>
+        <body><div class="actions"><button type="button">Save</button><button type="button">Delete</button></div></body></html>`,
+    },
+    {
+        name: "double-leading-icon-tree",
+        viewports: ["desktop"],
+        crawl: false,
+        expectedFindings: [],
+        expectedWarnings: ["double-leading-icon"],
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; background: #fff; }
+          button { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; }
+          svg { width: 14px; height: 14px; }
+        </style></head>
+        <body><button type="button" aria-expanded="false"><svg viewBox="0 0 16 16"><path d="M6 4l4 4-4 4"/></svg><svg viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10"/></svg><span>Project</span></button></body></html>`,
     },
 ];

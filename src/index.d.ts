@@ -61,6 +61,7 @@ export interface ProbeOptions {
     projectDir?: string;
     pixelContrast?: boolean;
     vlmHandoff?: boolean;
+    tasteBankDir?: string;
     ignoreRules?: string[];
     ignoreUrls?: string[];
     format?: OutputFormat;
@@ -331,8 +332,41 @@ export interface TasteBankSummary {
     entries: TasteEntry[];
 }
 
+export type VlmHandoffMode = "craft" | "walkthrough" | "both";
+
+export interface ScwWalkthroughProtocol {
+    readonly executionMode: "interactive-browser-trajectory";
+    readonly references: readonly string[];
+    readonly facilitatorRules: readonly string[];
+    readonly evaluatorPerScreenSchema: Readonly<{
+        currentState: string;
+        possibleActions: readonly Readonly<{
+            action: string;
+            rationale: string;
+            confidence: string;
+        }>[];
+        nextAction: string;
+        nextActionRationale: string;
+        confusionRating: string;
+        confusionRationale: string;
+    }>;
+    readonly reportRubric: readonly Readonly<{
+        dimension: string;
+        prompt: string;
+        evidenceConfidence: string;
+    }>[];
+}
+
+export interface ScwWalkthroughPacket {
+    userGoal: string;
+    targetUrl: string;
+    interactiveCount: number;
+    protocol: ScwWalkthroughProtocol;
+}
+
 export interface VlmHandoffPacket {
     shouldEscalate: boolean;
+    mode?: VlmHandoffMode;
     reason: string;
     url: string;
     deterministicFindings: number;
@@ -348,6 +382,7 @@ export interface VlmHandoffPacket {
     }>;
     rubric: Array<{ dimension: string; prompt: string }>;
     guardrail: string;
+    walkthrough?: ScwWalkthroughPacket;
 }
 
 export interface ProbeResult {
@@ -537,7 +572,13 @@ export function runStorybookProbe(options: {
 }): Promise<BatchProbeResult & { stories: Array<{ id: string; title: string; name: string; url: string }> }>;
 export function buildVlmHandoff(
     probeResult: ProbeResult,
-    options?: { tasteBankDir?: string; archetype?: string; scope?: string }
+    options?: {
+        tasteBankDir?: string;
+        archetype?: string;
+        scope?: string;
+        mode?: VlmHandoffMode;
+        userGoal?: string;
+    }
 ): VlmHandoffPacket;
 export function checkHoverGeometryShift(
     page: unknown,
