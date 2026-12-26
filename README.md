@@ -94,28 +94,28 @@ Use `withLoupe` from `@codepawlhq/loupe/playwright` inside Playwright Test to ca
 
 ## Benchmarks
 
-Measured on release `v0.4.0` (`1703885`). Full tables, live site audits, and reproduction steps live in [BENCHMARKS.md](BENCHMARKS.md).
+Measured on release `v0.5.0` (`7d15aec`). Full tables, live site audits, and reproduction steps live in [BENCHMARKS.md](BENCHMARKS.md).
 
 | Suite | Result | Latency |
 | --- | --- | --- |
-| `loupe-bench` (`41` clean + `48` broken) | `100.0%` precision (`0.0%` FP), `67 / 67` (`100.0%`) recall, `0` clean warnings | `p50 248ms`, `p95 483ms` |
-| Live CodePawl sites (`3` targets, `5` viewports each) | `PASS` (`0` findings, `0` warnings) | `16.8s` total |
+| `loupe-bench` (`49` clean + `54` broken) | `100.0%` precision (`0.0%` FP), `73 / 73` (`100.0%`) recall, `0` clean warnings | `p50 248ms`, `p95 501ms` |
+| Live CodePawl sites (`3` targets, `5` viewports each) | `PASS` (`0` findings, `0` warnings) | `18.0s` total |
 
 ## Features
 
 ### Layout, visual, and spacing checks
 
 - Detects overlaps, `surface-overlap`, `text-occluded`, `text-collision`, `viewport-clip`, `horizontal-overflow`, and `grid-blowout`.
-- Catches `backdrop-gap`, `cramped-spacing`, `prose-block-cramped`, `empty-layout-pane`, `main-content-collapsed`, `vertical-align-drift`, and `column-action-misaligned`.
+- Catches `backdrop-gap`, `cramped-spacing`, `prose-block-cramped`, `gestalt-proximity-violation`, `non-concentric-radius`, `empty-layout-pane`, and `vertical-align-drift`.
 - Runs WCAG `contrast-check`, APCA checks, and dual-capture `pixel-contrast` over images, gradients, video, canvas, and blur.
 - Checks `transformed-fixed-trap`, `stacking-context-clip`, `unsized-media`, `distorted-image`, `broken-image`, `webfont-failure`, and `dark-mode-native-control-mismatch`.
 
 ### Interactions, CDP audits, and AI loops
 
-- Crawls safe controls to detect `dead-control`, `undismissible-popover`, `popover-covers-trigger`, `trigger-position-jump`, `disclosure-sibling-shift`, and `hover-geometry-shift`.
-- Audits `focus-trap`, `focus-obscured`, `focus-visible`, `click-intercepted`, `broken-anchor-link`, and optional `axe-core` (`--a11y`).
+- Crawls safe controls for `dead-control`, `popover-covers-trigger`, `trigger-position-jump`, `hover-geometry-shift`, and `orphan-radio-input`.
+- Audits `focus-trap`, `focus-obscured`, `click-intercepted`, `destructive-cta-adjacent`, `double-leading-icon`, and optional `axe-core` (`--a11y`).
 - Reports CDP `quirks-mode`, `mixed-content`, `csp-violation`, `cors-error`, `webfont-fallback`, `hydration-mismatch`, and `layout-shift`.
-- Emits lazy CDP CSS rule blame, component `file:line` traces, `-crop.png` defect crops, and optional `--vlm-handoff` packets.
+- Emits CDP CSS blame, `file:line` traces, `-crop.png` crops, run receipts, and `craft` or `walkthrough` handoff packets.
 
 ### Workflows and integrations
 
@@ -127,8 +127,8 @@ Measured on release `v0.4.0` (`1703885`). Full tables, live site audits, and rep
 
 | Platform | Verified scope |
 | --- | --- |
-| Windows 11 x64 | Node `20+`, `89 / 89` tests, `tsc --noEmit` clean |
-| macOS | Node `20+`, `89 / 89` tests, `tsc --noEmit` clean |
+| Windows 11 x64 | Node `20+`, `96 / 96` tests, `tsc --noEmit` clean |
+| macOS | Node `20+`, `96 / 96` tests, `tsc --noEmit` clean |
 | Linux x64 (CI) | Node `20+`, GitHub Actions CI and npm trusted publish |
 
 Run these commands from a local clone to verify types, tests, and benchmarks:
@@ -140,7 +140,7 @@ pnpm test
 pnpm run bench
 ```
 
-See [docs/CHECKS.md](docs/CHECKS.md) for the complete rule list and `data-loupe-ignore` inline suppression.
+See [docs/CHECKS.md](docs/CHECKS.md) for rules and inline suppression, and [CHANGELOG.md](CHANGELOG.md) for release notes.
 
 <!-- CODEPAWL-SPONSORS:START -->
 ## Sponsors
