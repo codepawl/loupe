@@ -683,6 +683,7 @@ export function createInspectContext(evalOptions) {
         countTextLines,
         compositeEffectiveBackground,
         activeModal,
+        activeModals,
         allElements,
         interactive,
         interactiveBoxes,

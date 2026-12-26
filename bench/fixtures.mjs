@@ -993,6 +993,142 @@ const count = Number.isNaN(value) ? 0 : value;</code></pre>
         </style></head>
         <body><button type="button" aria-expanded="false"><svg viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10"/></svg><span>Details</span><svg viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg></button></body></html>`,
     },
+    {
+        name: "exception-only-status-badge",
+        viewports: ["desktop"],
+        crawl: false,
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; background: #fff; color: #111114; }
+          ul { list-style: none; padding: 0; margin: 0; max-width: 560px; }
+          li { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; border-bottom: 1px solid #e4e4e7; }
+          .meta { color: #52525b; font-size: 13px; }
+          .alert { background: #fee2e2; color: #991b1b; padding: 2px 10px; border-radius: 999px; font-size: 12px; }
+        </style></head>
+        <body><ul>
+          <li><span>Rotterdam to Oslo</span><span class="meta">Delivered Dec 18</span></li>
+          <li><span>Porto to Dublin</span><span class="meta">Arrives Dec 23</span></li>
+          <li><span>Hamburg to Gdansk</span><span class="meta">Arrives Dec 24</span></li>
+          <li><span>Antwerp to Bergen</span><span class="alert">Delayed</span></li>
+          <li><span>Malmo to Tallinn</span><span class="meta">Arrives Dec 27</span></li>
+          <li><span>Lisbon to Cork</span><span class="meta">Delivered Dec 17</span></li>
+        </ul></body></html>`,
+    },
+    {
+        name: "clean-blockquote-left-border",
+        viewports: ["desktop"],
+        crawl: false,
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; background: #fff; color: #111114; }
+          .quotes { max-width: 480px; display: grid; gap: 12px; }
+          blockquote { margin: 0; padding: 8px 16px; border-left: 4px solid #d4d4d8; color: #3f3f46; }
+          nav { display: flex; flex-direction: column; width: 220px; margin-top: 20px; gap: 6px; }
+          nav a { padding: 8px 12px; border-left: 3px solid #2563eb; color: #111114; text-decoration: none; }
+        </style></head>
+        <body>
+          <div class="quotes">
+            <blockquote>First quoted line with neutral structural border.</blockquote>
+            <blockquote>Second quoted line with neutral structural border.</blockquote>
+            <blockquote>Third quoted line with neutral structural border.</blockquote>
+          </div>
+          <nav aria-label="Section">
+            <a href="/overview" aria-current="page">Overview</a>
+            <a href="/details">Details</a>
+          </nav>
+        </body></html>`,
+    },
+    {
+        name: "single-modal-double-wrapper",
+        viewports: ["desktop"],
+        crawl: false,
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; background: #f4f4f5; color: #111114; }
+          dialog { padding: 0; border: 1px solid #d4d4d8; border-radius: 12px; width: 420px; background: #fff; }
+          .inner { padding: 20px; }
+          h2 { margin: 0 0 12px; font-size: 18px; }
+          label { display: block; margin-bottom: 6px; font-size: 13px; }
+          input { width: 100%; height: 36px; box-sizing: border-box; padding: 0 10px; border: 1px solid #d4d4d8; border-radius: 8px; }
+        </style></head>
+        <body>
+          <dialog open><div role="dialog" aria-modal="true" aria-label="New event" class="inner">
+            <h2>New event</h2>
+            <label for="guest-input">Guests</label>
+            <input id="guest-input" type="text" placeholder="Search guests">
+          </div></dialog>
+        </body></html>`,
+    },
+    {
+        name: "full-row-stretched-link-and-actions",
+        viewports: ["desktop"],
+        crawl: false,
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; background: #fff; color: #111114; }
+          ul { list-style: none; padding: 0; margin: 0 0 24px; max-width: 520px; }
+          li.patient { position: relative; display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; border-bottom: 1px solid #e4e4e7; }
+          li.patient a { color: #18181b; text-decoration: none; }
+          li.patient a::after { content: ""; position: absolute; inset: 0; }
+          li.setting { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; border-bottom: 1px solid #e4e4e7; }
+          li.setting button { height: 32px; padding: 0 12px; border: 1px solid #d4d4d8; border-radius: 6px; background: #fff; color: #111114; }
+        </style></head>
+        <body>
+          <ul>
+            <li class="patient"><span>Amara Osei</span><a href="/patients/1">View</a></li>
+            <li class="patient"><span>Felix Brandt</span><a href="/patients/2">View</a></li>
+            <li class="patient"><span>Rosa Delgado</span><a href="/patients/3">View</a></li>
+            <li class="patient"><span>Wen Li</span><a href="/patients/4">View</a></li>
+          </ul>
+          <ul>
+            <li class="setting"><span>Storage</span><button type="button">Add storage</button></li>
+            <li class="setting"><span>Backups</span><button type="button">Back up now</button></li>
+            <li class="setting"><span>Deleted files</span><button type="button">Delete forever</button></li>
+          </ul>
+        </body></html>`,
+    },
+    {
+        name: "single-shape-matched-skeleton",
+        viewports: ["desktop"],
+        crawl: false,
+        waitMilliseconds: 350,
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; background: #fff; color: #111114; }
+          main { max-width: 560px; }
+          .skeleton-row { height: 40px; margin-bottom: 8px; border-radius: 8px; background: #e4e4e7; }
+          ul { list-style: none; padding: 0; margin: 0; }
+          li { padding: 10px 12px; border-bottom: 1px solid #e4e4e7; }
+        </style></head>
+        <body>
+          <main id="inbox">
+            <div class="skeleton-row" data-skeleton></div>
+            <div class="skeleton-row" data-skeleton></div>
+            <div class="skeleton-row" data-skeleton></div>
+            <div class="skeleton-row" data-skeleton></div>
+          </main>
+          <script>
+            setTimeout(() => {
+              document.getElementById("inbox").innerHTML = '<ul><li>Hana Brooks: Can we move Thursday to 4 PM?</li><li>Owen Diaz: Finished chapter 6 problems.</li><li>Priya Nair: Thanks, the diagram helped.</li><li>Leo Kowalski: Is the mock exam still on?</li><li>Sofia Almeida: Here is my essay draft.</li></ul>';
+            }, 140);
+          </script>
+        </body></html>`,
+    },
+    {
+        name: "genuine-empty-state",
+        viewports: ["desktop"],
+        crawl: false,
+        waitMilliseconds: 200,
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; background: #fff; color: #111114; }</style></head>
+        <body><main><h1>Messages</h1><p>No messages yet</p></main></body></html>`,
+    },
 ];
 
 export const BROKEN_FIXTURES = [
@@ -1987,5 +2123,167 @@ export const BROKEN_FIXTURES = [
           svg { width: 14px; height: 14px; }
         </style></head>
         <body><button type="button" aria-expanded="false"><svg viewBox="0 0 16 16"><path d="M6 4l4 4-4 4"/></svg><svg viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10"/></svg><span>Project</span></button></body></html>`,
+    },
+    {
+        name: "row-status-badge-noise",
+        viewports: ["desktop"],
+        crawl: false,
+        expectedFindings: [],
+        expectedWarnings: ["status-badge-noise"],
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; background: #fff; color: #111114; }
+          ul { list-style: none; padding: 0; margin: 0; max-width: 560px; }
+          li { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; border-bottom: 1px solid #e4e4e7; }
+          .pill { padding: 2px 10px; border-radius: 999px; font-size: 12px; }
+          .ok { background: #dcfce7; color: #166534; }
+          .info { background: #dbeafe; color: #1e40af; }
+          .bad { background: #fee2e2; color: #991b1b; }
+        </style></head>
+        <body><ul>
+          <li><span>Rotterdam to Oslo</span><span class="pill ok">Delivered</span></li>
+          <li><span>Porto to Dublin</span><span class="pill info">On time</span></li>
+          <li><span>Hamburg to Gdansk</span><span class="pill info">On time</span></li>
+          <li><span>Antwerp to Bergen</span><span class="pill bad">Delayed</span></li>
+          <li><span>Malmo to Tallinn</span><span class="pill info">On time</span></li>
+          <li><span>Lisbon to Cork</span><span class="pill ok">Delivered</span></li>
+        </ul></body></html>`,
+    },
+    {
+        name: "rainbow-left-border-cards",
+        viewports: ["desktop"],
+        crawl: false,
+        expectedFindings: [],
+        expectedWarnings: ["decorative-left-border"],
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; background: #fff; color: #111114; }
+          .list { max-width: 520px; display: grid; gap: 10px; }
+          .order { padding: 14px 16px; background: #f4f4f5; border-radius: 8px; }
+          .blue { border-left: 4px solid #2563eb; }
+          .orange { border-left: 4px solid #ea580c; }
+          .green { border-left: 4px solid #16a34a; }
+          .purple { border-left: 4px solid #9333ea; }
+        </style></head>
+        <body><div class="list">
+          <div class="order blue">Three tier wedding cake</div>
+          <div class="order orange">24 butter croissants</div>
+          <div class="order green">Lemon birthday cake</div>
+          <div class="order purple">6 sourdough loaves</div>
+        </div></body></html>`,
+    },
+    {
+        name: "nested-modal-stack",
+        viewports: ["desktop"],
+        crawl: false,
+        expectedFindings: [],
+        expectedWarnings: ["nested-modal"],
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          body { margin: 0; font-family: system-ui, sans-serif; background: #f4f4f5; color: #111114; }
+          .modal-a { position: fixed; top: 80px; left: 200px; width: 480px; height: 320px; padding: 20px; background: #fff; border: 1px solid #d4d4d8; border-radius: 12px; z-index: 10; }
+          .modal-b { position: fixed; top: 140px; left: 320px; width: 320px; height: 220px; padding: 20px; background: #fff; border: 1px solid #a1a1aa; border-radius: 12px; z-index: 20; }
+        </style></head>
+        <body>
+          <div role="dialog" aria-modal="true" aria-label="New event" class="modal-a"><h2>New event</h2><p>Event fields</p></div>
+          <div role="dialog" aria-modal="true" aria-label="Add guests" class="modal-b"><h2>Add guests</h2><p>Guest picker</p></div>
+        </body></html>`,
+    },
+    {
+        name: "narrow-row-view-link",
+        viewports: ["desktop"],
+        crawl: false,
+        expectedFindings: [],
+        expectedWarnings: ["narrow-row-hit-target"],
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; background: #fff; color: #111114; }
+          ul { list-style: none; padding: 0; margin: 0; max-width: 560px; }
+          li { display: flex; justify-content: space-between; align-items: center; height: 52px; padding: 0 16px; border-bottom: 1px solid #e4e4e7; }
+          a { color: #18181b; text-decoration: underline; font-size: 14px; }
+        </style></head>
+        <body><ul>
+          <li><span>Amara Osei</span><a href="/patients/1">View</a></li>
+          <li><span>Felix Brandt</span><a href="/patients/2">View</a></li>
+          <li><span>Rosa Delgado</span><a href="/patients/3">View</a></li>
+          <li><span>Wen Li</span><a href="/patients/4">View</a></li>
+        </ul></body></html>`,
+    },
+    {
+        name: "premature-empty-flash",
+        viewports: ["desktop"],
+        crawl: false,
+        waitMilliseconds: 450,
+        expectedFindings: [],
+        expectedWarnings: ["premature-empty-state-flash"],
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; background: #fff; color: #111114; }
+          ul { list-style: none; padding: 0; margin: 0; }
+          li { padding: 10px 12px; border-bottom: 1px solid #e4e4e7; }
+        </style></head>
+        <body>
+          <main id="inbox"><p>No messages yet</p></main>
+          <script>
+            setTimeout(() => {
+              document.getElementById("inbox").innerHTML = '<ul><li>Hana Brooks: Can we move Thursday to 4 PM?</li><li>Owen Diaz: Finished chapter 6 problems.</li><li>Priya Nair: Thanks, the diagram helped.</li><li>Leo Kowalski: Is the mock exam still on?</li><li>Sofia Almeida: Here is my essay draft.</li></ul>';
+            }, 180);
+          </script>
+        </body></html>`,
+    },
+    {
+        name: "multi-phase-skeleton-thrash",
+        viewports: ["desktop"],
+        crawl: false,
+        waitMilliseconds: 650,
+        expectedFindings: [],
+        expectedWarnings: ["skeleton-thrash", "premature-empty-state-flash"],
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>
+          body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; background: #fff; color: #111114; }
+          main { max-width: 560px; }
+          .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+          .tile { height: 80px; border-radius: 8px; background: #e4e4e7; }
+          .bar { height: 28px; margin-bottom: 8px; border-radius: 6px; background: #e4e4e7; }
+          ul { list-style: none; padding: 0; margin: 0; }
+          li { padding: 10px 12px; border-bottom: 1px solid #e4e4e7; }
+        </style></head>
+        <body>
+          <main id="inbox">
+            <div class="grid">
+              <div class="tile" data-skeleton></div>
+              <div class="tile" data-skeleton></div>
+              <div class="tile" data-skeleton></div>
+              <div class="tile" data-skeleton></div>
+            </div>
+          </main>
+          <script>
+            const inbox = document.getElementById("inbox");
+            setTimeout(() => { inbox.innerHTML = "<p>No messages yet</p>"; }, 140);
+            setTimeout(() => { inbox.innerHTML = '<div class="bar" data-skeleton></div><div class="bar" data-skeleton></div><div class="bar" data-skeleton></div>'; }, 280);
+            setTimeout(() => { inbox.innerHTML = '<ul><li>Hana Brooks: Can we move Thursday to 4 PM?</li><li>Owen Diaz: Finished chapter 6 problems.</li><li>Priya Nair: Thanks, the diagram helped.</li><li>Leo Kowalski: Is the mock exam still on?</li><li>Sofia Almeida: Here is my essay draft.</li></ul>'; }, 440);
+          </script>
+        </body></html>`,
+    },
+    {
+        name: "slop-copy-self-narration",
+        viewports: ["desktop"],
+        crawl: false,
+        slopCopy: true,
+        expectedFindings: [],
+        expectedWarnings: ["slop-copy"],
+        html: `<!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; color: #111114; background: #fff; }</style></head>
+        <body>
+          <h1>Export transactions</h1>
+          <p>Clicking this button will start your export. Your file will download automatically when it is ready.</p>
+        </body></html>`,
     },
 ];

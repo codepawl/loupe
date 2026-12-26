@@ -22,6 +22,18 @@ const CRAFT_RUBRIC = Object.freeze([
         dimension: "mobile-ergonomics",
         prompt: "At 390px, are actions easy to scan and tap with clean stacking and no awkward single-item orphans?",
     },
+    {
+        dimension: "copy-economy-and-plain-labels",
+        prompt: "Are headings, row titles, and buttons plain functional labels without cutesy marketing slogans or redundant helper paragraphs explaining obvious controls?",
+    },
+    {
+        dimension: "subtraction-pass",
+        prompt: "Identify any low-signal chrome (filler greetings, unrequested KPI strips, redundant filter bars, or repeated per-row metadata) that could be deleted without losing core user value.",
+    },
+    {
+        dimension: "decision-anchor-conventions",
+        prompt: "Are high-commitment summaries (totals, billing amounts, irreversible counts) anchored directly beside the final confirm CTA, matching real-world app conventions?",
+    },
 ]);
 
 const SCW_WALKTHROUGH_PROTOCOL = Object.freeze({
@@ -80,7 +92,7 @@ const SCW_WALKTHROUGH_PROTOCOL = Object.freeze({
         },
         {
             dimension: "trust-transparency",
-            prompt: "Are destructive actions, scope, pricing, or irreversible steps clearly separated and explained?",
+            prompt: "Are destructive actions, scope, pricing, or irreversible steps clearly separated and explained, with totals or summaries anchored beside the commit CTA?",
             evidenceConfidence: "low | med | high",
         },
         {

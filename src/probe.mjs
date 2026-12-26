@@ -143,6 +143,11 @@ async function crawlInteractiveStates(page, options, baseResult, runtimeErrors, 
     const stateWarnings = [];
     const ignoreDeadControls = ignoreRuleSet.has("dead-control") || ignoreRuleSet.has("dead-controls");
     const baseFindingKeys = new Set(baseResult.findings.map(findingSignature));
+    const seenNestedModalKeys = new Set(
+        (baseResult.warnings || [])
+            .filter((warning) => warning.kind === "nested-modal")
+            .map(findingSignature)
+    );
     const candidates = await collectCrawlCandidates(page, options.maxStates);
     const staticCanvasIndices = candidates.length > 0 ? await detectStaticCanvases(page) : [];
 
@@ -193,6 +198,19 @@ async function crawlInteractiveStates(page, options, baseResult, runtimeErrors, 
             }
             const newFindings = filterFindingsByRules(rawNewFindings, ignoreRuleSet);
             const filteredWarnings = filterFindingsByRules(stateInspection.warnings, ignoreRuleSet);
+            for (const warning of filteredWarnings) {
+                if (warning.kind !== "nested-modal") {
+                    continue;
+                }
+                const nestedKey = findingSignature(warning);
+                if (!seenNestedModalKeys.has(nestedKey)) {
+                    seenNestedModalKeys.add(nestedKey);
+                    stateWarnings.push({
+                        ...warning,
+                        message: `${warning.message} (after clicking "${candidate.label}")`,
+                    });
+                }
+            }
 
             const newErrors = runtimeErrors
                 .slice(errorsBefore)
@@ -356,6 +374,166 @@ async function probeViewport(browser, targetUrl, viewport, options, screenshotsD
                 loafObserver.observe({ type: "long-animation-frame", buffered: true });
             } catch {
                 // Browser without long-animation-frame PerformanceObserver support.
+            }
+            window.__loupeLoadTimeline = { samples: [], stopped: false };
+            try {
+                const timelineState = window.__loupeLoadTimeline;
+                const emptyStatePattern =
+                    /\b(no\s+(?:messages|items|orders|results|data|records|bookings|shipments|notifications|files|entries|tasks|projects)\s+yet|nothing\s+here\s*(?:yet)?|no\s+results\s*(?:found)?|empty\s+inbox|nothing\s+to\s+show)\b/i;
+                const skeletonSelector =
+                    '[aria-busy="true"], [data-skeleton], [class*="skeleton" i], [class*="shimmer" i], [class*="animate-pulse" i]';
+                let sampleTimer = null;
+                let timelineObserver = null;
+                const isNodeVisible = (node) => {
+                    if (!node || typeof node.getBoundingClientRect !== "function") {
+                        return false;
+                    }
+                    if (node.closest('[hidden], [aria-hidden="true"]')) {
+                        return false;
+                    }
+                    const nodeStyle = getComputedStyle(node);
+                    if (nodeStyle.display === "none" || nodeStyle.visibility === "hidden" || parseFloat(nodeStyle.opacity) === 0) {
+                        return false;
+                    }
+                    const nodeRect = node.getBoundingClientRect();
+                    return nodeRect.width >= 12 && nodeRect.height >= 8;
+                };
+                const takeSample = () => {
+                    if (timelineState.samples.length >= 30) {
+                        return null;
+                    }
+                    const scope = document.querySelector('main, [role="main"]') || document.body;
+                    if (!scope) {
+                        return null;
+                    }
+                    const rawText = (scope.innerText || "").trim();
+                    const textLen = rawText.length;
+                    const emptyMatch = textLen <= 220 ? emptyStatePattern.exec(rawText) : null;
+                    const emptyPhrase = emptyMatch ? emptyMatch[0] : "";
+                    const candidateSkeletons = [...scope.querySelectorAll(skeletonSelector)].filter((node) => {
+                        if (!isNodeVisible(node)) {
+                            return false;
+                        }
+                        const classNameText = String(node.className || "");
+                        if (/animate-pulse/i.test(classNameText) && !/skeleton|shimmer/i.test(classNameText) && !node.hasAttribute("data-skeleton") && node.getAttribute("aria-busy") !== "true") {
+                            if ((node.textContent || "").trim().length > 0) {
+                                return false;
+                            }
+                        }
+                        return true;
+                    });
+                    let skeleton = null;
+                    if (candidateSkeletons.length > 0) {
+                        const skeletonRects = candidateSkeletons
+                            .filter((node) => !candidateSkeletons.some((other) => other !== node && other.contains(node)))
+                            .map((node) => node.getBoundingClientRect());
+                        const measuredRects = skeletonRects.length > 0
+                            ? skeletonRects
+                            : candidateSkeletons.map((node) => node.getBoundingClientRect());
+                        let maxCols = 1;
+                        for (let firstIndex = 0; firstIndex < measuredRects.length; firstIndex += 1) {
+                            const rowBase = measuredRects[firstIndex];
+                            const columnLefts = [];
+                            for (let secondIndex = 0; secondIndex < measuredRects.length; secondIndex += 1) {
+                                const peerRect = measuredRects[secondIndex];
+                                if (Math.abs(peerRect.top - rowBase.top) > 24) {
+                                    continue;
+                                }
+                                if (!columnLefts.some((existingLeft) => Math.abs(existingLeft - peerRect.left) < 20)) {
+                                    columnLefts.push(peerRect.left);
+                                }
+                            }
+                            if (columnLefts.length > maxCols) {
+                                maxCols = columnLefts.length;
+                            }
+                        }
+                        skeleton = {
+                            count: measuredRects.length,
+                            cols: maxCols,
+                            shape: maxCols >= 2 ? "grid" : "list",
+                        };
+                    }
+                    let itemCount = 0;
+                    for (const item of scope.querySelectorAll('li, tr, article, [role="listitem"]')) {
+                        if (isNodeVisible(item)) {
+                            itemCount += 1;
+                        }
+                    }
+                    const sample = {
+                        time: Math.round(performance.now()),
+                        textLen,
+                        emptyPhrase,
+                        skeleton,
+                        itemCount,
+                    };
+                    const lastSample = timelineState.samples[timelineState.samples.length - 1];
+                    const changed =
+                        !lastSample ||
+                        lastSample.emptyPhrase !== sample.emptyPhrase ||
+                        (lastSample.skeleton ? lastSample.skeleton.shape : "") !== (sample.skeleton ? sample.skeleton.shape : "") ||
+                        Math.abs(lastSample.textLen - sample.textLen) >= 40 ||
+                        lastSample.itemCount !== sample.itemCount;
+                    if (changed) {
+                        timelineState.samples.push(sample);
+                    }
+                    return sample;
+                };
+                const stopTimeline = () => {
+                    if (timelineState.stopped) {
+                        return;
+                    }
+                    timelineState.stopped = true;
+                    if (sampleTimer) {
+                        clearTimeout(sampleTimer);
+                        sampleTimer = null;
+                    }
+                    if (timelineObserver) {
+                        timelineObserver.disconnect();
+                        timelineObserver = null;
+                    }
+                    takeSample();
+                };
+                const scheduleSample = () => {
+                    if (timelineState.stopped || sampleTimer) {
+                        return;
+                    }
+                    sampleTimer = setTimeout(() => {
+                        sampleTimer = null;
+                        if (!timelineState.stopped) {
+                            takeSample();
+                        }
+                    }, 70);
+                };
+                timelineState.stop = stopTimeline;
+                timelineState.sampleNow = takeSample;
+                const startObserver = () => {
+                    if (timelineState.stopped) {
+                        return;
+                    }
+                    takeSample();
+                    requestAnimationFrame(() => {
+                        if (!timelineState.stopped) {
+                            takeSample();
+                        }
+                    });
+                    if (document.documentElement && typeof MutationObserver === "function") {
+                        timelineObserver = new MutationObserver(scheduleSample);
+                        timelineObserver.observe(document.documentElement, {
+                            childList: true,
+                            subtree: true,
+                            attributes: true,
+                            attributeFilter: ["class", "hidden", "aria-busy", "style"],
+                        });
+                    }
+                };
+                if (document.readyState === "loading") {
+                    document.addEventListener("DOMContentLoaded", startObserver, { once: true });
+                } else {
+                    startObserver();
+                }
+                setTimeout(stopTimeline, 3000);
+            } catch {
+                // Keep probe resilient if load timeline observer fails.
             }
         }).catch(() => {});
 
@@ -619,6 +797,95 @@ async function probeViewport(browser, targetUrl, viewport, options, screenshotsD
             } else {
                 baseResult.warnings = [...baseResult.warnings, clsEntry];
                 baseResult.warningsTotal += 1;
+            }
+        }
+        if (!ignoreRuleSet.has("premature-empty-state-flash") || !ignoreRuleSet.has("skeleton-thrash")) {
+            const timelineReport = await page
+                .evaluate(() => {
+                    const timelineState = window.__loupeLoadTimeline;
+                    if (!timelineState) {
+                        return null;
+                    }
+                    if (typeof timelineState.stop === "function") {
+                        timelineState.stop();
+                    }
+                    const settled = typeof timelineState.sampleNow === "function"
+                        ? timelineState.sampleNow()
+                        : timelineState.samples[timelineState.samples.length - 1] || null;
+                    const ignoredEmpty = Boolean(
+                        document.querySelector('[data-loupe-ignore*="premature-empty-state-flash"], [data-loupe-ignore="*"]')
+                    );
+                    const ignoredSkeleton = Boolean(
+                        document.querySelector('[data-loupe-ignore*="skeleton-thrash"], [data-loupe-ignore="*"]')
+                    );
+                    return {
+                        samples: Array.isArray(timelineState.samples) ? timelineState.samples : [],
+                        settled,
+                        ignoredEmpty,
+                        ignoredSkeleton,
+                    };
+                })
+                .catch(() => null);
+            if (timelineReport && timelineReport.settled && timelineReport.samples.length >= 2) {
+                const { samples, settled, ignoredEmpty, ignoredSkeleton } = timelineReport;
+                if (!ignoreRuleSet.has("premature-empty-state-flash") && !ignoredEmpty && !settled.emptyPhrase) {
+                    const flashSample = samples.find(
+                        (sample) =>
+                            Boolean(sample.emptyPhrase) &&
+                            (settled.textLen >= sample.textLen + 80 || settled.itemCount >= 2)
+                    );
+                    if (flashSample) {
+                        baseResult.warnings = [
+                            ...baseResult.warnings,
+                            {
+                                kind: "premature-empty-state-flash",
+                                element: "main",
+                                message: `Premature empty state ("${flashSample.emptyPhrase}") flashed during load before real content rendered`,
+                            },
+                        ];
+                        baseResult.warningsTotal += 1;
+                    }
+                }
+                if (!ignoreRuleSet.has("skeleton-thrash") && !ignoredSkeleton) {
+                    const phases = [];
+                    for (const sample of samples) {
+                        let phase = "content";
+                        if (sample.skeleton) {
+                            phase = `skeleton:${sample.skeleton.shape}`;
+                        } else if (sample.emptyPhrase) {
+                            phase = "empty";
+                        } else if (sample.textLen === 0 && sample.itemCount === 0) {
+                            phase = "blank";
+                        }
+                        if (phases[phases.length - 1] !== phase) {
+                            phases.push(phase);
+                        }
+                    }
+                    const skeletonPhaseIndices = [];
+                    const skeletonShapes = new Set();
+                    phases.forEach((phase, index) => {
+                        if (phase.startsWith("skeleton:")) {
+                            skeletonPhaseIndices.push(index);
+                            skeletonShapes.add(phase);
+                        }
+                    });
+                    const hasNonAdjacentSkeletons =
+                        skeletonPhaseIndices.length >= 2 &&
+                        skeletonPhaseIndices[skeletonPhaseIndices.length - 1] - skeletonPhaseIndices[0] >= 2;
+                    const hasShapeFlip = skeletonShapes.size >= 2;
+                    if (!settled.skeleton && (hasNonAdjacentSkeletons || hasShapeFlip)) {
+                        const phaseSummary = phases.join(" -> ");
+                        baseResult.warnings = [
+                            ...baseResult.warnings,
+                            {
+                                kind: "skeleton-thrash",
+                                element: "main",
+                                message: `Loading state thrashed across multiple skeleton phases (${phaseSummary}) before content settled`,
+                            },
+                        ];
+                        baseResult.warningsTotal += 1;
+                    }
+                }
             }
         }
         if (options.a11y) {

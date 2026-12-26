@@ -439,7 +439,7 @@ test("buildVlmHandoff and MCP vlm_handoff/discover_routes enforce deterministic 
     });
     assert.equal(passed.shouldEscalate, true);
     assert.equal(passed.evidence.length, 2);
-    assert.equal(passed.rubric.length, 5);
+    assert.equal(passed.rubric.length, 8);
 
     const blockedWalkthrough = buildVlmHandoff(
         { passed: false, totalFindings: 1, totalWarnings: 0, url: "http://127.0.0.1:5173" },
@@ -490,6 +490,6 @@ test("buildVlmHandoff and MCP vlm_handoff/discover_routes enforce deterministic 
     const parsedPacket = JSON.parse(callResp.result.content[0].text);
     assert.equal(parsedPacket.shouldEscalate, true);
     assert.equal(parsedPacket.mode, "both");
-    assert.equal(parsedPacket.rubric.length, 5);
+    assert.equal(parsedPacket.rubric.length, 8);
     assert.equal(parsedPacket.walkthrough.userGoal, "Export invoice PDF");
 });

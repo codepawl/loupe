@@ -99,6 +99,12 @@ Findings return exit code `1`.
 | `orphan-radio-input` | Standalone unnamed radio input or unchecked lone radio that cannot be unselected. |
 | `destructive-cta-adjacent` | Destructive button touches a primary confirm CTA or shares similar styling within `12px`. |
 | `double-leading-icon` | Collapsible button stacks 2 or more leading SVG icons before its text label. |
+| `status-badge-noise` | Repeated list or table rows stamp routine status pills across most rows instead of reserving badges for exceptions. |
+| `decorative-left-border` | Sibling cards use repeated or rainbow thick colored left accent borders without semantic meaning. |
+| `nested-modal` | Two or more distinct modal dialogs remain open simultaneously in a nested stack. |
+| `narrow-row-hit-target` | Repeated list rows stay inert except for a small trailing link or icon trigger. |
+| `premature-empty-state-flash` | Main content flashes an empty-state phrase during load before real content renders. |
+| `skeleton-thrash` | Loading UI switches across multiple skeleton phases or changes grid/list shape before settling. |
 | `contrast-check` | Text contrast falls below WCAG AA (`4.5:1` normal, `3.0:1` large) above critical floor. |
 | `apca-contrast` | APCA (`0.0.98G-4g`) perceptual contrast warning on dark-mode body text or thin fonts (`<= 300`). |
 | `chrome-budget` | Multiple persistent bars cover `>= 20%` mobile or `>= 23%` desktop viewport height. |

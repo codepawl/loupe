@@ -21,6 +21,7 @@ export function runLayoutDetectors(ctx) {
         countTextLines,
         compositeEffectiveBackground,
         activeModal,
+        activeModals,
         allElements,
         interactive,
         interactiveBoxes,
@@ -1885,5 +1886,162 @@ export function runLayoutDetectors(ctx) {
                 break;
             }
         }
+    }
+
+    // nested-modal: 2+ distinct modal dialogs open simultaneously (excluding double-wrapper same-frame markup)
+    const openModalList = Array.isArray(activeModals) ? activeModals : [];
+    if (openModalList.length >= 2) {
+        const distinctModals = [];
+        for (const candidateModal of openModalList) {
+            const candidateRect = getRect(candidateModal);
+            const isDoubleWrapper = openModalList.some((outerModal) => {
+                if (outerModal === candidateModal || !outerModal.contains(candidateModal)) {
+                    return false;
+                }
+                const outerRect = getRect(outerModal);
+                return (
+                    Math.abs(outerRect.width - candidateRect.width) <= 32 &&
+                    Math.abs(outerRect.height - candidateRect.height) <= 32
+                );
+            });
+            if (!isDoubleWrapper) {
+                distinctModals.push(candidateModal);
+            }
+        }
+        if (distinctModals.length >= 2) {
+            const topModal = distinctModals[distinctModals.length - 1];
+            if (!isRuleIgnoredOnElement(topModal, "nested-modal")) {
+                warnings.push({
+                    kind: "nested-modal",
+                    element: describeElement(topModal),
+                    selector: buildCssSelector(topModal),
+                    box: boxOf(getRect(topModal)),
+                    message: `${distinctModals.length} modals are open simultaneously (nested modal stack); flatten into one modal or inline controls`,
+                });
+            }
+        }
+    }
+
+    // narrow-row-hit-target: repeated list rows where only a small trailing View/Open link is clickable while the row body is inert
+    const actionVerbPattern = /\b(delete|remove|add|create|new|upload|download|copy|edit|install|connect|disconnect|subscribe|upgrade|buy|pay|back\s*up|backup|share|export|import|reset|revoke|cancel|archive|restore|save|submit|retry|refresh|toggle|enable|disable|sign\s*out|log\s*out)\b/i;
+    const drillInPattern = /^(view|open|details?|inspect|show|see(?:\s+more)?|more|go|›|»|→|>)$/i;
+    const isNarrowRowVerticalStack = (children) => {
+        if (children.length < 3) {
+            return false;
+        }
+        const firstRect = getRect(children[0]);
+        if (firstRect.width < 260 || firstRect.height < 36 || firstRect.height > 120) {
+            return false;
+        }
+        let previousTop = firstRect.top;
+        for (let rowIndex = 1; rowIndex < children.length; rowIndex += 1) {
+            const rowRect = getRect(children[rowIndex]);
+            if (Math.abs(rowRect.width - firstRect.width) > 24 || rowRect.height < 36 || rowRect.height > 120) {
+                return false;
+            }
+            if (rowRect.top < previousTop + 20) {
+                return false;
+            }
+            previousTop = rowRect.top;
+        }
+        return true;
+    };
+    let narrowRowWarnings = 0;
+    const reportedNarrowRowContainers = new Set();
+    for (const container of allElements) {
+        if (narrowRowWarnings >= 3) {
+            break;
+        }
+        if (isRuleIgnoredOnElement(container, "narrow-row-hit-target")) {
+            continue;
+        }
+        let candidateRows = [];
+        if (container.matches('ul, ol, [role="list"]')) {
+            candidateRows = [...container.children].filter((child) => child.matches('li, [role="listitem"]') && isVisible(child));
+        } else if (container.matches("tbody")) {
+            const tableRows = [...container.children].filter((child) => child.matches("tr") && isVisible(child));
+            if (tableRows.length >= 3 && tableRows.every((row) => row.querySelectorAll(":scope > td").length <= 2)) {
+                candidateRows = tableRows;
+            }
+        } else if (container.matches("div, section, main, article")) {
+            const stackRows = [...container.children].filter((child) => child.matches("div, article") && isVisible(child));
+            if (isNarrowRowVerticalStack(stackRows)) {
+                candidateRows = stackRows;
+            }
+        }
+        if (candidateRows.length < 3) {
+            continue;
+        }
+        const qualifyingRows = [];
+        for (const row of candidateRows) {
+            if (row.matches('a[href], button, [role="button"], [role="link"]')) {
+                continue;
+            }
+            if (row.getAttribute("tabindex") === "0" || getStyle(row).cursor === "pointer") {
+                continue;
+            }
+            const rowRect = getRect(row);
+            if (rowRect.width < 260 || rowRect.height < 36 || rowRect.height > 120) {
+                continue;
+            }
+            const controls = [...row.querySelectorAll('a[href], button, [role="button"], input:not([type="hidden"]), select, textarea')].filter(isVisible);
+            if (controls.length !== 1) {
+                continue;
+            }
+            const control = controls[0];
+            if (control.matches("input, select, textarea")) {
+                continue;
+            }
+            const controlRect = getRect(control);
+            if (controlRect.width > 110 || controlRect.width >= rowRect.width * 0.3) {
+                continue;
+            }
+            if (controlRect.left < rowRect.left + rowRect.width * 0.55) {
+                continue;
+            }
+            const sampleX = Math.min(rowRect.left + 32, controlRect.left - 24);
+            const sampleY = rowRect.top + rowRect.height / 2;
+            if (sampleX > 0 && sampleX < viewportWidth && sampleY > 0 && sampleY < viewportHeight) {
+                const hitStack = document.elementsFromPoint(sampleX, sampleY);
+                const rowBodyClickable = hitStack.some(
+                    (hitNode) =>
+                        hitNode === control ||
+                        (typeof hitNode.matches === "function" && hitNode.matches('a[href], button, [role="button"], [role="link"]'))
+                );
+                if (rowBodyClickable) {
+                    continue;
+                }
+            }
+            const controlLabel = readNormalizedLabel(control);
+            if (actionVerbPattern.test(controlLabel)) {
+                continue;
+            }
+            const isDrillInIntent =
+                control.matches("a[href]") ||
+                drillInPattern.test(controlLabel) ||
+                (controlLabel.length === 0 && Boolean(control.querySelector("svg")));
+            if (!isDrillInIntent) {
+                continue;
+            }
+            qualifyingRows.push({ row, control, rowRect, controlLabel });
+        }
+        if (qualifyingRows.length < 3) {
+            continue;
+        }
+        const containerKey = describeElement(container);
+        if (reportedNarrowRowContainers.has(containerKey)) {
+            continue;
+        }
+        reportedNarrowRowContainers.add(containerKey);
+        narrowRowWarnings += 1;
+        const sampleRow = qualifyingRows[0];
+        const sampleText = sampleRow.controlLabel ? `"${sampleRow.controlLabel}"` : "icon trigger";
+        warnings.push({
+            kind: "narrow-row-hit-target",
+            element: containerKey,
+            selector: buildCssSelector(sampleRow.control),
+            box: boxOf(sampleRow.rowRect),
+            message: `${qualifyingRows.length}/${candidateRows.length} rows are inert except a small trailing ${sampleText} target; make the full row clickable`,
+        });
     }
 }

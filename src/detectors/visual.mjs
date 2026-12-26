@@ -375,6 +375,12 @@ export function runVisualDetectors(ctx) {
             /\bcutting-edge solution\b/i,
             /\bbest-in-class\b/i,
             /\bworld-class\b/i,
+            /\bclicking this button will\b/i,
+            /\bclick this button to\b/i,
+            /\bchoose the [^.!?]{1,40} you would like to\b/i,
+            /\bselect the [^.!?]{1,40} you would like to\b/i,
+            /\bwelcome back,\s*[a-z0-9_.-]{1,24}[.!]\s*here(?:'s| is) what(?:'s| is) happening\b/i,
+            /\byour file will download automatically when it is ready\b/i,
         ];
         const copyTagSelector = 'h1, h2, h3, h4, p, blockquote, figcaption, [role="heading"]';
         let slopWarningCount = 0;
@@ -801,46 +807,52 @@ export function runVisualDetectors(ctx) {
         }
     }
 
-    // unsized-media: visible above/near-the-fold non-inline-data raster <img> lacking intrinsic size/aspect-ratio reservation
-    for (const img of allElements) {
-        if (img.tagName !== "IMG") {
+    // unsized-media: visible above/near-the-fold raster <img> or <video> lacking intrinsic size/aspect-ratio reservation
+    for (const media of allElements) {
+        if (media.tagName !== "IMG" && media.tagName !== "VIDEO") {
             continue;
         }
-        const rawSrc = (img.getAttribute("src") || "").trim();
-        if (!rawSrc || /^data:/i.test(rawSrc) || /\.svg(?:$|\?|#)/i.test(rawSrc)) {
+        if (isRuleIgnoredOnElement(media, "unsized-media")) {
             continue;
         }
-        const rect = getRect(img);
+        if (media.tagName === "IMG") {
+            const rawSrc = (media.getAttribute("src") || "").trim();
+            if (!rawSrc || /^data:/i.test(rawSrc) || /\.svg(?:$|\?|#)/i.test(rawSrc)) {
+                continue;
+            }
+        }
+        const rect = getRect(media);
         if (rect.width < 120 || rect.height < 80 || rect.top > viewportHeight * 1.5) {
             continue;
         }
-        const hasHtmlWidth = img.hasAttribute("width") && Number(img.getAttribute("width")) > 0;
-        const hasHtmlHeight = img.hasAttribute("height") && Number(img.getAttribute("height")) > 0;
+        const hasHtmlWidth = media.hasAttribute("width") && Number(media.getAttribute("width")) > 0;
+        const hasHtmlHeight = media.hasAttribute("height") && Number(media.getAttribute("height")) > 0;
         if (hasHtmlWidth && hasHtmlHeight) {
             continue;
         }
-        const style = getStyle(img);
+        const style = getStyle(media);
         if (style.aspectRatio && style.aspectRatio !== "auto") {
             continue;
         }
         if (style.position === "absolute" || style.position === "fixed") {
             continue;
         }
-        const inlineHeight = img.style?.height && img.style.height !== "auto";
-        const parent = img.parentElement;
+        const inlineHeight = media.style?.height && media.style.height !== "auto";
+        const parent = media.parentElement;
         const parentStyle = parent ? getStyle(parent) : null;
         const parentHasAspect = Boolean(parentStyle && parentStyle.aspectRatio && parentStyle.aspectRatio !== "auto");
         const fitConstrained =
             (style.objectFit === "cover" || style.objectFit === "contain") &&
-            ((img.style?.height && img.style.height !== "auto") ||
+            ((media.style?.height && media.style.height !== "auto") ||
                 Boolean(parentStyle && parentStyle.height && parentStyle.height !== "auto" && parentStyle.overflow !== "visible"));
         if (inlineHeight || parentHasAspect || fitConstrained) {
             continue;
         }
+        const mediaNoun = media.tagName === "VIDEO" ? "Video" : "Image";
         warnings.push({
             kind: "unsized-media",
-            element: describeElement(img),
-            message: `Image ${describeElement(img)} (${Math.round(rect.width)}x${Math.round(rect.height)}px) lacks width/height attributes or CSS aspect-ratio, risking CLS`,
+            element: describeElement(media),
+            message: `${mediaNoun} ${describeElement(media)} (${Math.round(rect.width)}x${Math.round(rect.height)}px) lacks width/height attributes or CSS aspect-ratio, risking CLS`,
         });
     }
 
@@ -1037,5 +1049,199 @@ export function runVisualDetectors(ctx) {
                 message: `Lone unchecked radio "${radioName}" cannot be unchecked once selected; use a checkbox or add sibling options`,
             });
         }
+    }
+
+    // status-badge-noise: repeated list/table rows stamped with routine status pills instead of reserving badges for exceptions
+    const routineStatusPattern = /^(active|delivered|on\s*time|completed|complete|done|success(?:ful)?|healthy|online|paid|confirmed|verified|enabled|published|ready|ok|normal|synced|up|pass(?:ed)?|good|open|live|current|valid|approved)$/i;
+    const isRowBadgeElement = (candidate) => {
+        if (!candidate.matches("span, small, div")) {
+            return false;
+        }
+        if (candidate.querySelector("button, a, input, select, textarea, [role='button']")) {
+            return false;
+        }
+        if (!isVisible(candidate)) {
+            return false;
+        }
+        const badgeRect = getRect(candidate);
+        if (badgeRect.height < 14 || badgeRect.height > 32 || badgeRect.width < 16 || badgeRect.width > 160) {
+            return false;
+        }
+        const badgeLabel = readNormalizedLabel(candidate);
+        if (badgeLabel.length < 1 || badgeLabel.length > 24) {
+            return false;
+        }
+        const badgeStyle = getStyle(candidate);
+        const radius = parseFloat(badgeStyle.borderTopLeftRadius) || 0;
+        const backgroundRgba = parseRgba(badgeStyle.backgroundColor);
+        const hasVisibleFill = Boolean(backgroundRgba && backgroundRgba[3] >= 0.08 && !isClearColor(badgeStyle.backgroundColor));
+        const hasVisibleBorder = parseFloat(badgeStyle.borderTopWidth) >= 1 && !isClearColor(badgeStyle.borderTopColor);
+        if (!hasVisibleFill && !hasVisibleBorder) {
+            return false;
+        }
+        if (radius >= 6) {
+            return true;
+        }
+        if (hasVisibleFill && backgroundRgba) {
+            const chroma = Math.max(backgroundRgba[0], backgroundRgba[1], backgroundRgba[2]) - Math.min(backgroundRgba[0], backgroundRgba[1], backgroundRgba[2]);
+            return chroma >= 20;
+        }
+        return false;
+    };
+    const isVerticalRowStack = (children) => {
+        if (children.length < 4) {
+            return false;
+        }
+        const firstRect = getRect(children[0]);
+        if (firstRect.width < 180 || firstRect.height < 28 || firstRect.height > 160) {
+            return false;
+        }
+        let previousTop = firstRect.top;
+        for (let rowIndex = 1; rowIndex < children.length; rowIndex += 1) {
+            const rowRect = getRect(children[rowIndex]);
+            if (Math.abs(rowRect.width - firstRect.width) > 24 || rowRect.height < 28 || rowRect.height > 160) {
+                return false;
+            }
+            if (rowRect.top < previousTop + 16) {
+                return false;
+            }
+            previousTop = rowRect.top;
+        }
+        return true;
+    };
+    let statusBadgeNoiseWarnings = 0;
+    const reportedStatusBadgeContainers = new Set();
+    for (const container of allElements) {
+        if (statusBadgeNoiseWarnings >= 3) {
+            break;
+        }
+        if (isRuleIgnoredOnElement(container, "status-badge-noise")) {
+            continue;
+        }
+        let candidateRows = [];
+        if (container.matches("tbody")) {
+            candidateRows = [...container.children].filter((child) => child.matches("tr") && isVisible(child));
+        } else if (container.matches('ul, ol, [role="list"]')) {
+            candidateRows = [...container.children].filter((child) => child.matches('li, [role="listitem"]') && isVisible(child));
+        } else if (container.matches("div, section, main, article")) {
+            const directRows = [...container.children].filter(
+                (child) => child.matches("div, article, section") && isVisible(child)
+            );
+            if (isVerticalRowStack(directRows)) {
+                candidateRows = directRows;
+            }
+        }
+        if (candidateRows.length < 4) {
+            continue;
+        }
+        let badgedRowCount = 0;
+        let routineBadgedRowCount = 0;
+        let sampleRoutineLabel = "";
+        for (const row of candidateRows) {
+            const badges = [...row.querySelectorAll("span, small, div")].filter(isRowBadgeElement);
+            if (badges.length === 0) {
+                continue;
+            }
+            badgedRowCount += 1;
+            const routineBadge = badges.find((badge) => routineStatusPattern.test(readNormalizedLabel(badge)));
+            if (routineBadge) {
+                routineBadgedRowCount += 1;
+                if (!sampleRoutineLabel) {
+                    sampleRoutineLabel = readNormalizedLabel(routineBadge);
+                }
+            }
+        }
+        if (badgedRowCount / candidateRows.length < 0.8) {
+            continue;
+        }
+        if (badgedRowCount === 0 || routineBadgedRowCount / badgedRowCount < 0.5) {
+            continue;
+        }
+        const containerKey = describeElement(container);
+        if (reportedStatusBadgeContainers.has(containerKey)) {
+            continue;
+        }
+        reportedStatusBadgeContainers.add(containerKey);
+        statusBadgeNoiseWarnings += 1;
+        warnings.push({
+            kind: "status-badge-noise",
+            element: containerKey,
+            selector: buildCssSelector(container),
+            box: boxOf(getRect(container)),
+            message: `List stamps status badges on ${badgedRowCount}/${candidateRows.length} rows (${routineBadgedRowCount} routine states like "${sampleRoutineLabel}"); reserve badges for exceptions`,
+        });
+    }
+
+    // decorative-left-border: repeated or rainbow thick colored left accent borders on sibling cards/rows
+    const colorChroma = (rgba) => Math.max(rgba[0], rgba[1], rgba[2]) - Math.min(rgba[0], rgba[1], rgba[2]);
+    let leftBorderWarnings = 0;
+    const reportedLeftBorderContainers = new Set();
+    for (const container of allElements) {
+        if (leftBorderWarnings >= 3) {
+            break;
+        }
+        if (container.closest('nav, [role="tablist"], pre, code, table')) {
+            continue;
+        }
+        if (isRuleIgnoredOnElement(container, "decorative-left-border")) {
+            continue;
+        }
+        const candidateChildren = [...container.children].filter(
+            (child) => child.matches("div, li, article, section, aside") && isVisible(child)
+        );
+        if (candidateChildren.length < 2) {
+            continue;
+        }
+        const qualifyingChildren = [];
+        const colorBuckets = new Set();
+        for (const child of candidateChildren) {
+            if (child.matches('blockquote, nav, [role="alert"], [aria-current="page"], [aria-selected="true"]')) {
+                continue;
+            }
+            if (isRuleIgnoredOnElement(child, "decorative-left-border")) {
+                continue;
+            }
+            const childRect = getRect(child);
+            if (childRect.width < 180 || childRect.height < 36) {
+                continue;
+            }
+            const childStyle = getStyle(child);
+            const leftWidth = parseFloat(childStyle.borderLeftWidth) || 0;
+            const topWidth = parseFloat(childStyle.borderTopWidth) || 0;
+            const rightWidth = parseFloat(childStyle.borderRightWidth) || 0;
+            const bottomWidth = parseFloat(childStyle.borderBottomWidth) || 0;
+            if (leftWidth < 3 || topWidth > 1.5 || rightWidth > 1.5 || bottomWidth > 1.5) {
+                continue;
+            }
+            const leftRgba = parseRgba(childStyle.borderLeftColor);
+            if (!leftRgba || leftRgba[3] < 0.5 || colorChroma(leftRgba) < 35) {
+                continue;
+            }
+            qualifyingChildren.push(child);
+            const bucket = `${Math.round(leftRgba[0] / 32)},${Math.round(leftRgba[1] / 32)},${Math.round(leftRgba[2] / 32)}`;
+            colorBuckets.add(bucket);
+        }
+        const isRainbowSet = qualifyingChildren.length >= 2 && colorBuckets.size >= 2;
+        const isRepeatedSet = qualifyingChildren.length >= 3;
+        if (!isRainbowSet && !isRepeatedSet) {
+            continue;
+        }
+        const containerKey = describeElement(container);
+        if (reportedLeftBorderContainers.has(containerKey)) {
+            continue;
+        }
+        reportedLeftBorderContainers.add(containerKey);
+        leftBorderWarnings += 1;
+        const targetChild = qualifyingChildren[0];
+        const reasonLabel = isRainbowSet
+            ? `${colorBuckets.size} distinct accent colors across ${qualifyingChildren.length} cards`
+            : `${qualifyingChildren.length} sibling cards with thick colored left borders`;
+        warnings.push({
+            kind: "decorative-left-border",
+            element: describeElement(targetChild),
+            selector: buildCssSelector(targetChild),
+            box: boxOf(getRect(targetChild)),
+            message: `Decorative left accent borders detected (${reasonLabel}); use uniform neutral framing or typography instead`,
+        });
     }
 }

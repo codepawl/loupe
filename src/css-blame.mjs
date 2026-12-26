@@ -35,6 +35,9 @@ const CULPRIT_PROPERTIES_BY_KIND = Object.freeze({
     "gestalt-proximity-violation": ["margin", "margin-top", "margin-bottom", "gap", "row-gap"],
     "non-concentric-radius": ["border-radius", "border-top-left-radius", "padding"],
     "destructive-cta-adjacent": ["gap", "margin-left", "margin-right", "background-color", "color", "border-color"],
+    "decorative-left-border": ["border-left", "border-left-width", "border-left-color", "border"],
+    "status-badge-noise": ["background-color", "border-radius", "border-color", "padding"],
+    "narrow-row-hit-target": ["width", "cursor", "position", "padding"],
 });
 
 function formatStylesheetLabel(sourceUrl) {
