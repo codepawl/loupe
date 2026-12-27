@@ -23,7 +23,9 @@
   </picture>
 </p>
 
-`loupe` audits rendered pages for layout overlaps, broken media, low contrast, empty panes, focus traps, and dead controls. It needs no project selectors or test scripts.
+`loupe` finds UI bugs in a real browser and points your coding agent to the affected elements. A full scan needs no project selectors or test scripts.
+
+In [0.6.0](CHANGELOG.md), loupe can test a CSS fix for a blocked button and undo it. The [experimental Playwright API](#incremental-css-audits-experimental) can recheck individual rows after an agent edits CSS.
 
 ## Install
 
@@ -96,7 +98,7 @@ Use `withLoupe` from `@codepawlhq/loupe/playwright` inside Playwright Test to ca
 
 ### Incremental CSS audits (experimental)
 
-For a static list with independent rows directly under `body`, keep a session open while editing individual styles. This API is available in the working tree.
+For a static list with independent rows directly under `body`, keep a session open while editing individual styles. This example assumes an open Playwright page with a price inside an article.
 
 ```js
 import { createIncrementalAudit } from "@codepawlhq/loupe/playwright";
@@ -104,7 +106,9 @@ import { createIncrementalAudit } from "@codepawlhq/loupe/playwright";
 const session = createIncrementalAudit(page, "body > article");
 try {
     const baseline = await session.scan();
-    await page.locator("#price").evaluate(node => { node.style.color = "#aaa"; });
+    await page.locator("#price").evaluate(node => {
+        node.style.color = "#aaa";
+    });
     const report = await session.scan();
     console.log(baseline.mode, report.mode, report.reason, report.findings, report.warnings);
 } finally {
@@ -120,12 +124,9 @@ Use this mode for local CSS edits on static pages. It supports changes such as c
 
 ## Benchmarks
 
-Measured on release `v0.5.0` (`7d15aec`). Full tables, live site audits, and reproduction steps live in [BENCHMARKS.md](BENCHMARKS.md).
+On a static list with 10,000 elements, loupe verified a CSS fix in **9.46 ms** incrementally versus **332.57 ms** for a full scan. These are medians of seven runs after setup. Both scans returned identical findings and warnings across all 14 edits and reversals.
 
-| Suite | Result | Latency |
-| --- | --- | --- |
-| `loupe-bench` (`49` clean + `54` broken) | `100.0%` precision (`0.0%` FP), `73 / 73` (`100.0%`) recall, `0` clean warnings | `p50 248ms`, `p95 501ms` |
-| Live CodePawl sites (`3` targets, `5` viewports each) | `PASS` (`0` findings, `0` warnings) | `18.0s` total |
+The 0.6.0 quality suite caught all 81 expected issues across 61 broken fixtures. The 56 clean fixtures produced no failing findings and three warnings. [Benchmark results and limits](BENCHMARKS.md)
 
 ## Features
 
@@ -137,6 +138,9 @@ Measured on release `v0.5.0` (`7d15aec`). Full tables, live site audits, and rep
 - Checks `transformed-fixed-trap`, `stacking-context-clip`, `unsized-media`, `distorted-image`, `broken-image`, `webfont-failure`, and `dark-mode-native-control-mismatch`.
 
 ### Interactions, CDP audits, and AI loops
+
+- Detects nested dialogs, narrow row targets, repeated status badges and decorative borders.
+- Flags empty states that flash during loading and skeletons that change shape before content appears.
 
 - Crawls safe controls for `dead-control`, `popover-covers-trigger`, `trigger-position-jump`, `hover-geometry-shift`, and `orphan-radio-input`.
 - Audits `focus-trap`, `focus-obscured`, `click-intercepted`, `destructive-cta-adjacent`, `double-leading-icon`, and optional `axe-core` (`--a11y`).

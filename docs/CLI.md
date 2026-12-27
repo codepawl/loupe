@@ -13,6 +13,15 @@ loupe mcp
 
 Both `--flag value` and `--flag=value` forms work. Unknown flags print the closest match.
 
+## Verify a CSS fix
+
+1. Run `loupe index.html --format agent` to locate a blocked control.
+2. Check the [five-point test](CHECKS.md#blocked-buttons) for a temporary CSS rule and the hit counts before, during and after the trial.
+3. Review the overlay's purpose before editing your stylesheet.
+4. Run the same command again to verify the change.
+
+A successful trial leaves the page unchanged and the finding open. JSON reports include `finding.hitTest` when the trial succeeds. For repeated edits to static lists, the [Playwright session](../README.md#incremental-css-audits-experimental) can reuse an initial audit across edits.
+
 ## Exit codes
 
 | Code | Meaning |

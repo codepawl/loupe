@@ -2,6 +2,27 @@
 
 Notable changes to `@codepawlhq/loupe` are recorded here.
 
+## 0.6.0 (2026-12-27)
+
+### Added
+
+- The experimental Playwright API `createIncrementalAudit(page, rowSelector)` rechecks local CSS edits on static lists. Reports show the scan mode and explain any fallback.
+- For blocked controls, loupe can try a temporary CSS rule, retest five points and restore the original rule. The report includes the tested CSS and hit counts in `finding.hitTest`.
+- New UI checks cover nested modals, narrow row targets, repeated status badges and decorative left borders.
+- Load checks catch premature empty states and repeated skeleton changes.
+- The craft rubric asks reviewers to check label clarity, remove unnecessary elements and identify the main decision on each screen.
+
+### Changed
+
+- Large layout checks use a bundled Rust/WebAssembly module to narrow candidate pairs. JavaScript handles pages that block WebAssembly. Users do not need Rust.
+- Full scans reuse DOM and style reads within an audit and reduce repeated work in focus and pixel contrast checks.
+
+### Fixed
+
+- Hit testing now catches transparent overlays with a background color and zero opacity.
+- Visibility checks skip hidden content in closed `details` elements. Click checks account for sticky controls after scrolling.
+- Spacing checks limit repeated reports along the same visible edge. Hidden icon text no longer counts as a button label.
+
 ## 0.5.0 (2026-12-26)
 
 - Added mixed-font `Range` text and icon alignment checks to `vertical-align-drift`, covering centered flex rows, inline rows, and compact metadata rows.

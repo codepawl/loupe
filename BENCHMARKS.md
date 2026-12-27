@@ -1,6 +1,25 @@
 # Benchmarks
 
-All numbers below ran on release `v0.5.0` (commit `7d15aec`) using local headless Chromium on Windows 11.
+## 0.6.0
+
+On Windows 11, `node bench/run-bench.mjs` at `f9d27ef` found all 81 expected issues across 61 broken fixtures. The 56 clean fixtures produced no failing findings. Three warnings came from `accessible-form`. Median latency was 296 ms and p95 was 659 ms.
+
+### CSS edits on a static list
+
+The demo used Chrome 159 with 10,000 elements under `body`. Changing one button's left margin from `0px` to `-42px` made two buttons overlap by 30 pixels. Restoring the margin left a 12-pixel gap.
+
+| Scan after the fix | Median of seven runs |
+| --- | ---: |
+| Full audit | 332.57 ms |
+| Incremental audit | 9.46 ms |
+
+The initial session setup took 510 ms. Each timer started after the CSS write and included browser communication and DOM reads. The full audit repeated the same edit. Findings and warnings matched on all seven regressions and seven fixes.
+
+The incremental scan inspected 25 elements after the fix and reused baseline focus and pixel checks. These results apply to this static list. The [comparison script](bench/rust/README.md#check-incremental-css-edits) tests other list layouts and includes the edit in its incremental timer.
+
+## Historical results for 0.5.0
+
+The remaining results use local headless Chromium on Windows 11 at `7d15aec`.
 
 ## `loupe-bench` quality gate
 
