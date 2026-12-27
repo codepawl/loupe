@@ -4,6 +4,8 @@
 
 On Windows 11, `node bench/run-bench.mjs` at `f9d27ef` found all 81 expected issues across 61 broken fixtures. The 56 clean fixtures produced no failing findings. Three warnings came from `accessible-form`. Median latency was 296 ms and p95 was 659 ms.
 
+The [Linux release run](https://github.com/codepawl/loupe/actions/runs/52131888982) also caught all 81 issues. It flagged the clean `data-table-scrollable` fixture for `cramped-spacing`, giving 98.4% precision. It reported three warnings on clean fixtures. Median latency was 286 ms and p95 was 712 ms.
+
 ### CSS edits on a static list
 
 The demo used Chrome 159 with 10,000 elements under `body`. Changing one button's left margin from `0px` to `-42px` made two buttons overlap by 30 pixels. Restoring the margin left a 12-pixel gap.

@@ -23,6 +23,10 @@ Notable changes to `@codepawlhq/loupe` are recorded here.
 - Visibility checks skip hidden content in closed `details` elements. Click checks account for sticky controls after scrolling.
 - Spacing checks limit repeated reports along the same visible edge. Hidden icon text no longer counts as a button label.
 
+### Known issue
+
+- On Linux CI, `cramped-spacing` flagged a clean scrollable table in the benchmark. The same fixture passed on Windows.
+
 ## 0.5.0 (2026-12-26)
 
 - Added mixed-font `Range` text and icon alignment checks to `vertical-align-drift`, covering centered flex rows, inline rows, and compact metadata rows.

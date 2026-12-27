@@ -126,7 +126,7 @@ Use this mode for local CSS edits on static pages. It supports changes such as c
 
 On a static list with 10,000 elements, loupe verified a CSS fix in **9.46 ms** incrementally versus **332.57 ms** for a full scan. These are medians of seven runs after setup. Both scans returned identical findings and warnings across all 14 edits and reversals.
 
-The 0.6.0 quality suite caught all 81 expected issues across 61 broken fixtures. The 56 clean fixtures produced no failing findings and three warnings. [Benchmark results and limits](BENCHMARKS.md)
+The 0.6.0 quality suite caught all 81 expected issues across 61 broken fixtures on Windows and Linux. Among 56 clean fixtures, Windows had no false positives and Linux had one. Both runs produced three warnings. [Benchmark results and limits](BENCHMARKS.md)
 
 ## Features
 
