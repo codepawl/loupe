@@ -33,6 +33,7 @@ const PROBE_UI_SCHEMA = {
             description: "Viewport presets (desktop-lg, desktop, tablet, tablet-landscape, narrow, mobile, reflow) or WxH strings.",
         },
         crawl: { type: "boolean", description: "Click safe interactive controls to inspect state transitions." },
+        noReceipt: { type: "boolean", description: "Skip history and local rule counters." },
         maxStates: { type: "integer", minimum: 0, description: "Max interactive controls clicked per viewport." },
         stress: { type: "boolean", description: "Expand visible UI text by 1.5x to stress wrapping." },
         strictWarnings: { type: "boolean", description: "Treat warnings as failures." },
@@ -150,6 +151,22 @@ const VLM_HANDOFF_SCHEMA = {
 };
 
 const TOOL_DEFINITIONS = [
+    {
+        name: "loupe_miss",
+        description: "Capture, verify or locally export a UI regression. Review local crops before sharing.",
+        inputSchema: {type:"object", required:["action"], properties:{
+            action:{enum:["start","finish","export"]}, template:{enum:["action-clip","hint-contrast","squeezed-copy"]},
+            id:{type:"string"}, url:{type:"string"}, width:{type:"integer"}, height:{type:"integer"},
+            also:{type:"string"}, crops:{type:"boolean"}, recent:{type:"boolean"}, storageStatePath:{type:"string"},
+        }},
+    },
+    {
+        name: "loupe_rules",
+        description: "List, dismiss or disable local checks for this project.",
+        inputSchema: {type:"object",required:["action"],properties:{
+            action:{enum:["list","dismiss","disable"]},template:{type:"string"},
+        }},
+    },
     {
         name: "probe_ui",
         description:
@@ -293,6 +310,11 @@ export function createMcpHandler({
 } = {}) {
     async function executeTool(name, rawArgs) {
         const args = rawArgs && typeof rawArgs === "object" ? rawArgs : {};
+        if (name === "loupe_miss" || name === "loupe_rules") {
+            const { ruleCommand } = await import("./rules/commands.mjs");
+            const result = await ruleCommand({...args, group:name === "loupe_miss" ? "miss" : "rules", projectDir:cwd}, cwd);
+            return {content:[{type:"text",text:JSON.stringify(result,null,2)}],isError:false};
+        }
         if (name === "loupe_daemon") {
             const action = args.action;
             if (action === "status") {
@@ -379,10 +401,12 @@ export function createMcpHandler({
             const format = args.format === "json" || args.format === "text" || args.format === "agent" ? args.format : "agent";
             const useDaemon = args.useDaemon === undefined ? true : Boolean(args.useDaemon);
             const payload = buildProbePayload(args, cwd);
+            payload.projectDir = cwd;
+            payload.noReceipt = args.noReceipt === true || process.env.LOUPE_NO_RECEIPT === "1";
             const result = useDaemon
                 ? await runViaDaemonFn(payload, "/probe")
                 : await runProbeFn({ ...payload, onProgress: null });
-            writeLastRunReceipt(result);
+            if (!payload.noReceipt) writeLastRunReceipt(result);
             return {
                 content: [{ type: "text", text: renderResult(result, format) }],
                 isError: false,

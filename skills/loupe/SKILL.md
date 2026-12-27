@@ -40,6 +40,10 @@ Exit codes: `0` pass, `1` findings (or warnings with `--strict-warnings`), `2` i
 - `--ignore-rule <ids>` / `--ignore-url <patterns>`: suppresses expected noise (`data-loupe-ignore="rule"` suppresses inline on elements).
 - Interaction & desktop app checks (enabled by default): `popover-covers-trigger`, `trigger-position-jump`, `empty-layout-pane`, `main-content-collapsed`, `vertical-align-drift`, `column-action-misaligned`, `hover-geometry-shift`, `prose-block-cramped`.
 
+## When the user reports a missed bug
+
+Reproduce the defect at the reported size. Use `loupe miss start <url>` before changing CSS, or append `--recent` for a saved PASS. Check that the affected control remains visible after the fix. Run `loupe miss finish <id> <url>` at the same size, then inspect `loupe rules list`. Use the Playwright API for states reached by clicking. Keep private crops local. Export only the synthetic fixture and rule with `loupe miss export <id>` when requested. Use visual review for preferences outside the supported templates.
+
 ## Optional MCP mode
 
 For sandboxed clients without shell access, configure `loupe mcp`:
@@ -55,4 +59,4 @@ For sandboxed clients without shell access, configure `loupe mcp`:
 }
 ```
 
-Tools exposed: `probe_ui`, `diff_ui_baseline`, `discover_routes`, `vlm_handoff`, `taste_bank`, `loupe_daemon`.
+Tools exposed: `probe_ui`, `diff_ui_baseline`, `discover_routes`, `vlm_handoff`, `taste_bank`, `loupe_daemon`, `loupe_miss`, `loupe_rules`.

@@ -317,6 +317,7 @@ export function mergeConfigWithCli(configOptions, cliOptions, providedFlags = ne
         serve: pick("serve"),
         serveTimeout: pick("serveTimeout"),
         discover: pick("discover"),
+        noReceipt: Boolean(cliOptions.noReceipt),
         projectDir: pick("projectDir"),
         deep: pick("deep"),
         probeInputs: pick("probeInputs"),

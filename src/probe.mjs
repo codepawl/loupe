@@ -23,6 +23,8 @@ import {
 } from "./diff.mjs";
 import { checkFocusVisibility } from "./focus.mjs";
 import { checkHoverGeometryShift } from "./hover.mjs";
+import { pathToFileURL } from "node:url";
+import { setupRules, inspectRules, finalizeRules } from "./rules/runtime.mjs";
 import { capturePanels, checkLoading, deepState } from "./state-probes.mjs";
 import { checkGradientIcons } from "./icon-pixels.mjs";
 import { probeInputs } from "./input-probe.mjs";
@@ -186,6 +188,7 @@ async function crawlInteractiveStates(page, options, baseResult, runtimeErrors, 
                     stateInspection.warnings.push(...await checkGradientIcons(page, panels));
                 }
             }
+            await inspectRules(page, options.localRules, stateInspection, ignoreRuleSet, "opened");
             const rawNewFindings = stateInspection.findings.filter((finding) => !baseFindingKeys.has(findingSignature(finding)));
             for (const message of postSnapshot.shiftIssues) {
                 rawNewFindings.push({ kind: "disclosure-sibling-shift", message });
@@ -681,6 +684,7 @@ async function probeViewport(browser, targetUrl, viewport, options, screenshotsD
             rawBaseResult.findings.push(...input.findings);
             rawBaseResult.warnings.push(...input.warnings);
         }
+        await inspectRules(page, options.localRules, rawBaseResult, ignoreRuleSet);
         const auditFindings = [...cdpAudit.findings];
         const auditWarnings = [...cdpAudit.warnings];
         const filteredBaseFindings = filterFindingsByRules(
@@ -1026,6 +1030,7 @@ async function runWithConcurrency(items, maxConcurrency, worker) {
 
 export async function runProbe(rawOptions) {
     const options = normalizeProbeOptions(rawOptions);
+    options.localRules = setupRules(options);
     const startedAt = Date.now();
     let staticServer = null;
     let ownsBrowser = false;
@@ -1159,6 +1164,7 @@ export async function runProbe(rawOptions) {
         ...(proofManifest ? { proof: proofManifest } : {}),
     };
 
+    finalizeRules(options.localRules, options.file ? pathToFileURL(path.resolve(options.file)).href : targetUrl, result.passed, options.ignoreRules);
     if (options.vlmHandoff || (options.proofDirectory && proofManifest)) {
         result.vlmHandoff = buildVlmHandoff(result, {
             tasteBankDir: options.tasteBankDir || "",

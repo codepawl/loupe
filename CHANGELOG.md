@@ -4,6 +4,9 @@ Notable changes to `@codepawlhq/loupe` are recorded here.
 
 ## 0.7.0 (unreleased)
 
+- Capture missed UI defects and verify CSS fixes with `loupe miss`. Manage project warnings and findings with `loupe rules`. Use `--no-receipt` to skip local scan history and counter updates.
+- Reuse authentication for proof screenshots. Wait for the border transition after blur before reporting a missing focus indicator.
+
 - Added SVG contrast, clipping and alignment checks. Dark pages now get separate checks for bright fields and panels.
 - Added checks for uneven card rows, misplaced footers, empty tables, loading indicators and field text that clips or overlaps other controls.
 - Added scroll checks for sticky collisions, covered anchors, bottom bars and pages that stay locked after a dialog closes.

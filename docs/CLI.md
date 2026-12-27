@@ -22,6 +22,44 @@ Both `--flag value` and `--flag=value` forms work. Unknown flags print the close
 
 A successful trial leaves the page unchanged and the finding open. JSON reports include `finding.hitTest` when the trial succeeds. For repeated edits to static lists, the [Playwright session](../README.md#incremental-css-audits-experimental) can reuse an initial audit across edits.
 
+## Capture a missed defect
+
+Use a page that opens directly into the broken state. Run both commands from the same project. Copy the ID printed by the first command and edit the CSS before the second.
+
+```sh
+loupe miss start http://localhost:3000/settings --width 320 --height 850 --template action-clip
+loupe miss finish <id> http://localhost:3000/settings --width 320 --height 850
+loupe rules list
+```
+
+Both commands accept `--storage-state <path>` and `--project-dir <dir>`. For a dialog that requires clicks, use the Playwright page you already opened.
+
+```js
+import { startMiss, finishMiss, auditPage } from "@codepawlhq/loupe";
+
+const projectDir = process.cwd();
+const { id } = await startMiss(page, { projectDir, template: "action-clip" });
+await page.addStyleTag({ content: "dialog footer { flex-wrap: wrap }" });
+const result = await finishMiss(page, { projectDir, id });
+console.log(result.gate, await auditPage(page, { projectDir }));
+```
+
+Pick a template when the page has multiple defects. The local rule file contains a fixed numeric test. loupe rejects custom scripts, selectors and text in rule files.
+
+| Template | Trigger |
+| --- | --- |
+| `action-clip` | A dialog action extends at least 4 px past a horizontal clipping edge. Scrollable strips are exempt. |
+| `squeezed-copy` | At least 42 characters of text beside a control occupy 8 or more lines in a column narrower than 8 em. |
+| `hint-contrast` | An empty field shows placeholder text below 4.5:1 on a measurable solid background. |
+
+Keep the same origin, viewport and UI state. loupe compares control positions in the DOM, so a redesign can require a new capture. It checks the fixed page, bundled clean cases and recent project scans. If another state matches, inspect it. For a second real bug, capture and fix that state, then pass `--also <first-id>` to the second finish command. A design preference belongs in a visual review.
+
+Rules live in `.loupe/rules/`. Each starts as a warning. Three passing scans with matching controls and no recurrence promote it to a finding. A recurrence resets the streak. Two dismissals return a finding to warning status. Three disable it. An equivalent core report retires the local check. Use `loupe rules dismiss action-clip` or `loupe rules disable action-clip`. Counters are local to this machine and project.
+
+Full scans keep up to five compressed snapshots per project and origin in `~/.cache/loupe/snapshots` or under `LOUPE_CACHE_DIR`. Snapshots contain geometry, structural positions and measurements. Use `miss start --recent` with the URL to recover a matching state after a fix. Capture stops at 300 controls or a 15 ms work budget. Incomplete captures cannot verify fixes or advance a rule. Incremental scans skip these checks.
+
+Use `--no-receipt` or `LOUPE_NO_RECEIPT=1` on scans to skip history and counter updates. Active rules still run. Explicit live captures save private image crops unless you pass `--no-crops`. Review these locally. `loupe miss export <id>` writes a synthetic HTML example and a JSON rule draft to the case's export folder. It leaves out original images, URLs and text. Nothing uploads automatically.
+
 ## Optional probes
 
 The CLI checks static field geometry by default. On scrollable pages with eligible bars, it briefly scrolls to the middle and end. Scroll listeners can run. The probe restores the initial position.
@@ -164,7 +202,7 @@ loupe daemon stop
 
 ## MCP server (`loupe-mcp`)
 
-Run `loupe mcp` over stdio for MCP clients without shell access. It exposes 6 tools: `probe_ui`, `diff_ui_baseline`, `discover_routes`, `vlm_handoff`, `taste_bank`, and `loupe_daemon`.
+Run `loupe mcp` over stdio for MCP clients without shell access. Its eight tools are `probe_ui`, `diff_ui_baseline`, `discover_routes`, `vlm_handoff`, `taste_bank`, `loupe_daemon`, `loupe_miss` and `loupe_rules`.
 
 ```json
 {

@@ -29,6 +29,7 @@ export const VIEWPORT_PRESETS: Readonly<Record<ViewportPresetName, ViewportSpec>
 export const PROBE_PRESETS: Readonly<Record<ProbePresetName, ProbePresetSpec>>;
 
 export interface ProbeOptions {
+    noReceipt?: boolean;
     url?: string;
     file?: string;
     targets?: ProbeTarget[];
@@ -609,5 +610,37 @@ export function checkHoverGeometryShift(
     viewport: ViewportSpec,
     ignoreRuleSet?: Set<string>
 ): Promise<ProbeWarning[]>;
+export type LocalTemplate = "action-clip" | "squeezed-copy" | "hint-contrast";
+export interface LocalRuleStatus {
+    stage: "canary" | "finding" | "disabled" | "superseded";
+    clean: number;
+    dismissals: number;
+}
+export interface LocalRule extends LocalRuleStatus {
+    template: LocalTemplate;
+    schemaVersion: 1;
+    test: {metric: string; op: "gte" | "lt"; threshold: number};
+}
+export interface MissCase { projectDir?: string; id: string }
+export function startMiss(page: unknown, options?: {
+    projectDir?: string;
+    template?: LocalTemplate;
+    recent?: boolean;
+    crops?: boolean;
+}): Promise<{id: string; template: LocalTemplate; value: number; source: "history" | "live"; dir: string}>;
+export function finishMiss(page: unknown, options: MissCase & {also?: string}): Promise<LocalRuleStatus & {
+    id: string;
+    gate: { pairs: number; corpus: number; applicable: number; recent: number };
+    before: number;
+    after: number;
+    target: string;
+}>;
+export function exportMiss(options: MissCase): { output: string };
+export function manageRules(options: {projectDir?: string; action: "list"}): LocalRule[];
+export function manageRules(options: {
+    projectDir?: string;
+    action: "dismiss" | "disable";
+    template: LocalTemplate;
+}): LocalRuleStatus;
 export { auditPage, createIncrementalAudit, withLoupe } from "./playwright-bridge.js";
 export type { AuditPageOptions, AuditPageReport, IncrementalAuditReport, LoupeFixture } from "./playwright-bridge.js";

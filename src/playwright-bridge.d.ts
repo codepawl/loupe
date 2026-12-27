@@ -1,6 +1,8 @@
 import type { ProbeFinding, ProbeResult } from "./index.js";
 
 export interface AuditPageOptions {
+    projectDir?: string;
+    noReceipt?: boolean;
     ignoreRules?: string[];
     strictWarnings?: boolean;
     slopCopy?: boolean;

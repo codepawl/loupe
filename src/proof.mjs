@@ -1084,6 +1084,8 @@ export async function captureProofPack(browser, targetUrl, options = {}) {
 
     const captureDesktopPrimary = async () => {
         const desktopContext = await browser.newContext({
+            ...(options.storageStatePath ? { storageState: options.storageStatePath } : {}),
+            ...(options.extraHTTPHeaders ? { extraHTTPHeaders: options.extraHTTPHeaders } : {}),
             viewport: { width: desktop.width, height: desktop.height },
             deviceScaleFactor: dpr,
             colorScheme: primaryTheme,
@@ -1147,6 +1149,8 @@ export async function captureProofPack(browser, targetUrl, options = {}) {
 
     const captureDesktopDark = async () => {
         const desktopDarkContext = await browser.newContext({
+            ...(options.storageStatePath ? { storageState: options.storageStatePath } : {}),
+            ...(options.extraHTTPHeaders ? { extraHTTPHeaders: options.extraHTTPHeaders } : {}),
             viewport: { width: desktop.width, height: desktop.height },
             deviceScaleFactor: dpr,
             colorScheme: "dark",
@@ -1165,6 +1169,8 @@ export async function captureProofPack(browser, targetUrl, options = {}) {
 
     const captureTabletLight = async () => {
         const tabletContext = await browser.newContext({
+            ...(options.storageStatePath ? { storageState: options.storageStatePath } : {}),
+            ...(options.extraHTTPHeaders ? { extraHTTPHeaders: options.extraHTTPHeaders } : {}),
             viewport: { width: tablet.width, height: tablet.height },
             deviceScaleFactor: dpr,
             colorScheme: primaryTheme,
@@ -1184,6 +1190,8 @@ export async function captureProofPack(browser, targetUrl, options = {}) {
 
     const captureMobilePrimary = async () => {
         const mobileContext = await browser.newContext({
+            ...(options.storageStatePath ? { storageState: options.storageStatePath } : {}),
+            ...(options.extraHTTPHeaders ? { extraHTTPHeaders: options.extraHTTPHeaders } : {}),
             viewport: { width: mobile.width, height: mobile.height },
             deviceScaleFactor: dpr,
             colorScheme: primaryTheme,
@@ -1220,6 +1228,8 @@ export async function captureProofPack(browser, targetUrl, options = {}) {
 
     const captureMobileDark = async () => {
         const mobileDarkContext = await browser.newContext({
+            ...(options.storageStatePath ? { storageState: options.storageStatePath } : {}),
+            ...(options.extraHTTPHeaders ? { extraHTTPHeaders: options.extraHTTPHeaders } : {}),
             viewport: { width: mobile.width, height: mobile.height },
             deviceScaleFactor: dpr,
             colorScheme: "dark",

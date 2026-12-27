@@ -312,7 +312,18 @@ export function createFocusProbe() {
         const scrollX = window.scrollX;
         const scrollY = window.scrollY;
         active.blur();
-        const unfocusedSnapshot = snapshotAll(active);
+        let unfocusedSnapshot = snapshotAll(active);
+        // At the instant of blur Chromium still paints the focused border.
+        if (JSON.stringify(focusedSnapshot) === JSON.stringify(unfocusedSnapshot) && hasTransition(active)) {
+            const transitions = active.getAnimations().filter(animation => animation instanceof CSSTransition);
+            if (transitions.length) {
+                await Promise.race([
+                    Promise.allSettled(transitions.map(animation => animation.finished)),
+                    new Promise(resolve => setTimeout(resolve, 120)),
+                ]);
+                unfocusedSnapshot = snapshotAll(active);
+            }
+        }
         active.focus({ preventScroll: true });
         if (window.scrollX !== scrollX || window.scrollY !== scrollY) {
             window.scrollTo(scrollX, scrollY);

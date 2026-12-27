@@ -97,6 +97,7 @@ const KNOWN_FLAGS = new Set([
     "--no-config",
     "--preset",
     "--viewports",
+    "--no-receipt",
     "--deep",
     "--probe-inputs",
     "--crawl",
@@ -140,6 +141,9 @@ export function printUsage() {
         "Usage:",
         "  loupe <url-or-file>... [options]",
         "  loupe (--url <url> | --file <html-path>)... [options]",
+        "  loupe miss start <url> [--template action-clip|hint-contrast|squeezed-copy] [--recent] [--no-crops]",
+        "  loupe miss finish <id> <url> [--also <other-id>] | loupe miss export <id>",
+        "  loupe rules list | loupe rules dismiss <template> | loupe rules disable <template>",
         "  loupe daemon <start|status|stop>",
         "  loupe taste <init|add|query|list|review> [options]",
         "  loupe storybook <url-or-dir> [--filter <pattern>] [--limit <N>] [options]",
@@ -159,6 +163,7 @@ export function printUsage() {
         "  --viewports <list>      Comma-separated WxH sizes or presets (default: desktop,mobile)",
         "                          Presets: desktop-lg (1440x900), desktop (1280x720), tablet (768x1024),",
         "                          tablet-landscape (1024x768), narrow (720x720), mobile (390x844), reflow (320x568)",
+        "  --no-receipt            Skip receipts, local history and promotion counters",
         "  --deep                  Check pixels and keyboard focus in opened states",
         "  --probe-inputs          Test text fields in an isolated offline page after loading",
         "  --crawl                 Enable interactive crawl (default: enabled)",
@@ -315,6 +320,9 @@ function parseArgumentsInternal(argv) {
             options.viewports = tokens.map(parseViewportToken);
             providedFlags.add("viewports");
             index = parsed.nextIndex;
+        } else if (flag === "--no-receipt") {
+            options.noReceipt = true;
+            providedFlags.add("noReceipt");
         } else if (flag === "--deep" || flag === "--probe-inputs") {
             const key = flag === "--deep" ? "deep" : "probeInputs";
             options[key] = true;
@@ -812,6 +820,12 @@ export async function runCli(argv) {
     let wroteProgress = false;
     let managedServer = null;
     try {
+        if (argv[0] === "miss" || argv[0] === "rules") {
+            const { ruleCommand, parseRuleCommand } = await import("./rules/commands.mjs");
+            const result = await ruleCommand(parseRuleCommand(argv));
+            process.stdout.write(JSON.stringify(result,null,2) + "\n");
+            return;
+        }
         if (argv[0] === "daemon") {
             await handleDaemonCommand(argv[1]);
             return;
@@ -829,6 +843,8 @@ export async function runCli(argv) {
             return;
         }
         const options = resolveCliOptions(argv, process.cwd());
+        options.projectDir ||= process.cwd();
+        options.noReceipt ||= process.env.LOUPE_NO_RECEIPT === "1";
         if (options.help) {
             printUsage();
             return;
@@ -895,7 +911,7 @@ export async function runCli(argv) {
                 process.stderr.write("\r\x1b[2K");
                 wroteProgress = false;
             }
-            writeLastRunReceipt(result);
+            if (!options.noReceipt) writeLastRunReceipt(result);
             process.stdout.write(renderSingleResult(result, effectiveFormat));
             process.exitCode = result.passed ? 0 : 1;
             return;
@@ -907,7 +923,7 @@ export async function runCli(argv) {
             process.stderr.write("\r\x1b[2K");
             wroteProgress = false;
         }
-        writeLastRunReceipt(batchResult);
+        if (!options.noReceipt) writeLastRunReceipt(batchResult);
         process.stdout.write(renderBatchResult(batchResult, effectiveFormat));
         process.exitCode = batchResult.passed ? 0 : 1;
     } catch (error) {

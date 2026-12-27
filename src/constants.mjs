@@ -322,6 +322,7 @@ export function normalizeProbeOptions(rawOptions = {}) {
                 : typeof rawOptions.discover === "number" && Number.isInteger(rawOptions.discover) && rawOptions.discover > 0
                   ? rawOptions.discover
                   : 10,
+        noReceipt: Boolean(rawOptions.noReceipt),
         projectDir: rawOptions.projectDir === undefined ? defaults.projectDir : String(rawOptions.projectDir),
         deep: Boolean(rawOptions.deep),
         probeInputs: Boolean(rawOptions.probeInputs),

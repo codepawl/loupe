@@ -1,3 +1,4 @@
+export { startMiss, finishMiss, exportMiss, manageRules } from "./rules/miss.mjs";
 export { parseArguments, resolveCliOptions, runCli } from "./cli.mjs";
 export { findConfigFile, loadConfigFile, mergeConfigWithCli } from "./config.mjs";
 export { PROBE_PRESETS, VIEWPORT_PRESETS } from "./constants.mjs";

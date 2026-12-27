@@ -1,3 +1,4 @@
+import { setupRules, inspectRules, finalizeRules } from "./rules/runtime.mjs";
 import { trackRows } from "./incremental.mjs";
 import { runAxeAudit } from "./a11y.mjs";
 import { collectSearchRoots } from "./browser.mjs";
@@ -42,6 +43,8 @@ async function runAudit(page, options, session) {
         inspection.metrics = { ...session.metrics, pillCount: session.metrics.pillCount + pillDelta };
         inspection.interactiveCount = session.metrics.interactiveCount;
     }
+    const runtime = options.projectDir ? setupRules(options) : null;
+    if (runtime) await inspectRules(page,runtime,inspection,ignoreRuleSet);
     const findings = filterByIgnoreRules([...inspection.findings], ignoreRuleSet);
     const warnings = filterByIgnoreRules([...inspection.warnings], ignoreRuleSet);
 
@@ -120,6 +123,7 @@ async function runAudit(page, options, session) {
         ],
     };
 
+    finalizeRules(runtime, probeShape.url, passed, options.ignoreRules);
     const summary = formatSummary(probeShape);
     const agentSummary = formatAgentSummary(probeShape);
 

@@ -87,6 +87,12 @@ npx skills add codepawl/loupe
 
 See [docs/CLI.md](docs/CLI.md) for `.louperc.json`, `--storage-state`, `--baseline`, Storybook audits, Taste Bank, and `loupe mcp`.
 
+## When a scan passes but you can see a bug
+
+Capture the broken state with `loupe miss start`, fix the CSS, then run `loupe miss finish` on the same screen. loupe can check for clipped dialog actions, hard-to-read placeholders and text squeezed beside controls. Each verified check starts as a project warning.
+
+[Capture a missed defect](docs/CLI.md#capture-a-missed-defect) explains how to verify a fix, review evidence and turn off local history.
+
 ## API
 
 ```js
