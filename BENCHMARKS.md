@@ -1,6 +1,6 @@
 # Benchmarks
 
-## 0.7.0 development build
+## 0.7.0
 
 The Windows and macOS runs of `node bench/run-bench.mjs` matched 177 expected finding and warning kinds across 157 broken cases. None of the 152 clean cases failed. Both runs reported three mobile font warnings for 14 px fields in `accessible-form`.
 
@@ -18,6 +18,21 @@ The [incremental benchmark](bench/rust/README.md#check-incremental-css-edits) co
 | Combined | 180 | 11.44 ms | 12.37 ms | 17.04 ms | 398.47 ms |
 
 The edit and scan finished under 20 ms in 174 of 180 runs. The slowest took 33.74 ms. For edits alone, excluding reversals, p95 was 20.37 ms. The initial sessions took 546 to 624 ms. These timings exclude page load.
+
+### React interactions on Windows
+
+The [React benchmark scripts](bench/rust/README.md) time `session.scan()` in Chrome. Timings include browser communication and DOM reads. They exclude setup, the user action, settling time and the reference audit.
+
+| Scenario | Scans | Full rescans | Median | p95 | Under 20 ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Nested editor, 10,000 elements | 48 | 0 | 11.67 ms | 22.57 ms | 45 |
+| Local edits, animations and dialogs, 10,000 elements | 22 | 0 | 9.46 ms | 12.62 ms | 21 |
+| Four live apps, all actions | 50 | 14 | 31.99 ms | 94.71 ms | 19 |
+| Same live run, incremental scans only | 36 | 0 | 18.97 ms | 62.19 ms | 19 |
+
+The nested editor ran three rounds. Its reference full scan took 368.14 ms at the median. Two additional global list resizes both triggered full scans.
+
+The live run covered TodoMVC, HN Search, React Hook Form and React Select twice. It included keyboard navigation in React Select and an injected transparent overlay on TodoMVC. All 50 reports matched the full audit. The comparison checks consistency. It cannot establish how many real defects both scans missed.
 
 ### Icon checks
 

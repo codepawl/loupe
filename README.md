@@ -25,7 +25,7 @@
 
 `loupe` finds UI bugs in a real browser and points your coding agent to the affected elements. A full scan needs no project selectors or test scripts.
 
-The [0.7.0 development build](CHANGELOG.md) checks icons, form fields and sticky bars. It also reports UI defects that appear after opening a drawer. See the [state checks](docs/CHECKS.md#state-checks) and [optional probes](docs/CLI.md#optional-probes).
+[Version 0.7.0](CHANGELOG.md) warns when an invisible layer intercepts a click or a button claims to expand a panel that stays hidden. It also checks icons, form fields and sticky bars. See [state checks](docs/CHECKS.md#state-checks) and [optional probes](docs/CLI.md#optional-probes).
 
 Loupe can test a CSS fix for a blocked button and undo it. The [experimental Playwright API](#incremental-css-audits-experimental) can recheck individual rows after an agent edits CSS.
 
@@ -37,7 +37,7 @@ Requires Node 20 or later. `loupe` uses `playwright-core` and detects `LOUPE_CHR
 npx -y @codepawlhq/loupe http://127.0.0.1:5173 --format agent
 ```
 
-Install the bundled agent skill (`skills/loupe/SKILL.md`):
+Install the optional [agent skill](skills/loupe/SKILL.md) from GitHub.
 
 ```sh
 npx skills add codepawl/loupe
@@ -156,11 +156,11 @@ On smaller pages, loupe can recheck contrast after a vertical scroll from the ba
 
 ## Benchmarks
 
-The 0.7.0 development suite found all 177 expected findings and warnings on Windows. Its 152 clean cases produced three mobile font warnings and no failing findings. The suite includes six viewport variants of each new layout.
+Version 0.7.0 detected all 177 expected issues across 157 broken cases on Windows and macOS. All 152 clean cases passed. One form produced three mobile font warnings.
 
-In 0.6.0, on a static list with 10,000 elements, loupe verified a CSS fix in **9.46 ms** incrementally versus **332.57 ms** for a full scan. These are medians of seven runs after setup. Both scans returned identical findings and warnings across all 14 edits and reversals.
+On a nested React list with 10,000 elements, incremental scans took **11.67 ms** at the median versus **368.14 ms** for full scans. All 48 reports matched. The Windows timings include browser communication and DOM reads after setup.
 
-The 0.6.0 quality suite caught all 81 expected issues across 61 broken fixtures on Windows and Linux. Among 56 clean fixtures, Windows had no false positives and Linux had one. Both runs produced three warnings. [Benchmark results and limits](BENCHMARKS.md)
+Across four live React apps, 36 of 50 actions used incremental scans. Their median was **18.97 ms**. Including 14 full rescans brought the median to **31.99 ms**. [Benchmark results, reproduction steps and limits](BENCHMARKS.md)
 
 ## Features
 

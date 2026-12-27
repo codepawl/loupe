@@ -2,30 +2,35 @@
 
 Notable changes to `@codepawlhq/loupe` are recorded here.
 
-## 0.7.0 (unreleased)
+## 0.7.0 (2026-12-28)
 
-- Repeated keyboard checks now start at the document boundary on pages with standard Tab order. Row edits trigger another check when styles can change focus rings.
-- Editor sessions recheck layout after media queries change, popovers open or canvases redraw. They can also reuse layout when callers set `checkFocus: false`.
-- Added warnings for invisible layers that block center clicks and expanded buttons whose controlled panels stay hidden.
-- Editor sessions can reuse measured background colors across focus changes, list edits and vertical scrolling. Keyboard checks resume when editing ends.
-- Focus checks read the final CSS values of short transitions when Chrome delays the first frame.
-- Incremental audits now track focused fields in nested lists. Smaller pages can reuse layout checks while typing and pixel evidence when the background stays unchanged.
-- Spacing checks now collect nearby controls once per container. Hit tests stop as soon as a sample rules out full obstruction.
-- Incremental audits can follow local DOM edits, appended rows, bounded animations and fixed modal portals in independent lists. Reports explain when a full scan was needed.
-- Playwright audits now defer automatic keyboard checks in focused text editors to avoid closing them. Check `focusDeferred` or set `checkFocus: true` to run Tab checks explicitly.
+### Interaction and layout checks
 
-- Incremental Playwright audits now support all three project checks through the optional `projectDir` setting. They track edits to individual `::placeholder` styles and recheck visible rows after a scroll.
-- Fix false alarms for image sprites, closed sidebars, long navigation lists and links inside reserved input padding. Show distinct warning types before repeated warnings fill the report.
+- Warn when an invisible layer intercepts the center of a control or an expanded button leaves its panel hidden.
+- Detect sticky bars that collide, covered anchors, bottom bars that hide content and pages that stay locked after a dialog closes.
+- Check SVG contrast, clipping and alignment. Flag bright fields and panels on dark pages.
+- Detect uneven card rows, misplaced footers, empty tables, stuck loading indicators and field text that clips or overlaps other controls.
+- Recognize more drawer triggers and report warnings that appear after opening them. Use `--deep` for focus and pixel checks or `--probe-inputs` for isolated input checks.
 
-- Capture missed UI defects and verify CSS fixes with `loupe miss`. Manage project warnings and findings with `loupe rules`. Use `--no-receipt` to skip local scan history and counter updates.
-- Reuse authentication for proof screenshots. Wait for the border transition after blur before reporting a missing focus indicator.
+### Project rules
 
-- Added SVG contrast, clipping and alignment checks. Dark pages now get separate checks for bright fields and panels.
-- Added checks for uneven card rows, misplaced footers, empty tables, loading indicators and field text that clips or overlaps other controls.
-- Added scroll checks for sticky collisions, covered anchors, bottom bars and pages that stay locked after a dialog closes.
-- The crawler recognizes more drawer buttons and reports new warnings from opened states. `--deep` adds focus and pixel checks.
-- Added `--probe-inputs` for isolated input checks and versioned measurements on new reports.
-- Expanded the benchmark with 16 paired scenarios across six viewport sizes. Excluded horizontal scrolling table wrappers from the cramped text check.
+- Capture a missed defect with `loupe miss start` and verify the CSS repair with `loupe miss finish`. Manage the resulting project checks with `loupe rules`.
+- Pass `projectDir` to incremental audits to check clipped dialog actions, faint placeholders and squeezed text. Use `--no-receipt` to skip local history and counter updates.
+- Reuse authentication for proof screenshots and include versioned measurements in new reports.
+
+### Playwright and incremental scans
+
+- Track nested fields, local DOM edits, appended rows, animations and fixed modal portals. Inspect `mode` and `reason` to identify full rescans.
+- Reuse layout while typing on smaller pages and measured background colors when the relevant pixels stay unchanged. Inspect `path` to see which checks ran again.
+- Recheck layout when media queries change, popovers open or canvases redraw. Track individual `::placeholder` edits and recheck visible rows after scrolling.
+- Automatic Tab checks now pause in focused text editors to avoid committing drafts. Check `focusDeferred` and rescan after editing, or set `checkFocus: true` to force keyboard checks.
+
+### Fixes and benchmarks
+
+- Start repeated keyboard checks at the document boundary on pages with standard Tab order. Recheck focus rings after relevant row edits and account for short CSS transitions.
+- Reduce false alarms for image sprites, closed sidebars, long navigation lists, scrollable tables and links inside reserved input padding.
+- Show distinct warning types before repeated warnings fill the report. Reduce repeated spacing and hit tests.
+- Add 16 paired scenarios across six viewport sizes and compare incremental reports with full audits on React apps.
 
 ## 0.6.0 (2026-12-27)
 
