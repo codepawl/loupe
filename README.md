@@ -42,7 +42,7 @@ npx skills add codepawl/loupe
 | Channel | Command or link | Notes |
 | --- | --- | --- |
 | npm package | `npm install -D @codepawlhq/loupe` | Includes `loupe` and `loupe-mcp` binaries plus `.d.ts` types |
-| Playwright fixture | `@codepawlhq/loupe/playwright` | Exports `auditPage` and `withLoupe` |
+| Playwright fixture | `@codepawlhq/loupe/playwright` | Exports `auditPage`, `createIncrementalAudit` and `withLoupe` |
 | Bundled Chromium | `npx playwright-core install chromium` | Needed only if no local browser exists |
 
 ## Quickstart
@@ -54,6 +54,8 @@ npx skills add codepawl/loupe
    ```
 
    It prints `loupe PASS` or `loupe FAIL` with selectors, winning `css:` rules, and `fix:` hints.
+
+   When an invisible layer blocks a button, loupe can [try a CSS rule](docs/CHECKS.md#blocked-buttons) in the browser. It tests five points on the button, removes the rule and checks those points again. The report includes the rule and hit counts. Project files stay untouched.
 
 2. Audit all 5 responsive viewports and `@media` breakpoint edges.
 
@@ -91,6 +93,30 @@ console.log(formatAgentSummary(result));
 ```
 
 Use `withLoupe` from `@codepawlhq/loupe/playwright` inside Playwright Test to call `await loupe.assertClean()`.
+
+### Incremental CSS audits (experimental)
+
+For a static list with independent rows directly under `body`, keep a session open while editing individual styles. This API is available in the working tree.
+
+```js
+import { createIncrementalAudit } from "@codepawlhq/loupe/playwright";
+
+const session = createIncrementalAudit(page, "body > article");
+try {
+    const baseline = await session.scan();
+    await page.locator("#price").evaluate(node => { node.style.color = "#aaa"; });
+    const report = await session.scan();
+    console.log(baseline.mode, report.mode, report.reason, report.findings, report.warnings);
+} finally {
+    await session.dispose();
+}
+```
+
+The first scan runs a full audit and checks the smaller scan against it. Later scans revisit edited rows, their neighbors, the list boundaries and the surrounding UI. The session reuses the baseline focus and pixel checks. It can also reuse a successful overlay test after checking the current hit stack.
+
+Use this mode for local CSS edits on static pages. It supports changes such as color, width, height, margins, gaps, font size and pointer events. Structural changes, shared rules affecting more than 16 nodes, CSS transitions, media and many focus styles force a full scan. Check `report.mode` and `report.reason` for the actual path. Use `auditPage(page)` for final verification, especially on pages with application event handlers or styles that affect distant rows.
+
+[Run the comparison against full audits](bench/rust/README.md#check-incremental-css-edits).
 
 ## Benchmarks
 

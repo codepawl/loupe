@@ -3,7 +3,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { VIEWPORT_PRESETS, buildVlmHandoff, formatSummary, runProbe } from "../src/index.mjs";
+import { VIEWPORT_PRESETS, auditPage, createIncrementalAudit, buildVlmHandoff, formatAgentSummary, formatSummary, runProbe } from "../src/index.mjs";
+import { launchBrowser, loadPlaywright } from "../src/browser.mjs";
 
 async function withHtml(html, callback) {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "loupe-antislop-v06-"));
@@ -268,6 +269,431 @@ test("cramped-spacing bounds checks per visible edge while still catching crampe
         const finding = result.viewports[0].base.findings.find((item) => item.kind === "cramped-spacing");
         assert.ok(finding, formatSummary(result));
         assert.doesNotMatch(finding.message, /Infinity/);
+    });
+});
+
+test("large pages use Rust and retain the same findings when CSP blocks WebAssembly", async () => {
+    const browser = await launchBrowser(loadPlaywright([process.cwd()]));
+    try {
+        const page = await browser.newPage();
+        const rows = Array.from({ length: 790 }, (_, index) =>
+            `<button id="item${index}">Item ${index}</button>`).join("");
+        const markup = `<style>
+            button {width:96px;height:40px}
+            #second {margin-left:-20px}
+            .small {width:16px;height:16px;padding:0}
+            </style><button id="first">First</button><button id="second">Second</button>
+            <div><button class="small">A</button><button class="small">B</button></div>${rows}`;
+        const documents = [markup, `<meta http-equiv="Content-Security-Policy" content="script-src 'none'">${markup}`];
+        const reports = [];
+        for (const documentText of documents) {
+            await page.goto("data:text/html," + encodeURIComponent("<!doctype html>" + documentText));
+            await page.evaluate(() => {
+                window.wasmInstances = 0;
+                WebAssembly.Instance = new Proxy(WebAssembly.Instance, {
+                    construct(target, args) {
+                        const instance = Reflect.construct(target, args);
+                        if (instance.exports.sweep) window.wasmInstances++;
+                        return instance;
+                    },
+                });
+            });
+            const audit = await auditPage(page);
+            assert.ok(audit.findings.some(item => item.kind === "overlap"));
+            assert.ok(audit.warnings.some(item => item.kind === "crowded-targets"));
+            reports.push([audit.findings, audit.warnings]);
+            await page.addStyleTag({content: "#second {margin-left:0} .small {width:40px;height:40px}"});
+            const fixed = await auditPage(page);
+            assert.ok(!fixed.findings.some(item => item.kind === "overlap"));
+            assert.ok(!fixed.warnings.some(item => item.kind === "crowded-targets"));
+            assert.equal(await page.evaluate(() => window.wasmInstances), reports.length === 1 ? 1 : 0);
+        }
+        assert.deepEqual(reports[0], reports[1]);
+    } finally {
+        await browser.close();
+    }
+});
+
+test("full audits scope focus to open modals and recheck background controls on close", async () => {
+    const browser = await launchBrowser(loadPlaywright([process.cwd()]));
+    try {
+        const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+        await page.setContent(`<!doctype html><meta name="viewport" content="width=device-width">
+            <style>
+              #behind {position:fixed;bottom:10px;left:20px;width:80px;height:40px}
+              nav {position:fixed;inset:auto 0 0;height:60px;background:white}
+              [role=dialog] {position:fixed;top:100px;left:50px;background:white;padding:20px}
+              #inside {outline:none;box-shadow:none;width:90px;height:30px}
+              #close {margin-left:36px}
+            </style>
+            <button id="behind">Accept</button><nav>Home</nav>
+            <div role="dialog" aria-modal="true"><button id="inside">Details</button><button id="close">Close</button></div>`);
+        const open = await auditPage(page);
+        assert.ok(!open.findings.some(item => item.kind === "focus-obscured"));
+        assert.ok(open.warnings.some(item => item.kind === "focus-visible" && item.selector === "#inside"));
+        assert.ok(!open.warnings.some(item => item.kind === "tiny-target" && item.selector === "#close"));
+        await page.addStyleTag({ content: "#close {height:21px}" });
+        const resized = await auditPage(page);
+        assert.ok(resized.warnings.some(item => item.kind === "tiny-target" && item.selector === "#close"));
+        await page.evaluate(() => document.querySelector("[role=dialog]").remove());
+        const closed = await auditPage(page);
+        assert.ok(closed.findings.some(item => item.kind === "focus-obscured" && item.selector === "#behind"));
+    } finally {
+        await browser.close();
+    }
+});
+
+test("CSS attribution follows replaced styles and navigation in a reused tab", async () => {
+    const browser = await launchBrowser(loadPlaywright([process.cwd()]));
+    try {
+        const page = await browser.newPage();
+        for (const offset of [20, 26, 31]) {
+            const html = `<!doctype html><style>button{width:90px;height:42px} #a{margin-right:-${offset}px}</style>
+                <button id="a">Accept</button><button id="b">Decline</button>`;
+            if (offset === 20) await page.setContent(html);
+            if (offset === 26) await page.evaluate(() => {
+                document.querySelector("style").textContent = "button{width:90px;height:42px} #a{margin-right:-26px}";
+            });
+            if (offset === 31) await page.goto("data:text/html," + encodeURIComponent(html));
+            const audit = await auditPage(page);
+            const issue = audit.findings.find(item => item.kind === "overlap");
+            assert.ok(issue?.cssRule?.includes("-" + offset + "px"), JSON.stringify(issue));
+        }
+    } finally {
+        await browser.close();
+    }
+});
+
+test("the first audit after navigation still uses the large-page inspector and reads fresh text", async () => {
+    const browser = await launchBrowser(loadPlaywright([process.cwd()]));
+    try {
+        const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+        await page.setContent("<!doctype html><p>Previous page</p>");
+        await auditPage(page);
+        const markup = '<!doctype html><style>button{width:72px;height:36px} #text{color:#eee}</style>' +
+            '<p id="text">Check this contrast</p>' + '<button>Open</button>'.repeat(800);
+        await page.goto("data:text/html," + encodeURIComponent(markup));
+        await page.evaluate(() => {
+            window.sweeps = 0;
+            WebAssembly.Instance = new Proxy(WebAssembly.Instance, {
+                construct(target, args) {
+                    const instance = Reflect.construct(target, args);
+                    if (instance.exports.sweep) window.sweeps++;
+                    return instance;
+                },
+            });
+        });
+        const first = await auditPage(page);
+        assert.equal(await page.evaluate(() => window.sweeps), 1);
+        const lowContrast = item => item.kind === "contrast-check" && item.selector === "#text";
+        assert.ok([...first.findings, ...first.warnings].some(lowContrast));
+        await page.evaluate(() => {
+            const text = document.querySelector("#text");
+            text.textContent = "Updated";
+            text.style.color = "black";
+        });
+        const next = await auditPage(page);
+        assert.ok(![...next.findings, ...next.warnings].some(lowContrast));
+        assert.equal(await page.evaluate(() => window.sweeps), 1);
+    } finally {
+        await browser.close();
+    }
+});
+
+test("incremental scans keep independent edits, invalidate global changes and reset on navigation", async () => {
+    const browser = await launchBrowser(loadPlaywright([process.cwd()]));
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    const session = createIncrementalAudit(page, "body > article");
+    try {
+        const rows = Array.from({ length: 40 }, (_, index) =>
+            '<article><button id="btn' + index + '">Buy ' + index + '</button></article>').join("");
+        await page.setContent(`<!doctype html><meta name="viewport" content="width=device-width">
+            <style>article{height:50px;display:flex;align-items:center}button{width:90px;height:36px}</style>${rows}`);
+        const compare = async mode => {
+            const actual = await session.scan();
+            assert.equal(actual.mode, mode, actual.reason);
+            const expected = await auditPage(page);
+            assert.deepEqual(actual.result.viewports, expected.result.viewports);
+            assert.equal(actual.passed, expected.passed);
+            return actual;
+        };
+        await compare("full");
+        await page.evaluate(() => document.querySelector("#btn22").style.height = "14px");
+        const one = await compare("incremental");
+        assert.ok(one.warnings.some(item => item.selector === "#btn22" && item.kind === "tiny-target"));
+        await page.evaluate(() => document.querySelector("#btn13").style.height = "16px");
+        const both = await compare("incremental");
+        assert.equal(both.warnings.filter(item => item.kind === "tiny-target").length, 2);
+        await page.evaluate(() => document.querySelector("#btn22").style.removeProperty("height"));
+        const left = await compare("incremental");
+        assert.equal(left.warnings.filter(item => item.kind === "tiny-target").length, 1);
+        await page.evaluate(() => document.querySelector("#btn13").style.removeProperty("height"));
+        await compare("incremental");
+        await page.evaluate(() => document.styleSheets[0].cssRules[1].style.color = "#eee");
+        await compare("full");
+        await page.evaluate(() => document.body.insertAdjacentHTML("afterbegin", "<button></button>"));
+        await compare("full");
+        await page.goto("data:text/html,<!doctype html><p>Another document</p>");
+        await compare("full");
+        await session.dispose();
+        await assert.rejects(session.scan(), /disposed/);
+    } finally {
+        await session.dispose();
+        await browser.close();
+    }
+});
+
+test("repeated full audits read fresh styles, dynamic focus targets and a new document", async () => {
+    const browser = await launchBrowser(loadPlaywright([process.cwd()]));
+    try {
+        const page = await browser.newPage();
+        await page.setContent(`<!doctype html><style>
+            button { width: 80px; height: 36px; }
+            button:focus { outline: 2px solid black; }
+            button + button:focus { outline: none; box-shadow: none; }
+            .cover { position: absolute; inset: 0; opacity: 0; background: black; }
+        </style><button>Save</button><div class="cover"></div>
+        <script>
+            const save = document.querySelector("button");
+            save.addEventListener("focus", () => save.after(save.cloneNode(true)), {once:true});
+        </script>`);
+        const first = await auditPage(page);
+        assert.ok(first.findings.some(item => item.hitTest?.during === 5));
+        assert.ok(first.warnings.some(item => item.kind === "focus-visible"));
+        await page.addStyleTag({ content: ".cover { pointer-events:none } button + button:focus { outline: 2px solid blue }" });
+        const second = await auditPage(page);
+        assert.ok(!second.findings.some(item => item.kind === "click-intercepted"));
+        assert.ok(!second.warnings.some(item => item.kind === "focus-visible"));
+        await page.goto("data:text/html,<!doctype html><button></button>");
+        for (let i = 0; i < 2; i++) {
+            const report = await auditPage(page);
+            assert.ok(report.findings.some(item => item.kind === "unlabeled-control"));
+        }
+    } finally {
+        await browser.close();
+    }
+});
+
+test("a nested scrollport must have enough travel to clear the fixed bottom navigation", async () => {
+    const browser = await launchBrowser(loadPlaywright([process.cwd()]));
+    try {
+        const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+        await page.setContent(`<!doctype html><style>
+            body {margin:0} main {height:100vh;overflow:auto;box-sizing:border-box;padding-bottom:70px}
+            button {width:100%;height:60px} nav {position:fixed;bottom:0;width:100%;background:white}
+        </style><main><div style="height:790px"></div><button>Order</button></main><nav><button>Home</button></nav>`);
+        const overlaps = async () => (await auditPage(page, { checkFocus:false })).findings
+            .filter(item => ["overlap", "surface-overlap"].includes(item.kind));
+        assert.equal((await overlaps()).length, 0);
+        await page.evaluate(() => { document.querySelector("main").scrollTop = 3; });
+        await auditPage(page);
+        assert.equal(await page.locator("main").evaluate(node => node.scrollTop), 3);
+        await page.evaluate(() => { document.querySelector("main").scrollTop = 0; });
+        await page.addStyleTag({ content: "main {padding-bottom:0}" });
+        assert.ok((await overlaps()).length > 0);
+    } finally {
+        await browser.close();
+    }
+});
+
+test("mobile layout checks distinguish clipped, covered and unpainted content from intentional UI", async () => {
+    const browser = await launchBrowser(loadPlaywright([process.cwd()]));
+    try {
+        const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+        await page.setContent(`<!doctype html><meta name="viewport" content="width=device-width">
+            <style>
+                section { position: relative; width: 300px; overflow: hidden; }
+                .row { display: flex; }
+                .row div { flex: 0 0 340px; }
+                #scroll { overflow: auto; }
+                #badge { position: absolute; right: -10px; top: 0; width: 180px; }
+                p { margin: 0; }
+                button { width: 22px; height: 22px; }
+            </style>
+            <button id="mini" aria-label="Menu">+</button>
+            <section id="grid" class="row"><div>Wide column</div></section>
+            <section id="scroll" class="row"><div>Scrollable column</div></section>
+            <section id="clip"><table style="width:500px"><tr><td>Cells</td></tr></table></section>
+            <canvas id="empty"></canvas><canvas id="painted"></canvas>
+            <main style="margin-top:550px"><section id="feed"><p>Some longer text to overlap the label here</p>
+                <div id="badge">Overlapping label</div></section></main>`);
+        await page.evaluate(() => document.querySelector("#painted").getContext("2d").fillRect(0, 0, 200, 80));
+        const audit = () => auditPage(page, { checkFocus: false });
+        const report = await audit();
+        const selectors = kind => report.warnings.filter(item => item.kind === kind).map(item => item.selector);
+        assert.deepEqual(selectors("blank-canvas"), ["#empty"]);
+        assert.deepEqual(selectors("clipped-content"), ["#grid", "#clip", "#feed"]);
+        assert.deepEqual(selectors("tiny-target"), ["#mini"]);
+        assert.equal(selectors("text-collision").length, 1);
+        assert.doesNotMatch(report.agentSummary, /issue: undefined/);
+        await page.addStyleTag({ content: "section {overflow:auto} #badge {position:static} button {width:32px;height:32px}" });
+        await page.evaluate(() => document.querySelector("#empty").getContext("2d").fillRect(0, 0, 100, 40));
+        const fixed = await audit();
+        assert.ok(!fixed.warnings.some(item => ["tiny-target", "clipped-content", "blank-canvas", "text-collision"].includes(item.kind)));
+    } finally {
+        await browser.close();
+    }
+});
+
+test("hidden icon text cannot name a button, but sibling text, aria labels and image alt can", async () => {
+    const html = `<!doctype html><html lang="en"><head><title>Icon buttons</title></head><body>
+        <button id="menu"><span aria-hidden="true"><b>⋮</b></span></button>
+        <button id="close" aria-label="Close"><span aria-hidden="true">×</span></button>
+        <button id="send"><span aria-hidden="true">+</span><span>Send</span></button>
+        <button id="info"><img alt="About" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E"></button>
+        </body></html>`;
+    await withHtml(html, async (file) => {
+        const result = await runProbe({ file, viewports: [VIEWPORT_PRESETS.mobile], crawl: false, noScreenshots: true });
+        const issues = result.viewports[0].base.findings.filter(item => item.kind === "unlabeled-control");
+        assert.deepEqual(issues.map(item => item.selector), ["#menu"]);
+    });
+});
+
+test("click-intercepted catches transparent surfaces but respects visible menus and pass-through layers", async () => {
+    const html = `<!doctype html>
+    <html lang="en"><head><meta charset="utf-8"><title>Overlay hit tests</title>
+    <style>
+        section { position: relative; margin: 16px; }
+        button { width: 100%; height: 64px; }
+        .overlay { position: absolute; inset: 0; z-index: 2; background: white; opacity: 0; }
+        .overlay span { display: block; height: 100%; }
+        .pass { pointer-events: none; }
+        .visible { opacity: 1; }
+        .partial { width: 40%; }
+    </style></head><body>
+        <section><button id="book">Book</button><div class="overlay" aria-hidden="true"></div></section>
+        <section><button id="child">Continue</button><div class="overlay"><span></span></div></section>
+        <section><button id="pass">Save</button><div class="overlay pass"></div></section>
+        <section><button id="menu">Options</button><div class="overlay visible" role="menu">Menu</div></section>
+        <section><button id="partial">Back</button><div class="overlay partial"></div></section>
+        <section><button id="panel">Manage</button><div class="overlay visible">Panel</div></section>
+    </body></html>`;
+    await withHtml(html, async (filePath) => {
+        const result = await runProbe({ file: filePath, viewports: [VIEWPORT_PRESETS.mobile], crawl: false, noScreenshots: true });
+        const blocked = result.viewports[0].base.findings.filter((item) => item.kind === "click-intercepted");
+        assert.deepEqual(blocked.map((item) => item.selector).sort(), ["#book", "#child"], formatSummary(result));
+        for (const finding of blocked) {
+            assert.match(finding.message, /div\.overlay .*opacity: 0\)/);
+            assert.equal(finding.hitTest?.during, 5);
+            assert.match(finding.hitTest.css, /div\.overlay \{ pointer-events: none; \}/);
+        }
+        assert.match(formatAgentSummary(result), /hits: 0\/5 before, 5\/5 with temporary CSS, 0\/5 after rollback/);
+        assert.equal(result.passed, false);
+    });
+});
+
+test("hit tests isolate generated layers, restore the page and dispatch no clicks", async () => {
+    const browser = await launchBrowser(loadPlaywright([process.cwd()]));
+    try {
+        const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+        await page.setContent(`<!doctype html><html lang="en"><head><title>Cards</title><style>
+            section { position: relative; margin: 12px; }
+            button { width: 100%; height: 48px; }
+            #a::after, #b::before, #free::after, #cover, #a::before {
+                content: ""; position: absolute; inset: 0; z-index: 3;
+            }
+            #free::after, #a::before { pointer-events: none; }
+            #cover { background: white; opacity: 0; pointer-events: auto; }
+            </style></head><body>
+            <section id="a"><button id="save">Save</button></section>
+            <section id="b"><button id="play">Play</button></section>
+            <section id="free"><button id="go">Go</button></section>
+            <section><button id="order">Order</button><div id="cover"></div></section>
+            </body></html>`);
+        await page.evaluate(() => {
+            window.existingSheet = new CSSStyleSheet();
+            document.adoptedStyleSheets = [window.existingSheet];
+            window.clicks = 0;
+            document.addEventListener("click", () => window.clicks++);
+        });
+        const snapshot = () => page.evaluate(() => ({
+            original: document.adoptedStyleSheets.length === 1 && document.adoptedStyleSheets[0] === window.existingSheet,
+            clicks: window.clicks,
+            html: document.body.innerHTML,
+            hits: [...document.querySelectorAll("button")].map(button => {
+                const box = button.getBoundingClientRect();
+                return document.elementFromPoint(box.left + 16, box.top + 16).id;
+            }),
+        }));
+        const before = await snapshot();
+        assert.deepEqual(before.hits, ["a", "b", "go", "cover"]);
+        for (let attempt = 0; attempt < 2; attempt++) {
+            const report = await auditPage(page, { checkFocus: false });
+            const issues = report.findings.filter(item => item.kind === "click-intercepted");
+            assert.deepEqual(issues.map(item => item.selector), ["#save", "#play", "#order"]);
+            assert.deepEqual(issues.map(item => item.hitTest.selector), ["#a::after", "#b::before", "#cover"]);
+            for (const { hitTest } of issues) {
+                assert.deepEqual([hitTest.samples, hitTest.before, hitTest.during, hitTest.restored], [5, 0, 5, 0]);
+            }
+            assert.match(issues[2].cssRule, /#cover/);
+            assert.match(report.summary, /trial: #a::after/);
+            assert.match(report.agentSummary, /trial: #b::before/);
+            assert.deepEqual(await snapshot(), before);
+        }
+        // An interrupted browser read must never leave the trial active.
+        await page.evaluate(() => {
+            const original = document.elementFromPoint.bind(document);
+            window.interrupted = 0;
+            document.elementFromPoint = (x, y) => {
+                if (document.adoptedStyleSheets.length > 1) {
+                    window.interrupted++;
+                    throw new Error("Interrupted hit test");
+                }
+                return original(x, y);
+            };
+        });
+        const interrupted = await auditPage(page, { checkFocus: false });
+        assert.ok(await page.evaluate(() => window.interrupted > 0));
+        assert.deepEqual(await snapshot(), before);
+        assert.ok(interrupted.findings.some(item => item.selector === "#order" && !item.hitTest));
+        assert.doesNotMatch(interrupted.agentSummary, /trial:/);
+        await page.evaluate(() => { delete document.elementFromPoint; });
+        await page.addStyleTag({ content: "#a::after, #b::before, #cover { pointer-events: none; }" });
+        assert.deepEqual((await snapshot()).hits, ["save", "play", "go", "order"]);
+        const fixed = await auditPage(page, { checkFocus: false });
+        assert.equal(fixed.findings.some(item => item.kind === "click-intercepted"), false);
+    } finally {
+        await browser.close();
+    }
+});
+
+test("a second blocker, a partial recovery or an ambiguous selector cannot produce a CSS proof", async () => {
+    const html = `<!doctype html><html lang="en"><head><title>Layer stacks</title><style>
+        section { position: relative; margin: 12px; }
+        button { height: 48px; width: 100%; }
+        .layer { position: absolute; inset: 0; background: black; opacity: 0; }
+        .half { width: 50%; }
+        </style></head><body>
+        <section><button id="stack">Stack</button><div class="layer"></div><div class="layer"></div></section>
+        <section><button id="half">Half</button><div class="layer half"></div><div class="layer"></div></section>
+        <section><button id="dup">Duplicate</button><div class="layer" id="shared"></div></section>
+        <div id="shared"></div>
+        </body></html>`;
+    await withHtml(html, async (file) => {
+        const result = await runProbe({ file, viewports: [VIEWPORT_PRESETS.mobile], crawl: false, noScreenshots: true });
+        const issues = result.viewports[0].base.findings.filter(item => item.kind === "click-intercepted");
+        assert.deepEqual(issues.map(item => item.selector), ["#stack", "#half", "#dup"]);
+        assert.ok(issues.every(item => !item.hitTest));
+        assert.doesNotMatch(formatAgentSummary(result), /trial:/);
+    });
+});
+
+test("click-intercepted catches an invisible fixed backdrop after scrolling", async () => {
+    const html = `<!doctype html>
+    <html lang="en"><head><meta charset="utf-8"><title>Stale backdrop</title>
+    <style>
+        body { margin: 0; padding: 360px 24px 100vh; }
+        button { width: 100%; height: 64px; }
+        .backdrop { position: fixed; inset: 0; background: black; opacity: 0; }
+    </style></head><body>
+        <button id="submit">Submit</button><div class="backdrop"></div>
+        <script>window.scrollTo(0, 200)</script>
+    </body></html>`;
+    await withHtml(html, async (filePath) => {
+        const result = await runProbe({ file: filePath, viewports: [VIEWPORT_PRESETS.desktop], crawl: false, noScreenshots: true });
+        const blocked = result.viewports[0].base.findings.find((item) => item.kind === "click-intercepted");
+        assert.equal(blocked?.selector, "#submit", formatSummary(result));
+        assert.match(blocked.message, /div\.backdrop .*opacity: 0\)/);
     });
 });
 

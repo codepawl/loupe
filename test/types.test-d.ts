@@ -5,6 +5,7 @@ import {
     VIEWPORT_PRESETS,
     addTasteEntry,
     auditPage,
+    createIncrementalAudit,
     buildVariantReviewHtml,
     buildVlmHandoff,
     captureProofPack,
@@ -145,6 +146,7 @@ async function checkPublicTypes(browser: Browser): Promise<void> {
     void packet.shouldEscalate;
     void [
         auditPage,
+        createIncrementalAudit,
         withLoupe,
         decodePngBuffer,
         runDualCapturePixelContrast,

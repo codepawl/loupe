@@ -1,7 +1,7 @@
 import { inflateSync } from "node:zlib";
 
 const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
-const MAX_PIXEL_TARGETS = 6;
+export const MAX_PIXEL_TARGETS = 6;
 const GLYPH_DELTA_THRESHOLD = 5;
 const MIN_GLYPH_PIXELS = 8;
 
@@ -166,241 +166,243 @@ function rgbToHex(rgb) {
     );
 }
 
-export async function collectMediaBackedTextTargets(page) {
-    return page.evaluate((maxTargets) => {
-        const parseRgba = (value) => {
-            const match = String(value || "").match(/rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[,/\s]+([\d.]+))?/i);
-            if (!match) {
-                return null;
-            }
-            return [
-                Number(match[1]),
-                Number(match[2]),
-                Number(match[3]),
-                match[4] === undefined ? 1 : Number(match[4]),
-            ];
-        };
+export function collectPixelTargets(maxTargets, getStyle = node => window.getComputedStyle(node), getRect = node => node.getBoundingClientRect(), textRects, readText) {
+    const parseRgba = (value) => {
+        const match = String(value || "").match(/rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[,/\s]+([\d.]+))?/i);
+        if (!match) {
+            return null;
+        }
+        return [
+            Number(match[1]),
+            Number(match[2]),
+            Number(match[3]),
+            match[4] === undefined ? 1 : Number(match[4]),
+        ];
+    };
 
-        const isIgnored = (element) => {
-            let current = element;
-            while (current && current.nodeType === 1) {
-                const raw = current.getAttribute("data-loupe-ignore");
-                if (raw) {
-                    const tokens = raw
-                        .toLowerCase()
-                        .split(/[,\s]+/)
-                        .filter(Boolean);
-                    if (tokens.includes("*") || tokens.includes("all") || tokens.includes("pixel-contrast")) {
-                        return true;
-                    }
+    const isIgnored = (element) => {
+        let current = element;
+        while (current && current.nodeType === 1) {
+            const raw = current.getAttribute("data-loupe-ignore");
+            if (raw) {
+                const tokens = raw
+                    .toLowerCase()
+                    .split(/[,\s]+/)
+                    .filter(Boolean);
+                if (tokens.includes("*") || tokens.includes("all") || tokens.includes("pixel-contrast")) {
+                    return true;
                 }
-                current = current.parentElement;
             }
+            current = current.parentElement;
+        }
+        return false;
+    };
+
+    const isVisible = (element) => {
+        const style = getStyle(element);
+        if (style.display === "none" || style.visibility === "hidden" || parseFloat(style.opacity || "1") < 0.2) {
             return false;
-        };
+        }
+        const rect = getRect(element);
+        return rect.width >= 12 && rect.height >= 12;
+    };
 
-        const isVisible = (element) => {
-            const style = window.getComputedStyle(element);
-            if (style.display === "none" || style.visibility === "hidden" || parseFloat(style.opacity || "1") < 0.2) {
-                return false;
-            }
-            const rect = element.getBoundingClientRect();
-            return rect.width >= 12 && rect.height >= 12;
-        };
+    const describeElement = (element) => {
+        const tag = element.tagName.toLowerCase();
+        const cls =
+            typeof element.className === "string" && element.className.trim()
+                ? `.${element.className.trim().split(/\s+/).slice(0, 2).join(".")}`
+                : "";
+        const text = (element.innerText || element.textContent || "").replace(/\s+/g, " ").trim().slice(0, 32);
+        return text ? `${tag}${cls} "${text}"` : `${tag}${cls}`;
+    };
 
-        const describeElement = (element) => {
-            const tag = element.tagName.toLowerCase();
-            const cls =
-                typeof element.className === "string" && element.className.trim()
-                    ? `.${element.className.trim().split(/\s+/).slice(0, 2).join(".")}`
-                    : "";
-            const text = (element.innerText || element.textContent || "").replace(/\s+/g, " ").trim().slice(0, 32);
-            return text ? `${tag}${cls} "${text}"` : `${tag}${cls}`;
-        };
-
-        const buildSelector = (element) => {
-            if (element.id && /^[a-zA-Z][\w-]*$/.test(element.id)) {
-                return `#${element.id}`;
-            }
-            const parts = [];
-            let current = element;
-            for (let depth = 0; current && current.nodeType === 1 && current !== document.body && depth < 4; depth += 1) {
-                let part = current.tagName.toLowerCase();
-                if (current.id && /^[a-zA-Z][\w-]*$/.test(current.id)) {
-                    parts.unshift(`#${current.id}`);
-                    break;
-                }
-                const cls =
-                    typeof current.className === "string"
-                        ? current.className.trim().split(/\s+/).filter((token) => /^[a-zA-Z_-][\w-]*$/.test(token)).slice(0, 2)
-                        : [];
-                if (cls.length > 0) {
-                    part += `.${cls.join(".")}`;
-                }
-                const parent = current.parentElement;
-                if (parent) {
-                    const sameTag = Array.from(parent.children).filter((child) => child.tagName === current.tagName);
-                    if (sameTag.length > 1) {
-                        part += `:nth-of-type(${sameTag.indexOf(current) + 1})`;
-                    }
-                }
-                parts.unshift(part);
-                current = parent;
-            }
-            return parts.join(" > ");
-        };
-
-        const hasVisualBackdrop = (element, centerX, centerY) => {
-            const hitStack = document.elementsFromPoint(centerX, centerY);
-            let passedElement = false;
-            for (const node of hitStack) {
-                if (node === element || element.contains(node)) {
-                    passedElement = true;
-                    continue;
-                }
-                if (!passedElement) {
-                    continue;
-                }
-                if (node.matches("img, video, canvas")) {
-                    return true;
-                }
-                if (node.matches("svg")) {
-                    const svgRect = node.getBoundingClientRect();
-                    if (svgRect.width >= 48 && svgRect.height >= 48) {
-                        return true;
-                    }
-                }
-                const style = window.getComputedStyle(node);
-                const bgImage = style.backgroundImage || "none";
-                if (bgImage !== "none" && (bgImage.includes("url(") || bgImage.includes("gradient("))) {
-                    return true;
-                }
-                if (style.backdropFilter && style.backdropFilter !== "none") {
-                    return true;
-                }
-                const bgRgba = parseRgba(style.backgroundColor);
-                if (bgRgba && bgRgba[3] >= 0.98) {
-                    return false;
-                }
-            }
-            return false;
-        };
-
-        const getDirectTextRect = (element) => {
-            const range = document.createRange();
-            let minLeft = Infinity;
-            let minTop = Infinity;
-            let maxRight = -Infinity;
-            let maxBottom = -Infinity;
-            for (const child of element.childNodes) {
-                if (child.nodeType !== 3 || !child.textContent || child.textContent.trim().length < 2) {
-                    continue;
-                }
-                range.selectNodeContents(child);
-                for (const rect of range.getClientRects()) {
-                    if (rect.width < 2 || rect.height < 2) {
-                        continue;
-                    }
-                    minLeft = Math.min(minLeft, rect.left);
-                    minTop = Math.min(minTop, rect.top);
-                    maxRight = Math.max(maxRight, rect.right);
-                    maxBottom = Math.max(maxBottom, rect.bottom);
-                }
-            }
-            if (!Number.isFinite(minLeft)) {
-                return null;
-            }
-            return { left: minLeft, top: minTop, right: maxRight, bottom: maxBottom };
-        };
-
-        document.querySelectorAll("[data-loupe-pixel-id]").forEach((node) => {
-            node.removeAttribute("data-loupe-pixel-id");
-        });
-
-        const viewportWidth = window.innerWidth;
-        const viewportHeight = window.innerHeight;
-        const candidates = document.querySelectorAll("h1, h2, h3, h4, p, a, button, span, label, li");
-        const targets = [];
-
-        for (const element of candidates) {
-            if (targets.length >= maxTargets) {
+    const buildSelector = (element) => {
+        if (element.id && /^[a-zA-Z][\w-]*$/.test(element.id)) {
+            return `#${element.id}`;
+        }
+        const parts = [];
+        let current = element;
+        for (let depth = 0; current && current.nodeType === 1 && current !== document.body && depth < 4; depth += 1) {
+            let part = current.tagName.toLowerCase();
+            if (current.id && /^[a-zA-Z][\w-]*$/.test(current.id)) {
+                parts.unshift(`#${current.id}`);
                 break;
             }
-            if (element.disabled || element.closest('[disabled], [aria-disabled="true"], input, textarea, select, code, pre')) {
-                continue;
+            const cls =
+                typeof current.className === "string"
+                    ? current.className.trim().split(/\s+/).filter((token) => /^[a-zA-Z_-][\w-]*$/.test(token)).slice(0, 2)
+                    : [];
+            if (cls.length > 0) {
+                part += `.${cls.join(".")}`;
             }
-            if (isIgnored(element) || !isVisible(element)) {
-                continue;
+            const parent = current.parentElement;
+            if (parent) {
+                const sameTag = Array.from(parent.children).filter((child) => child.tagName === current.tagName);
+                if (sameTag.length > 1) {
+                    part += `:nth-of-type(${sameTag.indexOf(current) + 1})`;
+                }
             }
-            if (typeof element.getAnimations === "function" && element.getAnimations().some((animation) => animation.playState === "running")) {
-                continue;
-            }
-            const directText = Array.from(element.childNodes)
-                .filter((node) => node.nodeType === 3)
-                .map((node) => node.textContent.trim())
-                .join(" ")
-                .trim();
-            if (directText.length < 3) {
-                continue;
-            }
-            const textRect = getDirectTextRect(element);
-            if (!textRect) {
-                continue;
-            }
-            if (textRect.bottom <= 0 || textRect.top >= viewportHeight || textRect.right <= 0 || textRect.left >= viewportWidth) {
-                continue;
-            }
-            const style = window.getComputedStyle(element);
-            const fgRgba = parseRgba(style.color);
-            if (!fgRgba || fgRgba[3] < 0.2) {
-                continue;
-            }
-            // Check self background-image or backdrop layers behind the text center.
-            const selfBgImage = style.backgroundImage || "none";
-            const selfHasGradient = selfBgImage !== "none" && (selfBgImage.includes("url(") || selfBgImage.includes("gradient("));
-            const centerX = Math.max(0, Math.min(viewportWidth - 1, (textRect.left + textRect.right) / 2));
-            const centerY = Math.max(0, Math.min(viewportHeight - 1, (textRect.top + textRect.bottom) / 2));
-            const topNode = document.elementFromPoint(centerX, centerY);
-            if (!topNode || (topNode !== element && !element.contains(topNode) && !topNode.contains(element))) {
-                continue;
-            }
-            if (!selfHasGradient && !hasVisualBackdrop(element, centerX, centerY)) {
-                continue;
-            }
+            parts.unshift(part);
+            current = parent;
+        }
+        return parts.join(" > ");
+    };
 
-            const pixelId = String(targets.length + 1);
-            element.setAttribute("data-loupe-pixel-id", pixelId);
-            const fontSize = parseFloat(style.fontSize) || 16;
-            const fontWeight = parseInt(style.fontWeight, 10) || 400;
-            const isLarge = fontSize >= 24 || (fontSize >= 18.66 && fontWeight >= 700);
-            targets.push({
-                id: pixelId,
-                element: describeElement(element),
-                selector: buildSelector(element),
-                fontSize: Math.round(fontSize * 10) / 10,
-                fontWeight,
-                isLarge,
-                fgRgb: [fgRgba[0], fgRgba[1], fgRgba[2]],
-                rect: {
-                    left: Math.max(0, textRect.left - 2),
-                    top: Math.max(0, textRect.top - 2),
-                    right: Math.min(viewportWidth, textRect.right + 2),
-                    bottom: Math.min(viewportHeight, textRect.bottom + 2),
-                },
-            });
+    const hasVisualBackdrop = (element, centerX, centerY) => {
+        const hitStack = document.elementsFromPoint(centerX, centerY);
+        let passedElement = false;
+        for (const node of hitStack) {
+            if (node === element || element.contains(node)) {
+                passedElement = true;
+                continue;
+            }
+            if (!passedElement) {
+                continue;
+            }
+            if (node.matches("img, video, canvas")) {
+                return true;
+            }
+            if (node.matches("svg")) {
+                const svgRect = getRect(node);
+                if (svgRect.width >= 48 && svgRect.height >= 48) {
+                    return true;
+                }
+            }
+            const style = getStyle(node);
+            const bgImage = style.backgroundImage || "none";
+            if (bgImage !== "none" && (bgImage.includes("url(") || bgImage.includes("gradient("))) {
+                return true;
+            }
+            if (style.backdropFilter && style.backdropFilter !== "none") {
+                return true;
+            }
+            const bgRgba = parseRgba(style.backgroundColor);
+            if (bgRgba && bgRgba[3] >= 0.98) {
+                return false;
+            }
+        }
+        return false;
+    };
+
+    const getDirectTextRect = (element) => {
+        const range = textRects ? null : document.createRange();
+        let minLeft = Infinity;
+        let minTop = Infinity;
+        let maxRight = -Infinity;
+        let maxBottom = -Infinity;
+        for (let child = element.firstChild; child; child = child.nextSibling) {
+            if (child.nodeType !== 3 || !child.textContent || child.textContent.trim().length < 2) {
+                continue;
+            }
+            if (range) range.selectNodeContents(child);
+            for (const rect of textRects ? textRects(child) : range.getClientRects()) {
+                if (rect.width < 2 || rect.height < 2) {
+                    continue;
+                }
+                minLeft = Math.min(minLeft, rect.left);
+                minTop = Math.min(minTop, rect.top);
+                maxRight = Math.max(maxRight, rect.right);
+                maxBottom = Math.max(maxBottom, rect.bottom);
+            }
+        }
+        if (!Number.isFinite(minLeft)) {
+            return null;
+        }
+        return { left: minLeft, top: minTop, right: maxRight, bottom: maxBottom };
+    };
+
+    document.querySelectorAll("[data-loupe-pixel-id]").forEach((node) => {
+        node.removeAttribute("data-loupe-pixel-id");
+    });
+
+    const viewportWidth = window.innerWidth;
+    const viewportHeight = window.innerHeight;
+    const candidates = document.querySelectorAll("h1, h2, h3, h4, p, a, button, span, label, li");
+    const targets = [];
+
+    for (const element of candidates) {
+        if (targets.length >= maxTargets) {
+            break;
+        }
+        const directText = readText ? readText(element) : Array.from(element.childNodes)
+            .filter((node) => node.nodeType === 3)
+            .map((node) => node.textContent.trim())
+            .join(" ")
+            .trim();
+        if (directText.length < 3) {
+            continue;
+        }
+        const textRect = getDirectTextRect(element);
+        if (!textRect) {
+            continue;
+        }
+        if (textRect.bottom <= 0 || textRect.top >= viewportHeight || textRect.right <= 0 || textRect.left >= viewportWidth) {
+            continue;
+        }
+        if (element.disabled || element.closest('[disabled], [aria-disabled="true"], input, textarea, select, code, pre')) {
+            continue;
+        }
+        if (isIgnored(element) || !isVisible(element)) {
+            continue;
+        }
+        if (typeof element.getAnimations === "function" && element.getAnimations().some((animation) => animation.playState === "running")) {
+            continue;
+        }
+        const style = getStyle(element);
+        const fgRgba = parseRgba(style.color);
+        if (!fgRgba || fgRgba[3] < 0.2) {
+            continue;
+        }
+        // Check self background-image or backdrop layers behind the text center.
+        const selfBgImage = style.backgroundImage || "none";
+        const selfHasGradient = selfBgImage !== "none" && (selfBgImage.includes("url(") || selfBgImage.includes("gradient("));
+        const centerX = Math.max(0, Math.min(viewportWidth - 1, (textRect.left + textRect.right) / 2));
+        const centerY = Math.max(0, Math.min(viewportHeight - 1, (textRect.top + textRect.bottom) / 2));
+        const topNode = document.elementFromPoint(centerX, centerY);
+        if (!topNode || (topNode !== element && !element.contains(topNode) && !topNode.contains(element))) {
+            continue;
+        }
+        if (!selfHasGradient && !hasVisualBackdrop(element, centerX, centerY)) {
+            continue;
         }
 
-        return { targets, viewportWidth, viewportHeight };
-    }, MAX_PIXEL_TARGETS);
+        const pixelId = String(targets.length + 1);
+        element.setAttribute("data-loupe-pixel-id", pixelId);
+        const fontSize = parseFloat(style.fontSize) || 16;
+        const fontWeight = parseInt(style.fontWeight, 10) || 400;
+        const isLarge = fontSize >= 24 || (fontSize >= 18.66 && fontWeight >= 700);
+        targets.push({
+            id: pixelId,
+            element: describeElement(element),
+            selector: buildSelector(element),
+            fontSize: Math.round(fontSize * 10) / 10,
+            fontWeight,
+            isLarge,
+            fgRgb: [fgRgba[0], fgRgba[1], fgRgba[2]],
+            rect: {
+                left: Math.max(0, textRect.left - 2),
+                top: Math.max(0, textRect.top - 2),
+                right: Math.min(viewportWidth, textRect.right + 2),
+                bottom: Math.min(viewportHeight, textRect.bottom + 2),
+            },
+        });
+    }
+
+    return { targets, viewportWidth, viewportHeight };
 }
 
-export async function runDualCapturePixelContrast(page, ignoreRuleSet = new Set()) {
+export async function collectMediaBackedTextTargets(page) {
+    return page.evaluate(collectPixelTargets, MAX_PIXEL_TARGETS);
+}
+
+export async function runDualCapturePixelContrast(page, ignoreRuleSet = new Set(), prepared) {
     const empty = { findings: [], warnings: [], highlightBoxes: [], checked: 0 };
     if (ignoreRuleSet && ignoreRuleSet.has("pixel-contrast")) {
         return empty;
     }
 
-    const collected = await collectMediaBackedTextTargets(page).catch(() => null);
+    const collected = prepared ?? await collectMediaBackedTextTargets(page).catch(() => null);
     if (!collected || !Array.isArray(collected.targets) || collected.targets.length === 0) {
         return empty;
     }

@@ -415,7 +415,7 @@ test("formatSummary includes duration and truncation counts", () => {
         kind: "unlabeled-control",
         element: `button.btn-${index}`,
     }));
-    const manyWarnings = Array.from({ length: 7 }, (_, index) => ({
+    const manyWarnings = Array.from({ length: 12 }, (_, index) => ({
         kind: "tiny-target",
         element: `a.link-${index}`,
         size: "12x12px",
@@ -429,7 +429,7 @@ test("formatSummary includes duration and truncation counts", () => {
         durationMs: 2340,
         passed: false,
         totalFindings: 16,
-        totalWarnings: 7,
+        totalWarnings: 12,
         viewports: [
             {
                 viewport: "desktop-1280x720",
@@ -437,7 +437,7 @@ test("formatSummary includes duration and truncation counts", () => {
                 base: {
                     interactiveCount: 12,
                     findingsTotal: 10,
-                    warningsTotal: 7,
+                    warningsTotal: 12,
                     findings: manyFindings,
                     warnings: manyWarnings,
                     screenshot: null,
@@ -447,7 +447,8 @@ test("formatSummary includes duration and truncation counts", () => {
             },
         ],
     });
-    assert.match(summary, /loupe FAIL \(16 findings, 7 warnings\) in 2\.3s/);
+    assert.match(summary, /loupe FAIL \(16 findings, 12 warnings\) in 2\.3s/);
+    assert.match(summary, /a\.link-9/);
     assert.match(summary, /\.\.\. and 1 more runtime errors/);
     assert.match(summary, /\.\.\. and 2 more findings/);
     assert.match(summary, /\.\.\. and 2 more warnings/);

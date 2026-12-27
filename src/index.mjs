@@ -15,7 +15,7 @@ export {
 export { checkHoverGeometryShift } from "./hover.mjs";
 export { createMcpHandler, runMcpServer } from "./mcp.mjs";
 export { decodePngBuffer, runDualCapturePixelContrast } from "./pixel-contrast.mjs";
-export { auditPage, withLoupe } from "./playwright-bridge.mjs";
+export { auditPage, createIncrementalAudit, withLoupe } from "./playwright-bridge.mjs";
 export { runProbe, runProbeBatch } from "./probe.mjs";
 export { captureProofPack } from "./proof.mjs";
 export { detectLoginWall, discoverFrameworkRoutes, discoverRoutes, discoverSitemapRoutes } from "./routes.mjs";

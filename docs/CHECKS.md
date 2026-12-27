@@ -12,6 +12,16 @@ On local dev servers (React, Vue, Svelte, or Astro), `loupe` also extracts norma
 
 When a dialog is open (`dialog[open]`, `[role="dialog"]`, `[role="alertdialog"]`, or `[aria-modal="true"]`), checks scope inside the dialog and ignore full-screen backdrops. Failure screenshots capture the page before dismissing open or stuck overlays.
 
+## Blocked buttons
+
+When a layer covers a control, `click-intercepted` checks the center and four points inside the visible bounds. If all five hit the same layer, loupe can temporarily apply `pointer-events: none` to that layer. Eligible layers include transparent overlays and an ancestor's `::before` or `::after`.
+
+Loupe reports a trial only when all five points reach the control and removing the rule restores the original targets. The CLI prints the tested CSS and hit counts. JSON includes them in `finding.hitTest`. The original finding still fails the run.
+
+The probe uses `document.elementFromPoint`. It does not dispatch clicks, test event handlers or edit files. A successful trial confirms the hit targets at those points. An overlay can still serve a purpose elsewhere on the page.
+
+Loupe tries up to 12 rules per inspection. It skips ambiguous selectors and withholds a trial if a second layer still blocks any point.
+
 ## Findings (fail the run)
 
 Findings return exit code `1`.
@@ -48,7 +58,7 @@ Findings return exit code `1`.
 | `all-disabled-menu` | A visible floating menu has 2 or more items and every item is disabled. |
 | `undismissible-popover` | An opened popover or dialog fails to close on outside click or `Escape`. |
 | `focus-trap` | Pressing `Tab` inside an open modal escapes focus to the background page. |
-| `focus-obscured` | Tabbed focus lands behind fixed or sticky chrome (WCAG 2.2 SC 2.4.11). |
+| `focus-obscured` | Tabbed focus lands behind fixed or sticky chrome (WCAG 2.2 SC 2.4.11). While a modal is open, this check covers controls inside it. |
 | `broken-anchor-link` | A visible `href="#id"` link points to a missing target element. |
 | `click-intercepted` | An enabled visible control has `pointer-events: none` or is covered by another element. |
 | `click-error` | Clicking a safe control during crawl triggers a runtime error. |
@@ -63,7 +73,7 @@ Findings return exit code `1`.
 | `placeholder-copy` | Visible text contains leaked tokens such as `[object Object]`, `Invalid Date`, `Lorem ipsum`, or `$NaN`. |
 | `distorted-image` | A visible raster `<img>` is stretched by `1.35x` or more via `object-fit: fill`. |
 | `broken-image` | A visible `<img>` finishes loading with `naturalWidth === 0`. |
-| `unlabeled-control` | A button has no visible text, `aria-label`, `title`, or `aria-labelledby`. |
+| `unlabeled-control` | A button lacks label text, an image alternative, `aria-label`, `title` or `aria-labelledby`. Icons inside `aria-hidden="true"` do not count as labels. |
 | `unlabeled-input` | A visible form control (`input`, `select`, `textarea`) has no label, `aria-label`, `title`, or `placeholder`. |
 | `dark-mode-native-control-mismatch` | A dark page lacks `color-scheme: dark`, leaving native controls light. |
 
@@ -118,7 +128,13 @@ Findings return exit code `1`.
 | `unsized-media` | An image or video lacks intrinsic `width`/`height` attributes or `aspect-ratio`. |
 | `focus-visible` | Tabbed focus shows no outline or visual style change on the control, pseudos, parent, or first child. |
 | `silent-truncation` | Text overflows a clipped box with no `title` tooltip. |
-| `tiny-target` | An interactive control is smaller than `20x20px` (inline text links exempt). |
+| `tiny-target` | A control measures under 24 CSS pixels on mobile or under 20 on desktop. Compact controls below 24 on both axes also trigger this check. Exemptions include inline text links, controls with a large clickable label and isolated native text buttons with automatic height at least 20px and width at least 24px. |
+| `viewport-meta` | A narrow touch device displays a scaled page without a viewport meta tag. |
+| `tiny-text` | A paragraph or list item with at least 24 characters uses text smaller than 11px on mobile. |
+| `small-input-font` | An editable mobile field uses text smaller than 16px. Check zoom behavior on focus. |
+| `clipped-content` | A container cuts off a grid item, table, positioned label or line of text. |
+| `blank-canvas` | A large canvas has no visible pixels in a 64 by 32 sample. The check samples up to eight canvases. |
+| `text-collision` | Below the fold, an absolutely positioned label overlaps a line of text within the next viewport. This warning uses geometry without scrolling the page. |
 | `duplicate-control` | Duplicate search inputs, redundant back buttons, or identical sibling button labels. |
 | `slop-copy` | Opt-in (`--slop-copy`, on in `landing`) warning for generic AI marketing slogans. |
 | `dark-mode-native-control-mismatch` | Scrollable dark page lacks `color-scheme: dark` or custom scrollbar styling. |

@@ -65,6 +65,8 @@ const FIX_HINTS = Object.freeze({
     "unlabeled-control": "Add visible text, aria-label, title, or aria-labelledby to the button.",
     "unlabeled-input": "Attach a <label for=...> element or aria-label instead of relying on placeholder.",
     "crowded-targets": "Increase target size to >= 24x24px or add spacing so centers are >= 24px apart.",
+    "clipped-content": "Let the content wrap or make the container scrollable.",
+    "blank-canvas": "Check the drawing code and data loading after the page settles.",
     "tiny-target": "Increase hit area padding to at least 24x24px (44x44px recommended on mobile).",
     "nested-card-depth": "Flatten nested bordered/elevated cards to 1 to 2 visual levels using spacing.",
     "weak-hierarchy": "Scale H1 above body copy, keep body text >= 12px, and constrain prose near 60 to 65ch.",
@@ -81,6 +83,20 @@ const FIX_HINTS = Object.freeze({
     "console-error": "Resolve the error logged to the browser console.",
     "http-error": "Fix the failing network request returning HTTP >= 400.",
 });
+
+function formatHitTest(hitTest) {
+    const { before, during, restored, samples } = hitTest;
+    return `hits: ${before}/${samples} before, ${during}/${samples} with temporary CSS, ${restored}/${samples} after rollback`;
+}
+
+function appendFix(lines, finding) {
+    if (finding.hitTest) {
+        lines.push(`  trial: ${finding.hitTest.css}`);
+        lines.push(`  ${formatHitTest(finding.hitTest)}`);
+    } else if (FIX_HINTS[finding.kind]) {
+        lines.push(`  fix: ${FIX_HINTS[finding.kind]}`);
+    }
+}
 
 export function formatFindingDetail(finding) {
     if (
@@ -141,6 +157,9 @@ export function formatSummary(result) {
             const sourceSuffix = finding.source ? ` (${finding.source})` : "";
             const cssSuffix = finding.cssRule ? ` [css: ${finding.cssRule}]` : "";
             lines.push(`    - [${finding.kind}] ${formatFindingDetail(finding)}${sourceSuffix}${cssSuffix}`);
+            if (finding.hitTest) {
+                lines.push(`      trial: ${finding.hitTest.css} (${formatHitTest(finding.hitTest)})`);
+            }
         }
         const baseFindingsTotal = Math.max(report.base.findingsTotal, report.base.findings.length);
         const findingsOverflow = formatTruncationLine(baseFindingsTotal, shownFindings.length, "findings", "    ");
@@ -184,7 +203,7 @@ export function formatSummary(result) {
             lines.push(`    warnings (no-op clicks): ${report.deadControls.join(", ")}`);
         }
 
-        const shownWarnings = report.base.warnings.slice(0, 5);
+        const shownWarnings = report.base.warnings.slice(0, 10);
         for (const warning of shownWarnings) {
             const detail =
                 warning.message ||
@@ -359,9 +378,7 @@ export function formatAgentSummary(result) {
             if (finding.cssRule) {
                 lines.push(`  css: ${finding.cssRule}`);
             }
-            if (FIX_HINTS[finding.kind]) {
-                lines.push(`  fix: ${FIX_HINTS[finding.kind]}`);
-            }
+            appendFix(lines, finding);
         }
         if (baseShots && shownFindings.length > 0) {
             lines.push(`  ${baseShots}`);
@@ -386,9 +403,7 @@ export function formatAgentSummary(result) {
                     lines.push(`  where: ${where}`);
                 }
                 lines.push(`  issue: ${formatFindingDetail(finding)}`);
-                if (FIX_HINTS[finding.kind]) {
-                    lines.push(`  fix: ${FIX_HINTS[finding.kind]}`);
-                }
+                appendFix(lines, finding);
             }
             if (stateShots && stateFindings.length > 0) {
                 lines.push(`  ${stateShots}`);
@@ -401,7 +416,7 @@ export function formatAgentSummary(result) {
             lines.push(`  fix: Wire click handlers or mark purely decorative elements inert.`);
         }
 
-        const shownWarnings = report.base.warnings.slice(0, 6);
+        const shownWarnings = report.base.warnings.slice(0, 10);
         for (const warning of shownWarnings) {
             const detail =
                 warning.message ||

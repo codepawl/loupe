@@ -1,3 +1,4 @@
+import { trackRows } from "./incremental.mjs";
 import { runAxeAudit } from "./a11y.mjs";
 import { collectSearchRoots } from "./browser.mjs";
 import { enrichFindingsWithCssBlame } from "./css-blame.mjs";
@@ -14,15 +15,38 @@ function filterByIgnoreRules(items, ignoreRuleSet) {
 }
 
 export async function auditPage(page, options = {}) {
+    return runAudit(page, options);
+}
+
+async function runAudit(page, options, session) {
     const startedAt = Date.now();
     const ignoreRuleSet = new Set(Array.isArray(options.ignoreRules) ? options.ignoreRules : []);
     const strictWarnings = Boolean(options.strictWarnings);
-    const inspection = await inspectPageState(page, { slopCopy: Boolean(options.slopCopy) });
+    const pixels = options.pixelContrast !== false && !ignoreRuleSet.has("pixel-contrast");
+    const focus = options.checkFocus !== false && (!ignoreRuleSet.has("focus-visible") || !ignoreRuleSet.has("focus-obscured"));
+    const inspection = await inspectPageState(page, {
+        slopCopy: Boolean(options.slopCopy),
+        pixels,
+        focus: focus && !options.a11y,
+        tracker: session?.tracker,
+        textWords: session?.metrics.textWords,
+    });
+    if (inspection.fallback) return inspection;
+    if (session) {
+        session.scanned = inspection.scanned;
+        session.changed = inspection.changed;
+        // The fast path requires stable membership and dimensions. Read global
+        // totals from the verified baseline, preserving live local pill changes.
+        session.initialPills ??= inspection.metrics.pillCount;
+        const pillDelta = inspection.metrics.pillCount - session.initialPills;
+        inspection.metrics = { ...session.metrics, pillCount: session.metrics.pillCount + pillDelta };
+        inspection.interactiveCount = session.metrics.interactiveCount;
+    }
     const findings = filterByIgnoreRules([...inspection.findings], ignoreRuleSet);
     const warnings = filterByIgnoreRules([...inspection.warnings], ignoreRuleSet);
 
-    if (options.pixelContrast !== false && !ignoreRuleSet.has("pixel-contrast")) {
-        const pixelResult = await runDualCapturePixelContrast(page, ignoreRuleSet);
+    if (pixels) {
+        const pixelResult = await runDualCapturePixelContrast(page, ignoreRuleSet, inspection.pixelTargets);
         findings.push(...pixelResult.findings);
         warnings.push(...pixelResult.warnings);
     }
@@ -36,8 +60,8 @@ export async function auditPage(page, options = {}) {
         warnings.push(...axeResult.warnings);
     }
 
-    if (options.checkFocus !== false && (!ignoreRuleSet.has("focus-visible") || !ignoreRuleSet.has("focus-obscured"))) {
-        const focusWarnings = await checkFocusVisibility(page);
+    if (focus) {
+        const focusWarnings = await checkFocusVisibility(page, undefined, inspection.focusProbe);
         if (!ignoreRuleSet.has("focus-visible")) {
             warnings.push(...focusWarnings);
         }
@@ -47,7 +71,22 @@ export async function auditPage(page, options = {}) {
     }
 
     if (findings.length > 0 && typeof page.context === "function") {
-        await enrichFindingsWithCssBlame(page.context(), page, findings);
+        if (session && findings.length <= 8) {
+            const missing = [];
+            for (const [index, finding] of findings.entries()) {
+                const key = inspection.styleKeys[index];
+                if (!key || !session.rules.has(key)) missing.push(finding);
+                else if (session.rules.get(key)) finding.cssRule = session.rules.get(key);
+            }
+            await enrichFindingsWithCssBlame(page.context(), page, missing);
+            if (session.rules.size > 256) session.rules.clear();
+            for (const [index, finding] of findings.entries()) {
+                const key = inspection.styleKeys[index];
+                if (key) session.rules.set(key, finding.cssRule);
+            }
+        } else {
+            await enrichFindingsWithCssBlame(page.context(), page, findings);
+        }
     }
 
     const viewport = typeof page.viewportSize === "function" ? page.viewportSize() : null;
@@ -96,6 +135,57 @@ export async function auditPage(page, options = {}) {
             if (!passed) {
                 throw new Error(`loupe audit failed:\n${agentSummary}`);
             }
+        },
+    };
+}
+
+// Experimental for static lists. A new session always starts with a full audit.
+export function createIncrementalAudit(page, rowSelector) {
+    if (!rowSelector?.trim()) throw new TypeError("Expected a nonempty CSS row selector");
+    let state;
+    let closed = false;
+    let queue = Promise.resolve();
+    const partial = { checkFocus: false, pixelContrast: false };
+    const clear = async () => {
+        if (!state) return;
+        const { tracker } = state;
+        state = undefined;
+        await tracker.evaluate(handle => handle.dispose()).catch(() => {});
+        await tracker.dispose().catch(() => {});
+    };
+    const scan = async () => {
+        let reason = "initial";
+        if (state) {
+            const delta = await runAudit(page, partial, state);
+            if (!delta.fallback) {
+                return { ...delta, mode: "incremental", scanned: state.scanned, changed: state.changed };
+            }
+            reason = delta.fallback;
+            await clear();
+        }
+        const full = await auditPage(page);
+        const metrics = full.result.viewports[0].base.metrics;
+        const tracker = await page.evaluateHandle(trackRows, rowSelector);
+        state = { tracker, metrics, rules: new Map() };
+        const preview = await runAudit(page, partial, state);
+        const sameIssues = !preview.fallback &&
+            JSON.stringify([full.findings, full.warnings]) === JSON.stringify([preview.findings, preview.warnings]);
+        if (!sameIssues) {
+            reason = preview.fallback || "baseline has nonlocal issues";
+            await clear();
+        }
+        return { ...full, mode: "full", reason, scanned: metrics.domElements, changed: 0 };
+    };
+    return {
+        scan() {
+            if (closed) return Promise.reject(new Error("Incremental audit disposed"));
+            const next = queue.then(scan);
+            queue = next.then(() => {}, clear);
+            return next;
+        },
+        dispose() {
+            closed = true;
+            return queue.then(clear);
         },
     };
 }

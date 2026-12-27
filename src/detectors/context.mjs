@@ -22,6 +22,11 @@ export function createInspectContext(evalOptions) {
         return rectCache.get(element);
     };
 
+    const lookup = evalOptions.scope?.lookup ?? (selector => document.querySelectorAll(selector));
+    const firstMatch = evalOptions.scope ? selector => lookup(selector)[0] : selector => document.querySelector(selector);
+    const closedDetailsPresent = Boolean(firstMatch("details:not([open])"));
+    const hiddenSelector = '[hidden], [aria-hidden="true"]';
+    const hiddenPresent = Boolean(firstMatch(hiddenSelector));
     const isVisible = (element) => {
         if (visibilityCache.has(element)) {
             return visibilityCache.get(element);
@@ -29,7 +34,7 @@ export function createInspectContext(evalOptions) {
         let visible = false;
         let inClosedDetails = false;
         for (
-            let closedDetails = element.parentElement?.closest("details:not([open])");
+            let closedDetails = closedDetailsPresent && element.parentElement?.closest("details:not([open])");
             closedDetails;
             closedDetails = closedDetails.parentElement?.closest("details:not([open])")
         ) {
@@ -39,7 +44,7 @@ export function createInspectContext(evalOptions) {
                 break;
             }
         }
-        if (!inClosedDetails && !element.closest('[hidden], [hidden="until-found"], [aria-hidden="true"]')) {
+        if (!inClosedDetails && (!hiddenPresent || !element.closest(hiddenSelector))) {
             const style = getStyle(element);
             if (style.display !== "none" && style.visibility !== "hidden" && parseFloat(style.opacity) !== 0) {
                 const box = getRect(element);
@@ -82,7 +87,7 @@ export function createInspectContext(evalOptions) {
         return false;
     };
 
-    const readNormalizedLabel = (element) => {
+    const computeLabel = (element) => {
         const ariaLabel = element.getAttribute("aria-label") || "";
         if (ariaLabel.trim()) {
             return ariaLabel.trim().replace(/\s+/g, " ");
@@ -91,10 +96,18 @@ export function createInspectContext(evalOptions) {
         if (titleText.trim()) {
             return titleText.trim().replace(/\s+/g, " ");
         }
-        const rawText = typeof element.innerText === "string" && element.innerText.trim()
-            ? element.innerText
-            : element.textContent || "";
+        const rendered = element.innerText;
+        const rawText = rendered?.trim() ? rendered : element.textContent || "";
         return rawText.trim().replace(/\s+/g, " ");
+    };
+
+    const labels = new WeakMap();
+    const readNormalizedLabel = element => {
+        const cached = labels.get(element);
+        if (cached !== undefined) return cached;
+        const label = computeLabel(element);
+        labels.set(element, label);
+        return label;
     };
 
     const describeElement = (element) => {
@@ -107,6 +120,27 @@ export function createInspectContext(evalOptions) {
         const description = `${element.tagName.toLowerCase()}${idPart}${classPart ? "." + classPart : ""}${label ? ` "${label}"` : ""}`;
         descriptionCache.set(element, description);
         return description;
+    };
+
+    // Build each sibling list once, even for long tables of repeated controls.
+    const siblingGroups = new WeakMap();
+    const siblingIndex = element => {
+        const parent = element.parentElement;
+        let groups = siblingGroups.get(parent);
+        if (!groups) {
+            groups = new Map();
+            for (const child of parent.children) {
+                let group = groups.get(child.tagName);
+                if (!group) {
+                    group = new Map();
+                    groups.set(child.tagName, group);
+                }
+                group.set(child, group.size + 1);
+            }
+            siblingGroups.set(parent, groups);
+        }
+        const group = groups.get(element.tagName);
+        return group?.size > 1 ? group.get(element) : 0;
     };
 
     const buildCssSelector = (element) => {
@@ -134,10 +168,8 @@ export function createInspectContext(evalOptions) {
             if (depth === 0 && ariaLabel && ariaLabel.length <= 32) {
                 segment += `[aria-label="${ariaLabel.replace(/"/g, '\\"')}"]`;
             } else if (current.parentElement) {
-                const sameTagSiblings = [...current.parentElement.children].filter((sibling) => sibling.tagName === current.tagName);
-                if (sameTagSiblings.length > 1) {
-                    segment += `:nth-of-type(${sameTagSiblings.indexOf(current) + 1})`;
-                }
+                const index = siblingIndex(current);
+                if (index) segment += `:nth-of-type(${index})`;
             }
             parts.unshift(segment);
             if (current.matches("header, nav, main, aside, footer, section, article, form") && depth > 0) {
@@ -432,19 +464,50 @@ export function createInspectContext(evalOptions) {
         return layer;
     };
 
-    const getTightTextRect = (element) => {
+    // Range measurements are valid for this inspection only. Keep fragment
+    // boundaries for multiline text, including bidirectional runs.
+    const textRange = document.createRange();
+    const fragments = new WeakMap();
+    const textRects = node => {
+        let rects = fragments.get(node);
+        if (!rects) {
+            textRange.selectNodeContents(node);
+            rects = textRange.getClientRects();
+            fragments.set(node, rects);
+        }
+        return rects;
+    };
+    const directText = element => {
+        const first = element.firstChild;
+        if (!first) return "";
+        if (!first.nextSibling) return first.nodeType === 3 ? first.data.trim() : "";
+        const parts = [];
+        for (let node = first; node; node = node.nextSibling) {
+            if (node.nodeType === 3) parts.push(node.data.trim());
+        }
+        return parts.join(" ").trim();
+    };
+    const tightRects = new WeakMap();
+    const getTightTextRect = element => {
+        if (tightRects.has(element)) return tightRects.get(element);
+        const bounds = measureText(element);
+        tightRects.set(element, bounds);
+        return bounds;
+    };
+    const measureText = (element) => {
         let left = Infinity;
         let top = Infinity;
         let right = -Infinity;
         let bottom = -Infinity;
         let found = false;
-        const range = document.createRange();
-        for (const node of element.childNodes) {
+        for (let node = element.firstChild; node; node = node.nextSibling) {
             if (node.nodeType !== 3 || !node.textContent || !node.textContent.trim()) {
                 continue;
             }
-            range.selectNodeContents(node);
-            const rect = range.getBoundingClientRect();
+            const rects = textRects(node);
+            if (!rects.length) continue;
+            if (rects.length > 1) textRange.selectNodeContents(node);
+            const rect = rects.length === 1 ? rects[0] : textRange.getBoundingClientRect();
             if (rect.width <= 1 || rect.height <= 1) {
                 continue;
             }
@@ -462,13 +525,11 @@ export function createInspectContext(evalOptions) {
 
     const countTextLines = (element) => {
         const lineTops = [];
-        const range = document.createRange();
-        for (const node of element.childNodes) {
+        for (let node = element.firstChild; node; node = node.nextSibling) {
             if (node.nodeType !== 3 || !node.textContent || !node.textContent.trim()) {
                 continue;
             }
-            range.selectNodeContents(node);
-            for (const rect of range.getClientRects()) {
+            for (const rect of textRects(node)) {
                 if (rect.width <= 1 || rect.height <= 1) {
                     continue;
                 }
@@ -512,9 +573,17 @@ export function createInspectContext(evalOptions) {
         return composited;
     };
 
-    const visibleElements = [...document.querySelectorAll("body *")].filter(
-        (element) => !element.closest("svg, canvas, script, style, noscript") && isVisible(element) && !isVisuallyHidden(element)
-    );
+    const bodyNodes = evalOptions.scope?.bodyNodes ?? document.querySelectorAll("body *");
+    const visibleElements = [];
+    const backdrops = [];
+    for (let i = 0; i < bodyNodes.length; i++) {
+        const element = bodyNodes[i];
+        if (element.closest("svg, canvas, script, style, noscript")) continue;
+        // Decorative layers may be aria-hidden. Keep them for backdrop checks.
+        const position = getStyle(element).position;
+        if (position === "absolute" || position === "fixed") backdrops.push(element);
+        if (isVisible(element) && !isVisuallyHidden(element)) visibleElements.push(element);
+    }
     const activeModals = visibleElements.filter(
         (element) =>
             element.matches('dialog[open], [role="dialog"], [role="alertdialog"], [aria-modal="true"]') &&
@@ -524,6 +593,30 @@ export function createInspectContext(evalOptions) {
     const allElements = activeModal
         ? visibleElements.filter((element) => element === activeModal || activeModal.contains(element))
         : visibleElements;
+    // Native selector matching avoids a separate JS pass per sparse rule.
+    // Preserve the modal and visibility constraints of allElements.
+    const scope = new Set(allElements);
+    const select = selector => {
+        if (evalOptions.scope) return allElements.filter(node => node.matches(selector));
+        const nodes = document.querySelectorAll(selector);
+        const out = [];
+        for (let i = 0; i < nodes.length; i++) {
+            if (scope.has(nodes[i])) out.push(nodes[i]);
+        }
+        return out;
+    };
+    const anchored = [];
+    const floating = [];
+    for (const element of allElements) {
+        const position = getStyle(element).position;
+        const free = position === "fixed" || position === "absolute";
+        if (position === "fixed" || position === "sticky") anchored.push(element);
+        if (free || element.matches('dialog[open], [role="dialog"], [role="alertdialog"], [aria-modal="true"], [role="menu"], [role="listbox"], [popover]:popover-open')) {
+            floating.push(element);
+        }
+    }
+    const containers = allElements.filter(element => element.childElementCount > 0);
+    const groups = containers.filter(element => element.childElementCount >= 2);
     const interactive = allElements.filter(
         (element) =>
             element.matches('button, [role="button"], [role="tab"], input:not([type="hidden"]), select, textarea, a[href]') &&
@@ -586,8 +679,14 @@ export function createInspectContext(evalOptions) {
     };
 
     const attachSelectorMap = () => {
+        // Keep first-match and duplicate source resolution in document order.
+        // No selector or framework lookup is needed for unrelated elements.
+        const keys = new Set([...findings, ...warnings].map(item => item.first || item.element).filter(Boolean));
+        const tags = new Set([...keys].map(key => key.split(/[.# ]/, 1)[0]));
         for (const element of allElements) {
+            if (!tags.has(element.tagName.toLowerCase())) continue;
             const desc = describeElement(element);
+            if (!keys.has(desc)) continue;
             if (!descriptionToElement.has(desc)) {
                 descriptionToElement.set(desc, element);
             }
@@ -621,8 +720,8 @@ export function createInspectContext(evalOptions) {
 
     const buttonCount = interactive.filter((element) => element.matches('button, [role="button"], [role="tab"]')).length;
     const linkCount = interactive.filter((element) => element.matches("a[href]")).length;
-    const textWords = (document.body?.innerText || "").trim().split(/\s+/).filter(Boolean).length;
-    const mainElement = document.querySelector('main, [role="main"]');
+    const textWords = evalOptions.scope?.textWords ?? (document.body?.innerText || "").trim().split(/\s+/).filter(Boolean).length;
+    const mainElement = firstMatch('main, [role="main"]');
     let mainVisible = false;
     let mainWidth = 0;
     if (mainElement) {
@@ -631,7 +730,7 @@ export function createInspectContext(evalOptions) {
             mainWidth = Math.round(getRect(mainElement).width);
         }
     }
-    const otherPaneVisible = [...document.querySelectorAll('aside, nav, [role="complementary"]')].some((pane) => {
+    const otherPaneVisible = [...lookup('aside, nav, [role="complementary"]')].some((pane) => {
         if (mainElement && mainElement.contains(pane)) {
             return false;
         }
@@ -671,6 +770,8 @@ export function createInspectContext(evalOptions) {
 
     return {
         evalOptions,
+        lookup,
+        firstMatch,
         getStyle,
         getRect,
         isVisible,
@@ -697,6 +798,14 @@ export function createInspectContext(evalOptions) {
         activeModal,
         activeModals,
         allElements,
+        containers,
+        select,
+        backdrops: activeModal ? [] : backdrops,
+        anchored,
+        floating,
+        groups,
+        textRects,
+        directText,
         interactive,
         interactiveBoxes,
         findings,

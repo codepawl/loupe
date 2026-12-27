@@ -27,6 +27,18 @@ export interface LoupeFixture {
 
 export declare function auditPage(page: unknown, options?: AuditPageOptions): Promise<AuditPageReport>;
 
+export interface IncrementalAuditReport extends AuditPageReport {
+    mode: "full" | "incremental";
+    reason?: string;
+    scanned: number;
+    changed: number;
+}
+
+export declare function createIncrementalAudit(page: unknown, rowSelector: string): {
+    scan(): Promise<IncrementalAuditReport>;
+    dispose(): Promise<void>;
+};
+
 export declare function withLoupe<T extends { extend: (fixtures: Record<string, unknown>) => unknown }>(
     baseTest: T,
     defaultOptions?: AuditPageOptions

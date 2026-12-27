@@ -2,10 +2,10 @@ const CSS_BLAME_MAX_FINDINGS = 8;
 
 const CULPRIT_PROPERTIES_BY_KIND = Object.freeze({
     "horizontal-overflow": ["width", "min-width", "max-width", "inline-size", "overflow", "overflow-x", "margin-left", "margin-right"],
-    overlap: ["position", "top", "left", "right", "bottom", "z-index", "margin-top", "margin-left", "transform"],
+    overlap: ["position", "top", "left", "right", "bottom", "z-index", "margin-top", "margin-left", "margin-right", "margin-bottom", "transform"],
     "surface-overlap": ["position", "top", "left", "right", "bottom", "z-index", "padding-top", "margin-top", "scroll-margin-top"],
     "text-occluded": ["position", "top", "z-index", "padding-top", "margin-top"],
-    "text-collision": ["position", "top", "left", "line-height", "margin-top", "margin-left", "transform"],
+    "text-collision": ["position", "top", "left", "line-height", "margin-top", "margin-left", "margin-right", "margin-bottom", "transform"],
     "bad-control-wrap": ["width", "max-width", "white-space", "flex-basis", "flex-shrink"],
     "grid-blowout": ["width", "min-width", "max-width", "overflow", "overflow-x", "grid-template-columns"],
     "viewport-clip": ["width", "max-width", "left", "right", "position", "transform"],
@@ -104,6 +104,26 @@ function resolveCssBlame(matchedStyles, sheetUrls, culpritProperties) {
     return "";
 }
 
+// The browser closes the session with its page. Reuse only the connection
+// and stylesheet URLs, never matched rules or DOM nodes from an earlier scan.
+const sessions = new WeakMap();
+
+async function openSession(context, page) {
+    const cdpSession = await context.newCDPSession(page);
+    const sheetUrls = new Map();
+    cdpSession.on("CSS.styleSheetAdded", ({ header }) => {
+        if (header?.styleSheetId) sheetUrls.set(header.styleSheetId, header.sourceURL || "");
+    });
+    cdpSession.on("CSS.styleSheetRemoved", ({ styleSheetId }) => sheetUrls.delete(styleSheetId));
+    try {
+        await cdpSession.send("DOM.enable");
+        return { cdpSession, sheetUrls };
+    } catch (error) {
+        await cdpSession.detach().catch(() => {});
+        throw error;
+    }
+}
+
 export async function enrichFindingsWithCssBlame(context, page, findings) {
     if (!context || !page || !Array.isArray(findings) || findings.length === 0) {
         return;
@@ -118,32 +138,34 @@ export async function enrichFindingsWithCssBlame(context, page, findings) {
         return;
     }
 
-    let cdpSession = null;
-    try {
-        cdpSession = await context.newCDPSession(page);
-        const sheetUrls = new Map();
-        cdpSession.on("CSS.styleSheetAdded", (event) => {
-            const header = event && event.header;
-            if (header && header.styleSheetId) {
-                sheetUrls.set(header.styleSheetId, header.sourceURL || "");
-            }
+    let pending = sessions.get(page);
+    if (!pending) {
+        // Request the current DOM root while Chrome indexes the first stylesheets.
+        pending = openSession(context, page).then(session => {
+            session.ready = session.cdpSession.send("CSS.enable");
+            return session;
         });
-        await cdpSession.send("DOM.enable");
-        await cdpSession.send("CSS.enable");
-        const docResult = await cdpSession.send("DOM.getDocument", { depth: 0 });
-        const rootNodeId = docResult && docResult.root ? docResult.root.nodeId : 0;
+        sessions.set(page, pending);
+    }
+    try {
+        const { cdpSession, sheetUrls, ready } = await pending;
+        const [docResult] = await Promise.all([cdpSession.send("DOM.getDocument", { depth: 0 }), ready]);
+        const rootNodeId = docResult?.root?.nodeId;
         if (!rootNodeId) {
             return;
         }
-        for (const finding of targets) {
+        await Promise.all(targets.map(async finding => {
             try {
+                // A covered button's own CSS does not explain the overlay.
+                const selector = finding.hitTest?.selector ?? finding.selector;
+                if (finding.hitTest && /::(before|after)$/.test(selector)) return;
                 const queryResult = await cdpSession.send("DOM.querySelector", {
                     nodeId: rootNodeId,
-                    selector: finding.selector,
+                    selector,
                 });
                 const nodeId = queryResult ? queryResult.nodeId : 0;
                 if (!nodeId) {
-                    continue;
+                    return;
                 }
                 const matchedStyles = await cdpSession.send("CSS.getMatchedStylesForNode", { nodeId });
                 const blame = resolveCssBlame(matchedStyles, sheetUrls, CULPRIT_PROPERTIES_BY_KIND[finding.kind]);
@@ -153,12 +175,11 @@ export async function enrichFindingsWithCssBlame(context, page, findings) {
             } catch {
                 // Skip individual node failures (detached nodes, cross-origin shadow DOM).
             }
-        }
+        }));
     } catch {
-        // Keep probe resilient if CDP domain is unavailable.
-    } finally {
-        if (cdpSession) {
-            await cdpSession.detach().catch(() => {});
+        if (sessions.get(page) === pending) {
+            sessions.delete(page);
+            await pending.then(({ cdpSession }) => cdpSession.detach()).catch(() => {});
         }
     }
 }

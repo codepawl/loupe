@@ -11,8 +11,8 @@ export function runSpacingDetectors(ctx) {
         boxOf,
         viewportWidth,
         getFloatingLayer,
-        activeModal,
         allElements,
+        groups,
         interactive,
         findings,
         warnings,
@@ -69,21 +69,15 @@ export function runSpacingDetectors(ctx) {
     const backdropNamePattern =
         /\b(backdrop|background|hero[-_]?bg|bg[-_]?(layer|image|media|wrap|canvas|video)|ambient|hero[-_]?wave)\b/i;
 
-    const backdropCandidates = activeModal ? [] : Array.from(document.body ? document.body.querySelectorAll("*") : []);
-    for (const element of backdropCandidates) {
-        if (element.closest("svg, canvas, script, style, noscript")) {
-            continue;
-        }
+    for (const element of ctx.backdrops) {
+        const style = getStyle(element);
         if (isInsideFlaggedBackdrop(element) || !isRenderedBackdrop(element)) {
             continue;
         }
         if (element.matches("html, body")) {
             continue;
         }
-        const style = getStyle(element);
-        if (style.position !== "absolute" && style.position !== "fixed") {
-            continue;
-        }
+
         const numericZ = style.zIndex === "auto" ? NaN : Number(style.zIndex);
         if (getFloatingLayer(element) !== null && !(Number.isFinite(numericZ) && numericZ <= 0)) {
             continue;
@@ -286,9 +280,7 @@ export function runSpacingDetectors(ctx) {
         });
         let textNode;
         while ((textNode = walker.nextNode())) {
-            const range = document.createRange();
-            range.selectNodeContents(textNode);
-            const rects = Array.from(range.getClientRects()).filter((rect) => rect.width > 0.5 && rect.height > 0.5);
+            const rects = Array.from(ctx.textRects(textNode)).filter((rect) => rect.width > 0.5 && rect.height > 0.5);
             if (rects.length === 0) {
                 continue;
             }
@@ -479,6 +471,14 @@ export function runSpacingDetectors(ctx) {
         if (style.display === "inline") {
             continue;
         }
+        if (
+            control.tagName === "BUTTON" &&
+            style.appearance === "auto" &&
+            (parseFloat(style.borderTopLeftRadius) || 0) === 0 &&
+            style.borderTopStyle === "outset"
+        ) {
+            continue;
+        }
         if (!hasDistinctSpacingSurface(control, style)) {
             continue;
         }
@@ -488,14 +488,6 @@ export function runSpacingDetectors(ctx) {
         }
         const rect = getRect(control);
         if (rect.height < 18 || rect.height > 64 || rect.width < 24) {
-            continue;
-        }
-        if (
-            control.tagName === "BUTTON" &&
-            style.appearance === "auto" &&
-            (parseFloat(style.borderTopLeftRadius) || 0) === 0 &&
-            style.borderTopStyle === "outset"
-        ) {
             continue;
         }
         const borderLeft = parseFloat(style.borderLeftWidth) || 0;
@@ -551,7 +543,7 @@ export function runSpacingDetectors(ctx) {
             (child) => isVisible(child) && hasVisibleBorderEdge(getStyle(child))
         );
     };
-    for (const row of allElements) {
+    for (const row of groups) {
         const rowStyle = getStyle(row);
         const isRowLayout =
             (rowStyle.display.includes("flex") && rowStyle.flexDirection.startsWith("row")) ||
@@ -763,7 +755,7 @@ export function runSpacingDetectors(ctx) {
     };
 
     const excludedLabelControls = new Set(["hidden", "checkbox", "radio", "submit", "button", "reset"]);
-    for (const label of allElements) {
+    for (const label of ctx.select("label")) {
         if (gestaltWarnings >= 3) {
             break;
         }
@@ -855,7 +847,7 @@ export function runSpacingDetectors(ctx) {
         }
     }
 
-    for (const heading of allElements) {
+    for (const heading of ctx.select("h2, h3, h4")) {
         if (gestaltWarnings >= 3) {
             break;
         }

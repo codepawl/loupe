@@ -1772,7 +1772,7 @@ test("extracts normalized dev-mode file:line source locations across Astro, Reac
       <button id="svelte-btn" type="button"></button>
       <script>
         document.getElementById("react18-btn").__reactFiber$test = {
-          _debugSource: { fileName: "/Users/alice/app/src/ui/ReactBtn.tsx", lineNumber: 42 },
+          _debugSource: { fileName: "/Users/user/app/src/ui/ReactBtn.tsx", lineNumber: 42 },
           return: null
         };
         document.getElementById("react19-btn").__reactFiber$test = {
@@ -1808,7 +1808,7 @@ test("extracts normalized dev-mode file:line source locations across Astro, Reac
 
         const agentOutput = formatAgentSummary(result);
         assert.match(agentOutput, /src\/ui\/ReactBtn\.tsx:42/);
-        assert.doesNotMatch(agentOutput, /Users\/alice|home\/alice/);
+        assert.doesNotMatch(agentOutput, /Users\/user|home\/alice/);
     });
 });
 
@@ -2374,7 +2374,11 @@ test("v0.3 P0 detectors catch broken-anchor-link, click-intercepted, dark-mode m
       </div>
       <script>
         console.warn("[Vue warn]: Hydration node mismatch at div.app");
-        setTimeout(() => { document.getElementById("shift-spacer").style.height = "240px"; }, 20);
+        // A timer can fire before first paint on a busy browser. Shift only
+        // after the browser has rendered the spacer at its original height.
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+            document.getElementById("shift-spacer").style.height = "240px";
+        }));
       </script>
     </body></html>`;
 
@@ -2383,7 +2387,7 @@ test("v0.3 P0 detectors catch broken-anchor-link, click-intercepted, dark-mode m
             file: filePath,
             viewports: [VIEWPORT_PRESETS.desktop],
             crawl: false,
-            waitMilliseconds: 150,
+            waitMilliseconds: 250,
             noScreenshots: true,
         });
         const report = result.viewports[0];

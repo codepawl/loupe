@@ -1,23 +1,133 @@
+import { createFocusProbe } from "./focus.mjs";
+import { collectPixelTargets, MAX_PIXEL_TARGETS } from "./pixel-contrast.mjs";
+import { readFileSync } from "node:fs";
 import { createInspectContext } from "./detectors/context.mjs";
+import { createHitTestProbe } from "./detectors/hit-test.mjs";
+import { candidates, createPairSearch } from "./detectors/pairs.mjs";
 import { runLayoutDetectors } from "./detectors/layout.mjs";
 import { runSpacingDetectors } from "./detectors/spacing.mjs";
 import { runVisualDetectors } from "./detectors/visual.mjs";
 
 const INSPECT_PAGE_FN = new Function(
     "evalOptions",
+    "pairSearch",
+    "collectPixels",
     `
 const createInspectContext = ${createInspectContext.toString()};
+const createHitTestProbe = ${createHitTestProbe.toString()};
 const runLayoutDetectors = ${runLayoutDetectors.toString()};
 const runVisualDetectors = ${runVisualDetectors.toString()};
 const runSpacingDetectors = ${runSpacingDetectors.toString()};
 const ctx = createInspectContext(evalOptions);
-runLayoutDetectors(ctx);
+ctx.pairs = pairSearch ?? (() => null);
+runLayoutDetectors(ctx, createHitTestProbe(ctx));
 runVisualDetectors(ctx);
 runSpacingDetectors(ctx);
-return ctx.finalize();
+const result = ctx.finalize();
+if (collectPixels && evalOptions.pixels) {
+    try {
+        result.pixelTargets = collectPixels(${MAX_PIXEL_TARGETS}, ctx.getStyle, ctx.getRect, ctx.textRects, ctx.directText);
+    } catch {
+        // The standalone pixel pass can retry with fresh geometry.
+    }
+}
+return result;
 `
 );
 
+// Reuse the compiled detector, never the DOM caches or the result. A navigation
+// destroys its execution context, even when the next URL is identical.
+const inspectors = new WeakMap();
+const pairModule = readFileSync(new URL("./detectors/pairs.wasm", import.meta.url), "base64");
+const installInspector = new Function(`
+    const pairSearch = (${createPairSearch.toString()})(${candidates.toString()}, "${pairModule}", "auto");
+    const collectPixels = ${collectPixelTargets.toString()};
+    const prepare = ${createFocusProbe.toString()};
+    const inspect = ${INSPECT_PAGE_FN.toString()};
+    const probes = new Map();
+    let next = 0;
+    const scan = options => {
+        if (options.tracker) {
+            options.scope = options.tracker.read();
+            if (options.scope.reason) return { fallback: options.scope.reason };
+            options.scope.textWords = options.textWords;
+        }
+        const result = inspect(options, pairSearch, collectPixels);
+        if (options.scope) {
+            result.scanned = options.scope.bodyNodes.length;
+            result.changed = options.scope.changed;
+            // A DOM selector alone cannot identify a CSS rule after an edit.
+            result.styleKeys = result.findings.map(item => {
+                const selector = item.hitTest?.selector ?? item.selector;
+                if (!selector) return null;
+                try {
+                    const target = options.scope.lookup(selector)[0];
+                    if (target) return JSON.stringify([options.scope.styleKey(target), item.kind, selector, target.style.cssText]);
+                } catch {
+                    // Invalid selectors fall through to the normal source lookup.
+                }
+                return null;
+            });
+        }
+        // Preserve the screenshot and axe ordering when either still needs the page.
+        if (options.focus && (!options.pixels || result.pixelTargets?.targets.length === 0)) {
+            result.probeId = ++next;
+            probes.set(next, prepare());
+        }
+        return result;
+    };
+    scan.cleanup = id => {
+        const probe = probes.get(id);
+        probes.delete(id);
+        probe?.cleanup();
+    };
+    scan.step = async (id, last) => {
+        const result = await probes.get(id).run(last);
+        if (result.done) scan.cleanup(id);
+        return result;
+    };
+    return scan;
+`);
+
 export async function inspectPageState(page, inspectOptions = {}) {
-    return page.evaluate(INSPECT_PAGE_FN, { slopCopy: Boolean(inspectOptions.slopCopy) });
+    const options = {
+        slopCopy: Boolean(inspectOptions.slopCopy),
+        pixels: Boolean(inspectOptions.pixels),
+        focus: Boolean(inspectOptions.focus),
+    };
+    if (inspectOptions.tracker) {
+        options.tracker = inspectOptions.tracker;
+        options.textWords = inspectOptions.textWords;
+    }
+    if (!page.evaluateHandle) return page.evaluate(INSPECT_PAGE_FN, options);
+    // Navigation destroys the document handle. Retry once with the full
+    // inspector so the first scan of a new URL also uses the pair sweep.
+    return evaluateInspector(page, options, true);
+}
+
+async function evaluateInspector(page, options, canRetry) {
+    let pending = inspectors.get(page);
+    if (!pending) {
+        pending = page.evaluateHandle(installInspector);
+        inspectors.set(page, pending);
+    }
+    try {
+        const inspector = await pending;
+        const result = await inspector.evaluate((inspect, args) => inspect(args), options);
+        const id = result.probeId;
+        if (id) {
+            delete result.probeId;
+            result.focusProbe = {
+                step: last => inspector.evaluate((scan, args) => scan.step(args.id, args.last), { id, last }),
+                cleanup: () => inspector.evaluate((scan, key) => scan.cleanup(key), id),
+            };
+        }
+        return result;
+    } catch (error) {
+        if (inspectors.get(page) === pending) inspectors.delete(page);
+        if (!/context was destroyed|different context|JSHandles can be evaluated only|Cannot find context/i.test(error.message)) throw error;
+        if (options.tracker) return { fallback: "document changed" };
+        if (!canRetry) throw error;
+        return evaluateInspector(page, options, false);
+    }
 }

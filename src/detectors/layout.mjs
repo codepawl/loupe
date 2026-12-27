@@ -1,4 +1,4 @@
-export function runLayoutDetectors(ctx) {
+export function runLayoutDetectors(ctx, probeHitTest) {
     const {
         getStyle,
         getRect,
@@ -23,6 +23,10 @@ export function runLayoutDetectors(ctx) {
         activeModal,
         activeModals,
         allElements,
+        containers,
+        groups,
+        textRects,
+        directText,
         interactive,
         interactiveBoxes,
         findings,
@@ -32,17 +36,38 @@ export function runLayoutDetectors(ctx) {
         pageScrollsVertically,
     } = ctx;
 
-    if (pageScrollWidth > viewportWidth + 2) {
+    const mobile = navigator.maxTouchPoints > 0 && screen.width < 768;
+    if (mobile && viewportWidth > screen.width * 1.5 && !document.querySelector('meta[name="viewport" i]')) {
+        warnings.push({ kind: "viewport-meta", element: "head", message: "Missing viewport meta tag on a scaled mobile page." });
+    }
+    const layoutWidth = document.documentElement.clientWidth || viewportWidth;
+    if (pageScrollWidth > layoutWidth + 2) {
         findings.push({
             kind: "horizontal-overflow",
-            message: `Page overflows horizontally: scrollWidth ${pageScrollWidth}px > viewport ${viewportWidth}px`,
+            message: `Page overflows horizontally: scrollWidth ${pageScrollWidth}px > viewport ${layoutWidth}px`,
         });
     }
 
+    // A row can move out from under a fixed footer when its own scrollport
+    // reserves enough space. Check its final position without scrolling it.
+    const clearsFooter = (row, footer) => {
+        if (row.isOverlay || !footer.isOverlay || footer.box.top < viewportHeight / 2) return false;
+        for (let parent = row.element.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
+            if (parent.contains(footer.element)) break;
+            if (!/auto|scroll/.test(getStyle(parent).overflowY)) continue;
+            const remaining = parent.scrollHeight - parent.clientHeight - parent.scrollTop;
+            if (remaining > 0 && row.box.bottom - remaining <= footer.box.top) return true;
+        }
+        return false;
+    };
     const seenOverlapPairs = new Set();
     const seenOverlapElements = new Set();
+    const overlaps = ctx.pairs(interactiveBoxes, false);
     for (let firstIndex = 0; firstIndex < interactiveBoxes.length; firstIndex += 1) {
-        for (let secondIndex = firstIndex + 1; secondIndex < interactiveBoxes.length; secondIndex += 1) {
+        const neighbors = overlaps?.[firstIndex];
+        const end = neighbors ? neighbors.length : interactiveBoxes.length;
+        for (let cursor = neighbors ? 0 : firstIndex + 1; cursor < end; cursor++) {
+            const secondIndex = neighbors ? neighbors[cursor] : cursor;
             const first = interactiveBoxes[firstIndex];
             const second = interactiveBoxes[secondIndex];
             if (first.element.contains(second.element) || second.element.contains(first.element)) {
@@ -63,6 +88,15 @@ export function runLayoutDetectors(ctx) {
             if (overlapX <= 3 || overlapY <= 3) {
                 continue;
             }
+            if (clearsFooter(first, second) || clearsFooter(second, first)) continue;
+            // A small end adornment can share a field or row without covering its text.
+            const button = first.element.matches("button") ? first : second;
+            const row = button === first ? second : first;
+            if (row.element.matches("input, a[href]") && button.element.matches("button[aria-label]") &&
+                row.element.parentElement === button.element.parentElement && getStyle(button.element).position === "absolute" &&
+                button.box.width < row.box.width / 4 && Math.abs(button.box.right - row.box.right) <= 12 &&
+                overlapY >= button.box.height * 0.85 && !row.element.value && !row.element.placeholder &&
+                (getTightTextRect(row.element)?.right ?? row.box.left) < button.box.left) continue;
             const centerX = (left + right) / 2;
             const centerY = (top + bottom) / 2;
             if (centerX < 0 || centerX > viewportWidth || centerY < 0 || centerY > viewportHeight) {
@@ -158,6 +192,7 @@ export function runLayoutDetectors(ctx) {
             if (isClippedByAncestor(control.element, centerX, centerY) || isClippedByAncestor(surface.element, centerX, centerY)) {
                 continue;
             }
+            if (clearsFooter(control, surface)) continue;
             const hitStack = document.elementsFromPoint(centerX, centerY);
             const hitControl = hitStack.some((node) => node === control.element || control.element.contains(node));
             const hitSurface = hitStack.some((node) => node === surface.element || surface.element.contains(node));
@@ -192,7 +227,7 @@ export function runLayoutDetectors(ctx) {
             surface.box.height >= 24 &&
             surface.box.height <= viewportHeight * 0.4
     );
-    const headingTextNodes = allElements.filter((element) => element.matches("h1, h2, h3, p"));
+    const headingTextNodes = ctx.select("h1, h2, h3, p");
     for (const textElement of headingTextNodes) {
         if (isFixedOrStickyOverlay(textElement) || window.scrollY > 2) {
             continue;
@@ -236,9 +271,6 @@ export function runLayoutDetectors(ctx) {
 
     for (const item of interactiveBoxes) {
         const { element, box } = item;
-        if (isScrolledOutsideScrollContainer(element, box)) {
-            continue;
-        }
         const clippedSides = [];
         if (box.left < -2) {
             clippedSides.push("left");
@@ -254,7 +286,7 @@ export function runLayoutDetectors(ctx) {
                 clippedSides.push("bottom");
             }
         }
-        if (clippedSides.length > 0) {
+        if (clippedSides.length > 0 && !isScrolledOutsideScrollContainer(element, box)) {
             findings.push({
                 kind: "viewport-clip",
                 element: describeElement(element),
@@ -265,7 +297,7 @@ export function runLayoutDetectors(ctx) {
         }
     }
 
-    for (const image of document.querySelectorAll("img")) {
+    for (const image of ctx.lookup("img")) {
         if (!isVisible(image)) {
             continue;
         }
@@ -279,18 +311,28 @@ export function runLayoutDetectors(ctx) {
         }
     }
 
+    // An aria-hidden glyph can make textContent nonempty without naming the button.
+    const hasLabelContent = (node) => {
+        for (const child of node.childNodes) {
+            if (child.nodeType === Node.TEXT_NODE && child.data.trim()) return true;
+            if (child.nodeType !== Node.ELEMENT_NODE || child.matches('[aria-hidden="true" i], [hidden], style, script')) continue;
+            if (child.getAttribute("aria-label")?.trim() || child.getAttribute("alt")?.trim()) return true;
+            if (hasLabelContent(child)) return true;
+        }
+        return false;
+    };
     for (const element of interactive) {
         if (!element.matches('button, [role="button"]')) {
             continue;
         }
-        const visibleText = (element.textContent || "").trim();
         const ariaLabel = (element.getAttribute("aria-label") || "").trim();
         const titleText = (element.getAttribute("title") || "").trim();
         const labelledBy = (element.getAttribute("aria-labelledby") || "").trim();
-        if (!visibleText && !ariaLabel && !titleText && !labelledBy) {
+        if (!ariaLabel && !titleText && !labelledBy && !hasLabelContent(element)) {
             findings.push({
                 kind: "unlabeled-control",
                 element: describeElement(element),
+                selector: buildCssSelector(element),
             });
             highlightBoxes.push({ label: "NO-LABEL", ...boxOf(getRect(element)) });
         }
@@ -301,11 +343,10 @@ export function runLayoutDetectors(ctx) {
             continue;
         }
         const style = getStyle(element);
-        const hasDirectText = [...element.childNodes].some((node) => node.nodeType === 3 && node.textContent.trim().length > 0);
-        if (!hasDirectText) {
-            continue;
-        }
-        if (element.scrollWidth > element.clientWidth + 2 && style.overflowX !== "visible") {
+        if (["hidden", "clip"].includes(style.overflowX) && element.scrollWidth > element.clientWidth + 2 && directText(element)) {
+            const text = getTightTextRect(element);
+            const bounds = getRect(element);
+            if (text && text.left >= bounds.left && text.right <= bounds.right && style.textOverflow !== "ellipsis") continue;
             const hasTooltip = Boolean(element.getAttribute("title") || element.closest("[title]"));
             if (!hasTooltip) {
                 warnings.push({
@@ -318,8 +359,81 @@ export function runLayoutDetectors(ctx) {
         }
     }
 
+    // Check structural clipping separately from single-line truncation.
+    // Scrollable containers and decorative overhangs are intentional.
+    let canvasBudget = 8;
+    for (const element of activeModal ? activeModal.querySelectorAll("canvas") : ctx.lookup("canvas")) {
+        if (!canvasBudget) break;
+        if (!isVisible(element)) continue;
+        const style = getStyle(element);
+        const box = getRect(element);
+        if (box.width < 200 || box.height < 100 || style.backgroundImage !== "none") continue;
+        canvasBudget--;
+        // Never request a context on the app's canvas. Doing so could prevent WebGL initialization.
+        const sample = document.createElement("canvas");
+        sample.width = 64;
+        sample.height = 32;
+        const ctx = sample.getContext("2d");
+        try {
+            ctx.drawImage(element, 0, 0, 64, 32);
+            const pixels = ctx.getImageData(0, 0, 64, 32).data;
+            if (!pixels.some(value => value)) {
+                warnings.push({
+                    kind: "blank-canvas", selector: buildCssSelector(element), element: describeElement(element),
+                    message: "Large canvas sampled as fully transparent. Check whether drawing has finished.",
+                });
+            }
+        } catch {
+            // Cross-origin pixel data is unavailable.
+        }
+    }
+    for (const element of allElements) {
+        const style = getStyle(element);
+        if (mobile && element.matches("p, li, small") && parseFloat(style.fontSize) < 11 &&
+            element.textContent.trim().length >= 24 && getTightTextRect(element)) {
+            warnings.push({ kind: "tiny-text", element: describeElement(element), selector: buildCssSelector(element),
+                message: "Body text renders at " + style.fontSize + " on mobile." });
+        }
+        if (mobile && element.matches("input, textarea, select") && !element.matches(":disabled, [readonly]") &&
+            /^(text|search|email|url|password|number|tel|textarea|select-one)$/.test(element.type) && parseFloat(style.fontSize) < 16) {
+            warnings.push({ kind: "small-input-font", element: describeElement(element), selector: buildCssSelector(element),
+                message: "Editable field uses " + style.fontSize + " text on mobile. Check zoom on focus." });
+        }
+        if (["hidden", "clip"].includes(style.overflowY) && element.matches("p, h1, h2, h3, li, label") &&
+            style.webkitLineClamp === "none" && !element.hasAttribute("title") &&
+            element.scrollHeight > element.clientHeight + 4) {
+            const text = getTightTextRect(element);
+            if (text && text.bottom > getRect(element).bottom + 4) {
+                warnings.push({
+                    kind: "clipped-content", selector: buildCssSelector(element), element: describeElement(element),
+                    message: "Text extends below the container's clipped bottom edge.",
+                });
+                continue;
+            }
+        }
+        if (!["hidden", "clip"].includes(style.overflowX) || element.scrollWidth <= element.clientWidth + 4) continue;
+        if (element.matches("body, html, input, textarea, select, button, [title]") || style.textOverflow === "ellipsis") continue;
+        const bounds = getRect(element);
+        const clipped = [...element.children].find(child => {
+            if (!isVisible(child) || !child.textContent.trim()) return false;
+            const box = getRect(child);
+            return box.left < bounds.right && box.right > bounds.right + 4 &&
+                (child.matches("table, button, a[href]") || /grid|flex/.test(style.display) || getStyle(child).position === "absolute");
+        });
+        if (clipped) {
+            warnings.push({
+                kind: "clipped-content", selector: buildCssSelector(element), element: describeElement(element),
+                message: describeElement(clipped) + " extends " + Math.round(getRect(clipped).right - bounds.right) + "px past the clipped right edge.",
+            });
+        }
+    }
+
     for (const item of interactiveBoxes) {
-        if (item.box.width < 20 || item.box.height < 20) {
+        const minimum = mobile || Math.max(item.box.width, item.box.height) < 24 ? 24 : 20;
+        if (Math.round(item.box.width) < minimum || Math.round(item.box.height) < minimum) {
+            const labeled = [...(item.element.labels || [])].some(label =>
+                isVisible(label) && getRect(label).width >= 24 && getRect(label).height >= 16 && label.textContent.trim());
+            if (labeled) continue;
             const isInlineTextLink =
                 item.element.matches("a[href]") &&
                 readNormalizedLabel(item.element).length >= 2 &&
@@ -327,10 +441,26 @@ export function runLayoutDetectors(ctx) {
                 item.box.height >= 14 &&
                 isClearColor(getStyle(item.element).backgroundColor) &&
                 parseFloat(getStyle(item.element).borderTopWidth) === 0;
-            if (!isInlineTextLink) {
+            // A wide text label on a native, auto-height button can be
+            // shorter than 24px. Only exempt it if its 24px hit area is clear.
+            const nativeLabel = item.element.matches("button") && item.box.width >= 24 &&
+                item.box.height >= 20 && item.element.textContent.trim().length >= 2 &&
+                getStyle(item.element).appearance === "auto" &&
+                item.element.computedStyleMap?.().get("height")?.value === "auto";
+            const isolated = (nativeLabel || item.element.matches("a[href]")) && !interactiveBoxes.some(other => {
+                if (other === item || item.floatingLayer !== other.floatingLayer) return false;
+                const x = (item.box.left + item.box.right) / 2;
+                const y = (item.box.top + item.box.bottom) / 2;
+                const dx = Math.max(0, Math.abs(x - (other.box.left + other.box.right) / 2) - Math.max(12, other.box.width / 2));
+                const dy = Math.max(0, Math.abs(y - (other.box.top + other.box.bottom) / 2) - Math.max(12, other.box.height / 2));
+                return Math.hypot(dx, dy) < 11.5;
+            });
+            if (!isInlineTextLink && !isolated) {
                 warnings.push({
                     kind: "tiny-target",
                     element: describeElement(item.element),
+                    selector: buildCssSelector(item.element),
+                    message: "Target measures " + Math.round(item.box.width) + "x" + Math.round(item.box.height) + "px, below " + minimum + "px.",
                     size: `${Math.round(item.box.width)}x${Math.round(item.box.height)}px`,
                 });
             }
@@ -378,15 +508,12 @@ export function runLayoutDetectors(ctx) {
     const reportedIconSizeControls = new WeakSet();
     const reportedTextSizeGroups = new Set();
     const barSelector = 'header, nav, [role="toolbar"], [role="menubar"]';
-    const rowContainers = allElements.filter((element) => {
+    const rowContainers = containers.filter((element) => {
         if (element.matches(barSelector)) {
             return true;
         }
-        if (element.closest(barSelector)) {
-            return false;
-        }
         const style = getStyle(element);
-        return (style.display === "flex" || style.display === "inline-flex") && style.flexDirection.startsWith("row");
+        return (style.display === "flex" || style.display === "inline-flex") && style.flexDirection.startsWith("row") && !element.closest(barSelector);
     });
 
     for (const container of rowContainers) {
@@ -407,6 +534,12 @@ export function runLayoutDetectors(ctx) {
         if (peerButtons.length < 2) {
             continue;
         }
+        // Both size checks require a rounded dimension difference of at least 3px.
+        const reference = getRect(peerButtons[0]);
+        if (peerButtons.every(button => {
+            const rect = getRect(button);
+            return rect.width === reference.width && rect.height === reference.height;
+        })) continue;
         const entries = peerButtons.map((element) => {
             const rect = getRect(element);
             return {
@@ -495,7 +628,7 @@ export function runLayoutDetectors(ctx) {
     }
 
     // orphan-wrap: flex-wrap row with 3..12 pill/button/link items where last row has 1 orphan item
-    for (const container of allElements) {
+    for (const container of groups) {
         const containerStyle = getStyle(container);
         const isFlex = containerStyle.display === "flex" || containerStyle.display === "inline-flex";
         const isRow = containerStyle.flexDirection.startsWith("row");
@@ -564,7 +697,7 @@ export function runLayoutDetectors(ctx) {
         const style = getStyle(element);
         return (style.overflowY === "auto" || style.overflowY === "scroll") && element.scrollHeight > element.clientHeight + 4;
     };
-    const floatingOverlays = allElements.filter((element) => {
+    const floatingOverlays = ctx.floating.filter((element) => {
         if (element.matches('dialog[open], [role="dialog"], [role="alertdialog"], [aria-modal="true"], [role="menu"], [role="listbox"], [popover]:popover-open')) {
             return true;
         }
@@ -600,7 +733,7 @@ export function runLayoutDetectors(ctx) {
     }
 
     // all-disabled-menu: visible floating menu container where every item is disabled
-    const menuContainers = allElements.filter((element) => {
+    const menuContainers = ctx.floating.filter((element) => {
         if (element.matches('[role="menu"], [role="listbox"], [popover]:popover-open')) {
             return true;
         }
@@ -637,10 +770,7 @@ export function runLayoutDetectors(ctx) {
     }
 
     // duplicate-control (warnings): simultaneous search inputs, redundant back controls, identical sibling buttons
-    const searchInputs = allElements.filter((element) => {
-        if (!element.matches("input")) {
-            return false;
-        }
+    const searchInputs = ctx.select("input").filter((element) => {
         const inputType = (element.getAttribute("type") || "text").toLowerCase();
         if (inputType === "hidden" || inputType === "checkbox" || inputType === "radio" || inputType === "file" || inputType === "submit" || inputType === "button") {
             return false;
@@ -680,7 +810,7 @@ export function runLayoutDetectors(ctx) {
         }
     }
 
-    for (const container of allElements) {
+    for (const container of groups) {
         const siblingButtons = [...container.children].filter(
             (child) => child.matches("button") && isVisible(child) && !child.disabled
         );
@@ -710,7 +840,8 @@ export function runLayoutDetectors(ctx) {
     // text-collision: tight text-node bounding boxes overlapping visibly in the same layer
     const textRectEntries = [];
     for (const element of allElements) {
-        if (!element.matches("h1, h2, h3, h4, p, span, a, button, label, li, dt, dd")) {
+        if (!element.matches("h1, h2, h3, h4, p, span, a, button, label, li, dt, dd") &&
+            !(element.localName === "div" && getStyle(element).position === "absolute")) {
             continue;
         }
         if (isFixedOrStickyOverlay(element)) {
@@ -720,7 +851,7 @@ export function runLayoutDetectors(ctx) {
         if (!tightRect) {
             continue;
         }
-        if (tightRect.right < 0 || tightRect.left > viewportWidth || tightRect.bottom < 0 || tightRect.top > viewportHeight) {
+        if (tightRect.right < 0 || tightRect.left > viewportWidth || tightRect.bottom < 0 || tightRect.top > viewportHeight * 2) {
             continue;
         }
         textRectEntries.push({
@@ -741,7 +872,9 @@ export function runLayoutDetectors(ctx) {
             if (first.element.contains(second.element) || second.element.contains(first.element)) {
                 continue;
             }
-            if (first.floatingLayer !== second.floatingLayer) {
+            const below = first.rect.top >= viewportHeight;
+            const positioned = [first, second].some(entry => getStyle(entry.element).position === "absolute");
+            if (first.floatingLayer !== second.floatingLayer && !(below && positioned)) {
                 continue;
             }
             const left = Math.max(first.rect.left, second.rect.left);
@@ -755,7 +888,7 @@ export function runLayoutDetectors(ctx) {
             }
             const centerX = (left + right) / 2;
             const centerY = (top + bottom) / 2;
-            if (centerX < 0 || centerX > viewportWidth || centerY < 0 || centerY > viewportHeight) {
+            if (centerX < 0 || centerX > viewportWidth || centerY < 0 || (centerY > viewportHeight && !positioned)) {
                 continue;
             }
             if (isClippedByAncestor(first.element, centerX, centerY) || isClippedByAncestor(second.element, centerX, centerY)) {
@@ -769,6 +902,30 @@ export function runLayoutDetectors(ctx) {
                 seenTextOccludedPairs.has(lookupKey) ||
                 seenTextCollisions.has(lookupKey)
             ) {
+                continue;
+            }
+            if (centerY > viewportHeight) {
+                // No hit stack exists below the fold. Require overlapping text line
+                // boxes in the same section and report geometry as a warning.
+                const group = first.element.closest("article, section, main");
+                if (!group || !group.contains(second.element)) continue;
+                const lines = element => {
+                    const range = document.createRange();
+                    range.selectNodeContents(element);
+                    return [...range.getClientRects()];
+                };
+                const other = lines(second.element);
+                if (lines(first.element).some(a => other.some(b =>
+                    Math.min(a.right, b.right) - Math.max(a.left, b.left) > 4 &&
+                    Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 4))) {
+                    warnings.push({
+                        kind: "text-collision", first: firstDesc, second: secondDesc,
+                        element: firstDesc, message: "Text overlaps " + secondDesc + " below the fold.",
+                        selector: buildCssSelector(first.element),
+                        overlap: Math.round(overlapX) + "x" + Math.round(overlapY) + "px",
+                    });
+                    seenTextCollisions.add(lookupKey);
+                }
                 continue;
             }
             const hitStack = document.elementsFromPoint(centerX, centerY);
@@ -796,9 +953,7 @@ export function runLayoutDetectors(ctx) {
     }
 
     // bad-control-wrap: compact nav/header/toolbar/tab controls wrapping onto 2+ lines
-    const horizontalBars = allElements.filter((element) =>
-        element.matches('header, nav, [role="toolbar"], [role="menubar"], [role="tablist"]')
-    );
+    const horizontalBars = ctx.select('header, nav, [role="toolbar"], [role="menubar"], [role="tablist"]');
     const reportedWrapControls = new WeakSet();
     for (const bar of horizontalBars) {
         const controls = [...bar.querySelectorAll('button, [role="button"], [role="tab"], a[href]')].filter(
@@ -838,7 +993,7 @@ export function runLayoutDetectors(ctx) {
         return false;
     };
     const reportedBlowoutChildren = new WeakSet();
-    for (const container of allElements) {
+    for (const container of containers) {
         if (!container.matches("section, article, main, aside, div, li")) {
             continue;
         }
@@ -857,8 +1012,8 @@ export function runLayoutDetectors(ctx) {
             (parseFloat(containerStyle.borderLeftWidth) >= 1 && !isClearColor(containerStyle.borderLeftColor)) ||
             (parseFloat(containerStyle.borderRightWidth) >= 1 && !isClearColor(containerStyle.borderRightColor));
         const isGrid = containerStyle.display === "grid" || containerStyle.display === "inline-grid";
-        const parentBg = container.parentElement ? compositeEffectiveBackground(container.parentElement) : null;
         const ownBg = parseRgba(containerStyle.backgroundColor);
+        const parentBg = ownBg?.[3] >= 0.85 && container.parentElement ? compositeEffectiveBackground(container.parentElement) : null;
         const hasDistinctBg =
             ownBg &&
             ownBg[3] >= 0.85 &&
@@ -896,7 +1051,7 @@ export function runLayoutDetectors(ctx) {
     }
 
     // asymmetric-sibling-alignment: full-width peer controls in a column drifting 2..8px in left/right/width
-    const columnContainers = allElements.filter((element) => {
+    const columnContainers = containers.filter((element) => {
         if (getFloatingLayer(element) !== null) {
             return false;
         }
@@ -1005,10 +1160,7 @@ export function runLayoutDetectors(ctx) {
     }
 
     // broken-anchor-link: visible in-page href="#id" pointing to a nonexistent target
-    for (const anchor of allElements) {
-        if (!anchor.matches('a[href^="#"]')) {
-            continue;
-        }
+    for (const anchor of ctx.select('a[href^="#"]')) {
         const role = (anchor.getAttribute("role") || "").toLowerCase();
         if (
             role === "button" ||
@@ -1040,7 +1192,7 @@ export function runLayoutDetectors(ctx) {
                     typeof CSS !== "undefined" && CSS.escape
                         ? CSS.escape(targetId)
                         : targetId.replace(/[^a-zA-Z0-9_-]/g, "\\$&");
-                hasNameTarget = Boolean(document.querySelector(`[name="${escapedId}"]`));
+                hasNameTarget = Boolean(ctx.firstMatch(`[name="${escapedId}"]`));
             } catch {
                 hasNameTarget = false;
             }
@@ -1057,6 +1209,16 @@ export function runLayoutDetectors(ctx) {
     }
 
     // click-intercepted: enabled visible interactive control blocked by pointer-events: none or overlay
+    const transparentBlocker = (hitNode, control) => {
+        // Opacity affects painting, not hit testing. A child can receive the hit
+        // even though an ancestor makes the entire surface invisible.
+        for (let node = hitNode; node && node !== document.body; node = node.parentElement) {
+            if (getStyle(node).opacity === "0") {
+                return node.contains(control) ? null : node;
+            }
+        }
+        return null;
+    };
     for (const item of interactiveBoxes) {
         const { element, box } = item;
         if (element.disabled || element.getAttribute("aria-disabled") === "true") {
@@ -1124,6 +1286,8 @@ export function runLayoutDetectors(ctx) {
         };
         let blockedCount = 0;
         let firstBlocker = null;
+        let mixedBlockers = false;
+        let ancestorHits = 0;
         for (const [sampleX, sampleY] of samplePoints) {
             if (isClippedByAncestor(element, sampleX, sampleY)) {
                 blockedCount = -1;
@@ -1133,46 +1297,50 @@ export function runLayoutDetectors(ctx) {
             if (!hitNode) {
                 continue;
             }
-            if (hitNode === element || element.contains(hitNode) || hitNode.contains(element) || isOwnLabelOrSameLink(hitNode)) {
+            if (hitNode === element || element.contains(hitNode) || isOwnLabelOrSameLink(hitNode)) {
                 continue;
             }
-            if (!activeModal && isFullscreenBackdrop(hitNode)) {
-                continue;
-            }
-            if (window.scrollY > 2 && !item.isOverlay) {
-                let insideStickyChrome = false;
-                for (let ancestor = hitNode; ancestor && ancestor !== document.body && ancestor !== document.documentElement; ancestor = ancestor.parentElement) {
-                    if (isFixedOrStickyOverlay(ancestor)) {
-                        insideStickyChrome = true;
-                        break;
-                    }
+            const invisibleLayer = transparentBlocker(hitNode, element);
+            if (hitNode.contains(element)) {
+                ancestorHits += 1;
+            } else if (!invisibleLayer) {
+                if (!activeModal && isFullscreenBackdrop(hitNode)) {
+                    continue;
                 }
-                if (insideStickyChrome) {
+                if (window.scrollY > 2 && !item.isOverlay && isFixedOrStickyOverlay(hitNode)) {
+                    continue;
+                }
+                const blockerLayer = getFloatingLayer(hitNode);
+                if (blockerLayer && blockerLayer !== item.floatingLayer) {
                     continue;
                 }
             }
-            const blockerLayer = getFloatingLayer(hitNode);
-            if (blockerLayer && blockerLayer !== item.floatingLayer) {
-                continue;
-            }
             blockedCount += 1;
-            if (!firstBlocker) {
-                firstBlocker = hitNode;
-            }
+            const blocker = invisibleLayer || hitNode;
+            firstBlocker ??= blocker;
+            if (blocker !== firstBlocker) mixedBlockers = true;
         }
         if (blockedCount === samplePoints.length && firstBlocker) {
+            const hitTest = mixedBlockers ? null : probeHitTest(element, firstBlocker, samplePoints);
+            // Ordinary ancestor hits are ambiguous. Only report a generated
+            // layer when changing that pseudo-element alone restores every hit.
+            if (ancestorHits && !hitTest) continue;
             const blockerStyle = getStyle(firstBlocker);
+            const culprit = ancestorHits ? hitTest.selector : describeElement(firstBlocker);
+            const reason = ancestorHits ? "" : ` (z-index: ${blockerStyle.zIndex}, opacity: ${blockerStyle.opacity})`;
             findings.push({
                 kind: "click-intercepted",
                 element: describeElement(element),
-                message: `Control ${describeElement(element)} is covered by ${describeElement(firstBlocker)} (z-index: ${blockerStyle.zIndex}, opacity: ${blockerStyle.opacity})`,
+                selector: buildCssSelector(element),
+                message: `Control ${describeElement(element)} is covered by ${culprit}${reason}`,
+                ...(hitTest ? { hitTest } : {}),
             });
             highlightBoxes.push({ label: "BLOCKED", ...boxOf(box) });
         }
     }
 
     // transformed-fixed-trap: position: fixed chrome/overlay trapped inside a transformed/filtered/contained ancestor
-    for (const element of allElements) {
+    for (const element of ctx.anchored) {
         const style = getStyle(element);
         if (style.position !== "fixed") {
             continue;
@@ -1261,7 +1429,8 @@ export function runLayoutDetectors(ctx) {
             continue;
         }
         const style = getStyle(element);
-        const zIndex = parseInt(style.zIndex, 10);
+        const positioned = style.position === "absolute" || style.position === "fixed";
+        const zIndex = positioned ? parseInt(style.zIndex, 10) : NaN;
         const matchesPopupRole = element.matches(
             '[role="menu"], [role="listbox"], [role="tooltip"], [popover], .dropdown, .dropdown-menu, .popover'
         );
@@ -1427,11 +1596,11 @@ export function runLayoutDetectors(ctx) {
         if (element.matches("sup, sub, svg, img, input, select, textarea, script, style")) {
             return null;
         }
-        const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
-        let node = walker.nextNode();
+        const walker = element.childElementCount ? document.createTreeWalker(element, NodeFilter.SHOW_TEXT) : null;
+        let node = walker ? walker.nextNode() : element.firstChild;
         while (node) {
             const textValue = node.nodeValue || "";
-            if (textValue.trim().length > 0) {
+            if (node.nodeType === 3 && textValue.trim().length > 0) {
                 const parent = node.parentElement;
                 if (parent && !parent.closest('sup, sub, [aria-hidden="true"], [hidden]')) {
                     const parentStyle = getStyle(parent);
@@ -1443,9 +1612,7 @@ export function runLayoutDetectors(ctx) {
                         parentStyle.verticalAlign !== "super" &&
                         parentStyle.verticalAlign !== "sub"
                     ) {
-                        const range = document.createRange();
-                        range.selectNodeContents(node);
-                        const clientRects = range.getClientRects();
+                        const clientRects = textRects(node);
                         if (clientRects.length === 1) {
                             const rect = clientRects[0];
                             const fontSize = parseFloat(parentStyle.fontSize) || 14;
@@ -1467,13 +1634,13 @@ export function runLayoutDetectors(ctx) {
                     }
                 }
             }
-            node = walker.nextNode();
+            node = walker ? walker.nextNode() : node.nextSibling;
         }
         return null;
     };
 
     let alignDriftWarnings = 0;
-    for (const container of allElements) {
+    for (const container of groups) {
         if (alignDriftWarnings >= 3) {
             break;
         }
@@ -1587,6 +1754,7 @@ export function runLayoutDetectors(ctx) {
             if (Math.abs(first.midY - second.midY) >= 14) {
                 continue;
             }
+            if (Math.abs(first.midY - second.midY) < 2.5) continue;
             if (isRuleIgnoredOnElement(first.element, "vertical-align-drift") || isRuleIgnoredOnElement(second.element, "vertical-align-drift")) {
                 continue;
             }
@@ -1626,7 +1794,7 @@ export function runLayoutDetectors(ctx) {
 
     // column-action-misaligned: stacked sibling rows (>= 3) whose rightmost action button zig-zags horizontally
     let columnWarnings = 0;
-    for (const container of allElements) {
+    for (const container of groups) {
         if (columnWarnings >= 2) {
             break;
         }
@@ -1738,7 +1906,7 @@ export function runLayoutDetectors(ctx) {
     };
     let destructiveWarnings = 0;
     const checkedDestructivePairs = new Set();
-    for (const container of allElements) {
+    for (const container of groups) {
         if (destructiveWarnings >= 3) {
             break;
         }
@@ -1823,7 +1991,7 @@ export function runLayoutDetectors(ctx) {
 
     // double-leading-icon: collapsible disclosure buttons stacking 2+ small SVG icons before the first text node
     let doubleIconWarnings = 0;
-    for (const button of allElements) {
+    for (const button of ctx.select("[aria-expanded]")) {
         if (doubleIconWarnings >= 3) {
             break;
         }
@@ -1960,7 +2128,7 @@ export function runLayoutDetectors(ctx) {
     };
     let narrowRowWarnings = 0;
     const reportedNarrowRowContainers = new Set();
-    for (const container of allElements) {
+    for (const container of groups) {
         if (narrowRowWarnings >= 3) {
             break;
         }

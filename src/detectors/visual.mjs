@@ -20,6 +20,7 @@ export function runVisualDetectors(ctx) {
         countTextLines,
         compositeEffectiveBackground,
         allElements,
+        groups,
         interactive,
         interactiveBoxes,
         findings,
@@ -61,19 +62,15 @@ export function runVisualDetectors(ctx) {
         if (element.disabled || element.closest('[disabled], [aria-disabled="true"]')) {
             continue;
         }
-        if (typeof element.getAnimations === "function" && element.getAnimations().some((animation) => animation.playState === "running")) {
-            continue;
-        }
-        const directText = [...element.childNodes]
-            .filter((node) => node.nodeType === 3)
-            .map((node) => node.textContent.trim())
-            .join(" ")
-            .trim();
+        const directText = ctx.directText(element);
         if (directText.length < 3) {
             continue;
         }
         const tightRect = getTightTextRect(element);
         if (!tightRect || tightRect.bottom < 0 || tightRect.top > viewportHeight || tightRect.right < 0 || tightRect.left > viewportWidth) {
+            continue;
+        }
+        if (typeof element.getAnimations === "function" && element.getAnimations().some((animation) => animation.playState === "running")) {
             continue;
         }
         const style = getStyle(element);
@@ -134,7 +131,7 @@ export function runVisualDetectors(ctx) {
 
     // chrome-budget: merged vertical share of fixed/sticky horizontal bars
     const chromeIntervals = [];
-    for (const element of allElements) {
+    for (const element of ctx.anchored) {
         if (element.matches('dialog[open], [role="dialog"], [role="alertdialog"], [aria-modal="true"], [role="menu"], [role="listbox"], [popover]:popover-open')) {
             continue;
         }
@@ -205,14 +202,15 @@ export function runVisualDetectors(ctx) {
         if (rect.height < 14 || rect.height > 32 || rect.width < 16 || rect.width > 160) {
             continue;
         }
-        const label = readNormalizedLabel(element);
-        if (label.length < 1 || label.length > 24) {
-            continue;
-        }
         const style = getStyle(element);
         const radius = parseFloat(style.borderTopLeftRadius) || 0;
+        if (radius < 8) continue;
         const hasDistinctSurface = !isClearColor(style.backgroundColor) || (parseFloat(style.borderTopWidth) >= 1 && !isClearColor(style.borderTopColor));
-        if (!hasDistinctSurface || radius < 8) {
+        if (!hasDistinctSurface) {
+            continue;
+        }
+        const label = readNormalizedLabel(element);
+        if (label.length < 1 || label.length > 24) {
             continue;
         }
         const parent = element.parentElement;
@@ -238,7 +236,7 @@ export function runVisualDetectors(ctx) {
     metricsState.pillCount = pillCount;
 
     // action-overload: >= 8 peer buttons in one toolbar, or >= 2 competing solid primary CTAs
-    const actionContainers = allElements.filter((element) => {
+    const actionContainers = groups.filter((element) => {
         if (element.matches('[role="tablist"]')) {
             return false;
         }
@@ -265,6 +263,7 @@ export function runVisualDetectors(ctx) {
             });
             continue;
         }
+        if (directButtons.length < 2) continue;
         const parentBg = compositeEffectiveBackground(container) || [255, 255, 255];
         const solidCtas = directButtons.filter((button) => {
             if (button.hasAttribute("aria-pressed") || button.hasAttribute("aria-selected")) {
@@ -300,6 +299,10 @@ export function runVisualDetectors(ctx) {
         { pattern: /(?:\$|€|£)undefined\b|:\s*undefined(?:$|\s)/, label: "undefined" },
     ];
     for (const element of allElements) {
+        const rect = getRect(element);
+        if (rect.bottom < 0 || rect.top > viewportHeight || rect.right < 0 || rect.left > viewportWidth) {
+            continue;
+        }
         if (element.closest("code, pre, kbd, samp, script, style, textarea, input")) {
             continue;
         }
@@ -309,10 +312,6 @@ export function runVisualDetectors(ctx) {
             .join(" ")
             .trim();
         if (!directText) {
-            continue;
-        }
-        const rect = getRect(element);
-        if (rect.bottom < 0 || rect.top > viewportHeight || rect.right < 0 || rect.left > viewportWidth) {
             continue;
         }
         const hit = brokenCopyPatterns.find((entry) => entry.pattern.test(directText));
@@ -384,7 +383,7 @@ export function runVisualDetectors(ctx) {
         ];
         const copyTagSelector = 'h1, h2, h3, h4, p, blockquote, figcaption, [role="heading"]';
         let slopWarningCount = 0;
-        for (const element of document.querySelectorAll(copyTagSelector)) {
+        for (const element of ctx.lookup(copyTagSelector)) {
             if (slopWarningCount >= 12) {
                 break;
             }
@@ -420,7 +419,7 @@ export function runVisualDetectors(ctx) {
     }
 
     // distorted-image: raster images stretched via object-fit: fill
-    for (const image of document.querySelectorAll("img")) {
+    for (const image of ctx.lookup("img")) {
         if (!isVisible(image) || !image.complete || image.naturalWidth <= 0 || image.naturalHeight <= 0) {
             continue;
         }
@@ -450,7 +449,7 @@ export function runVisualDetectors(ctx) {
     }
 
     // unlabeled-input: form controls missing accessible label
-    for (const control of allElements) {
+    for (const control of ctx.select("input, select, textarea")) {
         if (!control.matches('input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]):not([type="image"]), select, textarea')) {
             continue;
         }
@@ -492,10 +491,14 @@ export function runVisualDetectors(ctx) {
         parseFloat(getStyle(item.element).borderTopWidth) === 0;
     const targetPool = interactiveBoxes.filter((item) => !isInlineExemptLink(item));
     const seenCrowdedPairs = new Set();
+    const nearby = ctx.pairs(targetPool, true);
     for (let firstIndex = 0; firstIndex < targetPool.length; firstIndex += 1) {
         const first = targetPool[firstIndex];
         const firstSmall = first.box.width < 24 || first.box.height < 24;
-        for (let secondIndex = firstIndex + 1; secondIndex < targetPool.length; secondIndex += 1) {
+        const neighbors = nearby?.[firstIndex];
+        const end = neighbors ? neighbors.length : targetPool.length;
+        for (let cursor = neighbors ? 0 : firstIndex + 1; cursor < end; cursor++) {
+            const secondIndex = neighbors ? neighbors[cursor] : cursor;
             const second = targetPool[secondIndex];
             const secondSmall = second.box.width < 24 || second.box.height < 24;
             if (!firstSmall && !secondSmall) {
@@ -512,7 +515,7 @@ export function runVisualDetectors(ctx) {
             const secondCenterX = second.box.left + second.box.width / 2;
             const secondCenterY = second.box.top + second.box.height / 2;
             const distance = Math.hypot(firstCenterX - secondCenterX, firstCenterY - secondCenterY);
-            if (distance < 24) {
+            if (Math.round(distance) < 24) {
                 const pairKey = `${describeElement(first.element)}||${describeElement(second.element)}`;
                 if (!seenCrowdedPairs.has(pairKey)) {
                     seenCrowdedPairs.add(pairKey);
@@ -543,6 +546,7 @@ export function runVisualDetectors(ctx) {
         }
         const style = getStyle(element);
         const radius = parseFloat(style.borderTopLeftRadius) || 0;
+        if (radius < 4) return false;
         const hasBorder = parseFloat(style.borderTopWidth) >= 1 && !isClearColor(style.borderTopColor);
         if (hasBorder && radius >= 4) {
             return true;
@@ -618,11 +622,7 @@ export function runVisualDetectors(ctx) {
         if (!element.matches("p, li, td, button, input, label")) {
             continue;
         }
-        const directText = [...element.childNodes]
-            .filter((node) => node.nodeType === 3)
-            .map((node) => node.textContent.trim())
-            .join(" ")
-            .trim();
+        const directText = ctx.directText(element);
         if (directText.length < 6) {
             continue;
         }
@@ -654,7 +654,7 @@ export function runVisualDetectors(ctx) {
     }
 
     // missing-alt-text: WCAG 1.1.1 loaded visible <img> missing alt attribute entirely
-    for (const image of document.querySelectorAll("img")) {
+    for (const image of ctx.lookup("img")) {
         if (!isVisible(image) || !image.complete || image.naturalWidth <= 0) {
             continue;
         }
@@ -679,7 +679,7 @@ export function runVisualDetectors(ctx) {
     }
 
     // failed-stylesheet: active <link rel="stylesheet"> that failed to populate link.sheet
-    for (const linkElement of document.querySelectorAll('link[rel~="stylesheet"]')) {
+    for (const linkElement of ctx.lookup('link[rel~="stylesheet"]')) {
         if (linkElement.disabled) {
             continue;
         }
@@ -808,7 +808,7 @@ export function runVisualDetectors(ctx) {
     }
 
     // unsized-media: visible above/near-the-fold raster <img> or <video> lacking intrinsic size/aspect-ratio reservation
-    for (const media of allElements) {
+    for (const media of ctx.select("img, video")) {
         if (media.tagName !== "IMG" && media.tagName !== "VIDEO") {
             continue;
         }
@@ -1000,7 +1000,7 @@ export function runVisualDetectors(ctx) {
 
     // orphan-radio-input: standalone unnamed radio or unchecked lone radio in its form/document group
     const radioCountsByScope = new WeakMap();
-    const allRadios = document.querySelectorAll('input[type="radio"]');
+    const allRadios = ctx.lookup('input[type="radio"]');
     for (const radio of allRadios) {
         const scope = radio.form || document;
         const radioName = String(radio.name || "").trim();
@@ -1015,7 +1015,7 @@ export function runVisualDetectors(ctx) {
         map.set(radioName, (map.get(radioName) || 0) + 1);
     }
     let orphanRadioWarnings = 0;
-    for (const element of allElements) {
+    for (const element of ctx.select("input")) {
         if (orphanRadioWarnings >= 3) {
             break;
         }
@@ -1111,7 +1111,7 @@ export function runVisualDetectors(ctx) {
     };
     let statusBadgeNoiseWarnings = 0;
     const reportedStatusBadgeContainers = new Set();
-    for (const container of allElements) {
+    for (const container of groups) {
         if (statusBadgeNoiseWarnings >= 3) {
             break;
         }
@@ -1176,7 +1176,7 @@ export function runVisualDetectors(ctx) {
     const colorChroma = (rgba) => Math.max(rgba[0], rgba[1], rgba[2]) - Math.min(rgba[0], rgba[1], rgba[2]);
     let leftBorderWarnings = 0;
     const reportedLeftBorderContainers = new Set();
-    for (const container of allElements) {
+    for (const container of groups) {
         if (leftBorderWarnings >= 3) {
             break;
         }

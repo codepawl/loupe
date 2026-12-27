@@ -157,6 +157,15 @@ export interface ProbeFinding {
     selector?: string;
     source?: string;
     cssRule?: string;
+    /** Browser hit counts at the same coordinates before, during and after a temporary CSS rule. */
+    hitTest?: {
+        selector: string;
+        css: string;
+        samples: number;
+        before: number;
+        during: number;
+        restored: number;
+    };
     first?: string;
     second?: string;
     overlap?: string;
@@ -585,5 +594,5 @@ export function checkHoverGeometryShift(
     viewport: ViewportSpec,
     ignoreRuleSet?: Set<string>
 ): Promise<ProbeWarning[]>;
-export { auditPage, withLoupe } from "./playwright-bridge.js";
-export type { AuditPageOptions, AuditPageReport, LoupeFixture } from "./playwright-bridge.js";
+export { auditPage, createIncrementalAudit, withLoupe } from "./playwright-bridge.js";
+export type { AuditPageOptions, AuditPageReport, IncrementalAuditReport, LoupeFixture } from "./playwright-bridge.js";
