@@ -46,6 +46,22 @@ To include project rules, run `node bench/rust/incremental.mjs incremental.json 
 
 Use `local-smoke` for one round or `local-readonly` to skip history and counter writes. For a default run, unset `LOUPE_NO_RECEIPT` first. These pages contain persistent findings, so the benchmark excludes the cost of writing a passing snapshot.
 
+## React lists and portals
+
+These browser benchmarks use the production UMD builds of React and React DOM 18.3.1. The runtime package has no React dependency. Use an isolated npm prefix and expose it through `NODE_PATH`.
+
+```sh
+npm install --prefix .bench-react --ignore-scripts react@18.3.1 react-dom@18.3.1
+NODE_PATH="$PWD/.bench-react/node_modules" node bench/rust/react.mjs inventory.json 3 inventory
+NODE_PATH="$PWD/.bench-react/node_modules" node bench/rust/react.mjs tasks.json 3 tasks
+```
+
+Each page starts with 10,000 body elements. Inventory uses a mobile viewport with one button per row. Tasks uses a nested desktop list with three buttons per row. Adding rows, badges and portals changes the live count.
+
+Each round contains 24 updates. It includes text replacement, insertion, removal, CSS changes, a paused height animation, a running opacity animation and a fixed modal created with `createPortal`. The final two updates resize the whole list and must trigger full audits.
+
+The runner compares each report with a fresh full scan before saving the sample. Check that the file contains 24 samples per round and the process exits successfully. Divide the number of samples with `mode: "full"` by all samples to compute fallback rate. Initial setup has its own timing. Compare `scan` with `full` for audit latency and use `total` for the React update plus scan. Report latency across all samples as well as the incremental subset.
+
 ## Rebuild the bundled module
 
 The package includes the compiled module. To rebuild it with Rust, run the following commands and repeat the checks above.

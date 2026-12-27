@@ -20,7 +20,7 @@ Both `--flag value` and `--flag=value` forms work. Unknown flags print the close
 3. Review the overlay's purpose before editing your stylesheet.
 4. Run the same command again to verify the change.
 
-A successful trial leaves the page unchanged and the finding open. JSON reports include `finding.hitTest` when the trial succeeds. For repeated edits to static lists, the [Playwright session](../README.md#incremental-css-audits-experimental) can reuse an initial audit across edits.
+A successful trial leaves the page unchanged and the finding open. JSON reports include `finding.hitTest` when the trial succeeds. For repeated edits to independent list rows, the [Playwright session](../README.md#incremental-css-audits-experimental) can reuse an initial audit across edits.
 
 ## Capture a missed defect
 
@@ -58,7 +58,7 @@ Rules live in `.loupe/rules/`. Each starts as a warning. Three passing scans wit
 
 Passing scans keep up to five compressed snapshots per project and origin in `~/.cache/loupe/snapshots` or under `LOUPE_CACHE_DIR`. Snapshots contain geometry, structural positions and measurements. Use `miss start --recent` with the URL to recover a matching state after a fix. After locating controls in the viewport, loupe processes up to 300 controls with a 15 ms measurement budget. Incomplete captures cannot verify fixes or advance a rule.
 
-For a static list, pass `{ projectDir: process.cwd() }` as the third argument to `createIncrementalAudit(page, rowSelector, options)`. Use the same options with `auditPage` when comparing results. Scrolling resets the baseline. The internal baseline comparison does not count as a second scan. If a page-wide warning depends on rows outside the working set, check `report.reason` for a full scan fallback.
+For an independent list, pass `{ projectDir: process.cwd() }` as the third argument to `createIncrementalAudit(page, rowSelector, options)`. Use the same options with `auditPage` when comparing results. Scrolling resets the baseline. The internal baseline comparison does not count as a second scan. If a page-wide warning depends on rows outside the working set, check `report.reason` for a full scan fallback.
 
 Use `--no-receipt` or `LOUPE_NO_RECEIPT=1` on scans to skip history and counter updates. Active rules still run. Explicit live captures save private image crops unless you pass `--no-crops`. Review these locally. `loupe miss export <id>` writes a synthetic HTML example and a JSON rule draft to the case's export folder. It leaves out original images, URLs and text. Nothing uploads automatically.
 

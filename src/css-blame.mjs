@@ -110,8 +110,8 @@ function resolveCssBlame(matchedStyles, sheetUrls, culpritProperties) {
     return "";
 }
 
-// The browser closes the session with its page. Reuse only the connection
-// and stylesheet URLs, never matched rules or DOM nodes from an earlier scan.
+// Chromium invalidates document IDs on DOM.documentUpdated. Resolve target
+// selectors and matched styles live, even if the document is unchanged.
 const sessions = new WeakMap();
 
 async function openSession(context, page) {
@@ -123,7 +123,10 @@ async function openSession(context, page) {
     cdpSession.on("CSS.styleSheetRemoved", ({ styleSheetId }) => sheetUrls.delete(styleSheetId));
     try {
         await cdpSession.send("DOM.enable");
-        return { cdpSession, sheetUrls };
+        let documentRequest;
+        cdpSession.on("DOM.documentUpdated", () => { documentRequest = undefined; });
+        const readDocument = () => documentRequest ??= cdpSession.send("DOM.getDocument", {depth:0});
+        return { cdpSession, sheetUrls, readDocument };
     } catch (error) {
         await cdpSession.detach().catch(() => {});
         throw error;
@@ -135,18 +138,7 @@ export function cssBlameTargets(findings) {
         .slice(0, CSS_BLAME_MAX_FINDINGS);
 }
 
-export async function enrichFindingsWithCssBlame(context, page, findings) {
-    if (!context || !page || !Array.isArray(findings) || findings.length === 0) {
-        return;
-    }
-    const targets = cssBlameTargets(findings);
-    if (targets.length === 0) {
-        return;
-    }
-    if (typeof context.newCDPSession !== "function") {
-        return;
-    }
-
+function cssSession(context,page) {
     let pending = sessions.get(page);
     if (!pending) {
         // Request the current DOM root while Chrome indexes the first stylesheets.
@@ -156,9 +148,31 @@ export async function enrichFindingsWithCssBlame(context, page, findings) {
         });
         sessions.set(page, pending);
     }
+    return pending;
+}
+
+// Pay for CSS indexing during session setup, not on the first regression.
+export async function prepareCssBlame(page) {
+    const context = page.context?.();
+    if (typeof context?.newCDPSession !== "function" || sessions.has(page)) return;
+    const pending = cssSession(context,page);
     try {
-        const { cdpSession, sheetUrls, ready } = await pending;
-        const [docResult] = await Promise.all([cdpSession.send("DOM.getDocument", { depth: 0 }), ready]);
+        const session = await pending;
+        await Promise.all([session.readDocument(),session.ready]);
+    } catch {
+        if (sessions.get(page) === pending) sessions.delete(page);
+        await pending.then(({cdpSession}) => cdpSession.detach()).catch(()=>{});
+    }
+}
+
+export async function enrichFindingsWithCssBlame(context, page, findings) {
+    if (!page || typeof context?.newCDPSession !== "function" || !Array.isArray(findings)) return;
+    const targets = cssBlameTargets(findings);
+    if (!targets.length) return;
+    const pending = cssSession(context,page);
+    try {
+        const { cdpSession, sheetUrls, ready, readDocument } = await pending;
+        const [docResult] = await Promise.all([readDocument(), ready]);
         const rootNodeId = docResult?.root?.nodeId;
         if (!rootNodeId) {
             return;

@@ -61,22 +61,24 @@ const installInspector = new Function(`
     let next = 0;
     const scan = options => {
         if (options.tracker) {
-            options.scope = options.tracker.read();
+            options.scope = options.tracker.read(options.textWords);
             if (options.scope.reason) return { fallback: options.scope.reason };
-            options.scope.textWords = options.textWords;
         }
         const result = inspect(options, pairSearch, collectPixels);
         if (options.readLocal) result.localScene = scene(options.scope?.visibleRoots);
         if (options.scope) {
             result.scanned = options.scope.bodyNodes.length;
             result.changed = options.scope.changed;
+            result.modal = options.scope.modal;
+            result.elementDelta = options.scope.elementDelta;
+            result.controlDelta = options.scope.controlDelta;
             // A DOM selector alone cannot identify a CSS rule after an edit.
             result.styleKeys = result.findings.map(item => {
                 const selector = item.hitTest?.selector ?? item.selector;
                 if (!selector) return null;
                 try {
-                    const target = options.scope.lookup(selector)[0];
-                    if (target) return JSON.stringify([options.scope.styleKey(target), item.kind, selector, target.style.cssText]);
+                    const target = document.querySelector(selector);
+                    if (target) return JSON.stringify([options.scope.revision, options.scope.styleKey(target), item.kind, selector, target.style.cssText]);
                 } catch {
                     // Invalid selectors fall through to the normal source lookup.
                 }
@@ -84,7 +86,13 @@ const installInspector = new Function(`
             });
         }
         // Preserve the screenshot and axe ordering when either still needs the page.
-        if (options.focus && (!options.pixels || result.pixelTargets?.targets.length === 0)) {
+        const active = document.activeElement;
+        if (options.protectEditing && active && (active.isContentEditable ||
+            active.matches("textarea,input") && active.selectionStart != null)) {
+            // A native Tab can commit a React editor through its blur handler.
+            result.focusDeferred = true;
+        }
+        if (options.focus && !result.focusDeferred && (!options.pixels || result.pixelTargets?.targets.length === 0)) {
             result.probeId = ++next;
             probes.set(next, prepare());
         }
@@ -112,6 +120,7 @@ export async function inspectPageState(page, inspectOptions = {}) {
         readLocal: Boolean(inspectOptions.readLocal),
         overlay: inspectOptions.overlay,
         focus: Boolean(inspectOptions.focus),
+        protectEditing: Boolean(inspectOptions.protectEditing),
     };
     if (inspectOptions.tracker) {
         options.tracker = inspectOptions.tracker;

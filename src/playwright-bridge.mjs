@@ -2,7 +2,7 @@ import { setupRules, inspectRules, finalizeRules } from "./rules/runtime.mjs";
 import { trackRows } from "./incremental.mjs";
 import { runAxeAudit } from "./a11y.mjs";
 import { collectSearchRoots } from "./browser.mjs";
-import { cssBlameTargets, enrichFindingsWithCssBlame } from "./css-blame.mjs";
+import { cssBlameTargets, enrichFindingsWithCssBlame, prepareCssBlame } from "./css-blame.mjs";
 import { checkFocusVisibility } from "./focus.mjs";
 import { inspectPageState } from "./inspect.mjs";
 import { runDualCapturePixelContrast } from "./pixel-contrast.mjs";
@@ -33,6 +33,7 @@ async function runAudit(page, options, session) {
         slopCopy: Boolean(options.slopCopy),
         pixels,
         focus: focus && !options.a11y,
+        protectEditing: focus && options.checkFocus === undefined,
         tracker: session?.tracker,
         readLocal: Boolean(overlap || runtime),
         textWords: session?.metrics.textWords,
@@ -44,12 +45,22 @@ async function runAudit(page, options, session) {
     if (session) {
         session.scanned = inspection.scanned;
         session.changed = inspection.changed;
-        // The fast path requires stable membership and dimensions. Read global
-        // totals from the verified baseline, preserving live local pill changes.
-        session.initialPills ??= inspection.metrics.pillCount;
-        const pillDelta = inspection.metrics.pillCount - session.initialPills;
-        inspection.metrics = { ...session.metrics, pillCount: session.metrics.pillCount + pillDelta };
-        inspection.interactiveCount = session.metrics.interactiveCount;
+        // An active portal already contains the complete modal scope.
+        if (!inspection.modal) {
+            session.initialPills ??= inspection.metrics.pillCount;
+            const baseline = session.metrics;
+            const [interactive,buttons,links] = inspection.controlDelta;
+            inspection.metrics = {
+                ...baseline,
+                textWords: inspection.metrics.textWords,
+                domElements: baseline.domElements + inspection.elementDelta,
+                interactiveCount: baseline.interactiveCount + interactive,
+                buttonCount: baseline.buttonCount + buttons,
+                linkCount: baseline.linkCount + links,
+                pillCount: baseline.pillCount + inspection.metrics.pillCount - session.initialPills,
+            };
+            inspection.interactiveCount = inspection.metrics.interactiveCount;
+        }
     }
     if (local) await inspectRules(page,local,inspection,ignoreRuleSet);
     const findings = filterByIgnoreRules([...inspection.findings], ignoreRuleSet);
@@ -70,7 +81,7 @@ async function runAudit(page, options, session) {
         warnings.push(...axeResult.warnings);
     }
 
-    if (focus) {
+    if (focus && !inspection.focusDeferred) {
         const focusWarnings = await checkFocusVisibility(page, undefined, inspection.focusProbe);
         if (!ignoreRuleSet.has("focus-visible")) {
             warnings.push(...focusWarnings);
@@ -137,6 +148,7 @@ async function runAudit(page, options, session) {
 
     return {
         url: probeShape.url,
+        ...(inspection.focusDeferred ? { focusDeferred:true } : {}),
         passed,
         findings,
         warnings,
@@ -151,7 +163,7 @@ async function runAudit(page, options, session) {
     };
 }
 
-// Experimental for static lists. A new session always starts with a full audit.
+// Experimental for independent lists. A new session always starts with a full audit.
 export function createIncrementalAudit(page, rowSelector, options = {}) {
     if (!rowSelector?.trim()) throw new TypeError("Expected a nonempty CSS row selector");
     let state;
@@ -177,7 +189,10 @@ export function createIncrementalAudit(page, rowSelector, options = {}) {
         }
         const full = await auditPage(page, options);
         const metrics = full.result.viewports[0].base.metrics;
-        const tracker = await page.evaluateHandle(trackRows, rowSelector);
+        if (full.focusDeferred) {
+            return { ...full, mode:"full", reason:"active text editor", scanned:metrics.domElements, changed:0 };
+        }
+        const [tracker] = await Promise.all([page.evaluateHandle(trackRows, rowSelector), prepareCssBlame(page)]);
         state = { tracker, metrics, rules: new Map() };
         const preview = await runAudit(page, { ...partial, noReceipt: true }, state);
         const sameIssues = !preview.fallback &&

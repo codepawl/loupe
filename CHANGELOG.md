@@ -4,6 +4,9 @@ Notable changes to `@codepawlhq/loupe` are recorded here.
 
 ## 0.7.0 (unreleased)
 
+- Incremental audits can follow local DOM edits, appended rows, bounded animations and fixed modal portals in independent lists. Reports explain when a full scan was needed.
+- Playwright audits now defer automatic keyboard checks in focused text editors to avoid closing them. Check `focusDeferred` or set `checkFocus: true` to run Tab checks explicitly.
+
 - Incremental Playwright audits now support all three project checks through the optional `projectDir` setting. They track edits to individual `::placeholder` styles and recheck visible rows after a scroll.
 - Fix false alarms for image sprites, closed sidebars, long navigation lists and links inside reserved input padding. Show distinct warning types before repeated warnings fill the report.
 

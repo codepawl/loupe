@@ -443,6 +443,75 @@ test("incremental scans keep independent edits, invalidate global changes and re
     }
 });
 
+test("a full fallback preserves a focused editor that commits on blur", async () => {
+    const browser = await launchBrowser(loadPlaywright([process.cwd()]));
+    const page = await browser.newPage();
+    const session = createIncrementalAudit(page,"li");
+    try {
+        await page.setContent('<div><ul><li><input aria-label="Edit" value="Draft" onblur="this.remove()"></li></ul></div>');
+        await page.locator("input").focus();
+        const delta = await session.scan();
+        assert.equal(delta.focusDeferred,true);
+        assert.deepEqual(delta.result.viewports,(await auditPage(page)).result.viewports);
+        assert.equal(await page.locator("input:focus").count(),1);
+        await auditPage(page,{checkFocus:true});
+        assert.equal(await page.locator("input").count(),0);
+    } finally {
+        await session.dispose();
+        await browser.close();
+    }
+});
+
+test("app rows retain full results across DOM edits, portals and animation frames", async () => {
+    const browser = await launchBrowser(loadPlaywright([process.cwd()]));
+    const page = await browser.newPage();
+    const session = createIncrementalAudit(page,"#app > article");
+    const compare = async mode => {
+        const actual = await session.scan();
+        const expected = await auditPage(page);
+        assert.equal(actual.mode,mode,actual.reason);
+        assert.deepEqual(actual.result.viewports,expected.result.viewports);
+        assert.equal(actual.passed,expected.passed);
+        return actual;
+    };
+    try {
+        await page.setContent('<style>article{display:flex;align-items:center;height:52px;gap:8px}button{height:36px;width:92px}' +
+            '[role=dialog]{position:fixed;background:white;top:120px;left:120px;width:300px;padding:20px}</style>' +
+            '<div id="app">' + '<article><span>Stock</span><button>Buy</button></article>'.repeat(30) + '</div>');
+        await compare("full");
+        await page.evaluate(()=>{
+            const row = document.querySelectorAll("article")[5];
+            row.firstElementChild.firstChild.data = "More stock";
+            row.insertAdjacentHTML("beforeend","<span>New</span>");
+        });
+        await compare("incremental");
+        await page.evaluate(()=>document.querySelector("#app").insertAdjacentHTML("beforeend",
+            "<article><span>Tail</span><button>Edit</button></article>"));
+        await compare("incremental");
+        await page.evaluate(()=>document.querySelector("#app").lastElementChild.remove());
+        await compare("incremental");
+        await page.evaluate(()=>{
+            const button = document.querySelectorAll("article button")[9];
+            window.motion = button.animate([{height:"36px"},{height:"12px"}],{duration:800,fill:"both"});
+            window.motion.pause();
+            window.motion.currentTime = 800;
+        });
+        assert.ok((await compare("incremental")).warnings.some(item=>item.kind==="tiny-target"));
+        await page.evaluate(()=>window.motion.cancel());
+        assert.ok(!(await compare("incremental")).warnings.some(item=>item.kind==="tiny-target"));
+        await page.evaluate(()=>document.body.insertAdjacentHTML("beforeend",
+            '<div role="dialog" aria-modal="true"><button></button></div>'));
+        assert.ok((await compare("incremental")).findings.some(item=>item.kind==="unlabeled-control"));
+        await page.evaluate(()=>document.querySelector("[role=dialog]").remove());
+        await compare("incremental");
+        await page.evaluate(()=>document.querySelector("article").after(document.createElement("article")));
+        await compare("full");
+    } finally {
+        await session.dispose();
+        await browser.close();
+    }
+});
+
 test("repeated full audits read fresh styles, dynamic focus targets and a new document", async () => {
     const browser = await launchBrowser(loadPlaywright([process.cwd()]));
     try {

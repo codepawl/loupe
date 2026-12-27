@@ -12,6 +12,7 @@ export interface AuditPageOptions {
 }
 
 export interface AuditPageReport {
+    focusDeferred?: boolean;
     url: string;
     passed: boolean;
     findings: ProbeFinding[];

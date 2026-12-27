@@ -106,7 +106,7 @@ Use `withLoupe` from `@codepawlhq/loupe/playwright` inside Playwright Test to ca
 
 ### Incremental CSS audits (experimental)
 
-For a static list with independent rows directly under `body`, keep a session open while editing individual styles. This example assumes an open Playwright page with a price inside an article.
+Keep a session open while editing a list of independent sibling rows. The rows can sit directly under `body` or inside plain `div`, `section`, `ul` and `ol` wrappers. For a React root, use a selector such as `#root > article`. This example assumes an open Playwright page with a price inside an article.
 
 ```js
 import { createIncrementalAudit } from "@codepawlhq/loupe/playwright";
@@ -130,7 +130,11 @@ Pass `projectDir` to load the same local checks as `auditPage(page, { projectDir
 
 The first scan runs a full audit and checks the smaller scan against it. Later scans revisit edited rows, their neighbors, the list boundaries and the surrounding UI. The session reuses the baseline focus and pixel checks. It can also reuse a successful overlay test after checking the current hit stack.
 
-Use this mode for local CSS edits on static pages. It supports changes such as color, width, height, margins, gaps, font size and pointer events. Structural changes, shared rules affecting more than 16 nodes, CSS transitions, media and many focus styles force a full scan. Check `report.mode` and `report.reason` for the actual path. Use `auditPage(page)` for final verification, especially on pages with application event handlers or styles that affect distant rows.
+The session can recheck text and class changes, children inside a row and rows added or removed at the end. It samples the current frame of local animations. A fixed modal mounted directly under `body` can temporarily replace the list as the inspection scope. Start the session before opening the modal.
+
+Check `report.mode` and `report.reason` after each scan. Reordering rows, resizing the list globally, moving the viewport, large animation groups and unsupported styles can trigger a full audit. Always verify the final state with `auditPage(page)`. To compare animation frames, pause playback at the same time for both scans.
+
+When a text editor has focus, Playwright audits defer automatic Tab checks to avoid committing edits on blur. The report includes `focusDeferred: true`. Finish editing and rescan, or set `checkFocus: true` to request native keyboard checks during a full audit.
 
 [Run the comparison against full audits](bench/rust/README.md#check-incremental-css-edits).
 
