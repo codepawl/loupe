@@ -24,6 +24,62 @@ export function trackEditor(selector) {
     let active;
     let pixels;
     let fields = new Map();
+    let prepare;
+    let timeout;
+    let idle;
+    let generation = 0;
+    let preparationMs = 0;
+    let preparedChanges = 0;
+    function cancel() {
+        generation++;
+        clearTimeout(timeout);
+        if (idle !== undefined) cancelIdleCallback(idle);
+        idle = undefined;
+    }
+    function schedule() {
+        if (!prepare || !editing() || document.hidden) return;
+        cancel();
+        let task;
+        const current = generation;
+        let retries = 0;
+        function advance(deadline) {
+            if (current !== generation) return;
+            idle = undefined;
+            if (!editing() || document.hidden || document.body.getElementsByTagName("*").length > 2500) return;
+            const start = performance.now();
+            try {
+                if (!task) {
+                    if (document.querySelector("canvas")) return;
+                    if (document.getAnimations().some(a=>a.playState==="running")) {
+                        if (++retries < 3) timeout = setTimeout(begin,55);
+                        return;
+                    }
+                    const state = read(true);
+                    if (state.reason || memo.core) return;
+                    task = prepare(state);
+                }
+                // Publish only a complete snapshot. A foreground scan or a
+                // mutation cancels unfinished work between detector passes.
+                do {
+                    if (task.next().done) return;
+                } while (deadline?.timeRemaining() > 12 && performance.now()-start < 9);
+                // Short idle deadlines can starve subsequent passes. Keep
+                // them behind input and rendering, one task at a time.
+                if (window.scheduler?.postTask) {
+                    window.scheduler.postTask(()=>advance(),{priority:"background"}).catch(()=>{});
+                } else begin();
+            } catch {
+                // A probe that needs to modify the page must run on demand.
+                invalidate();
+            } finally {
+                preparationMs += performance.now()-start;
+            }
+        }
+        function begin() {
+            idle = requestIdleCallback(advance,{timeout:50});
+        }
+        timeout = setTimeout(begin,145);
+    }
     const record = changes => {
         for (const change of changes) {
             const node = change.target;
@@ -37,7 +93,10 @@ export function trackEditor(selector) {
                 item.matches?.("style[data-loupe-pixel-probe]")) || change.type === "characterData") dirty.add(node);
         }
     };
-    const observer = new MutationObserver(record);
+    const observer = new MutationObserver(changes=>{
+        record(changes);
+        if (dirty.size || attributes.size) schedule();
+    });
     observer.observe(document,{attributes:true,attributeOldValue:true,characterData:true,childList:true,subtree:true});
     const box = rect => [rect.x,rect.y,rect.width,rect.height];
     const paint = node => {
@@ -50,12 +109,33 @@ export function trackEditor(selector) {
     // without serializing every stylesheet into one string on every keystroke.
     const declarations = [];
     const media = new Map();
+    let contrastSelectors;
+    // Prove a missing author rule locally before asking Chrome for the
+    // entire matched-style tree again. An unknown cascade needs CDP.
+    function hasContrastStyle(style) {
+        return style.color || style.background || style.backgroundColor || style.opacity;
+    }
+    function inheritedContrast(selector) {
+        if (!contrastSelectors || !selector) return false;
+        try {
+            const element = document.querySelector(selector);
+            return Boolean(element?.style && !hasContrastStyle(element.style) &&
+                (!contrastSelectors.length || !element.matches(contrastSelectors.join(","))));
+        } catch {
+            return false;
+        }
+    }
     function watchMedia(query) {
         if (query && !media.has(query)) media.set(query,matchMedia(query));
     }
     function watchRules(rules) {
         for (const rule of rules) {
             watchMedia(rule.media?.mediaText);
+            if (rule instanceof CSSImportRule || rule instanceof CSSStyleRule && rule.cssRules?.length) {
+                contrastSelectors = null;
+            } else if (rule instanceof CSSStyleRule && hasContrastStyle(rule.style)) {
+                contrastSelectors?.push(rule.selectorText);
+            }
             if (rule.cssRules?.length) watchRules(rule.cssRules);
         }
     }
@@ -87,11 +167,13 @@ export function trackEditor(selector) {
         invalidate();
         const css = declarations.filter(value=>typeof value === "string").join("\n");
         media.clear();
+        contrastSelectors = [];
         for (const sheet of [...document.styleSheets,...document.adoptedStyleSheets]) {
             watchMedia(sheet.media.mediaText);
             try {
                 watchRules(sheet.cssRules);
             } catch {
+                contrastSelectors = null;
                 // Cross-origin stylesheets hide their conditions.
                 for (const query of ["prefers-color-scheme: dark","prefers-reduced-motion: reduce",
                     "forced-colors: active","prefers-contrast: more","pointer: coarse","hover: hover","print"]) {
@@ -103,7 +185,8 @@ export function trackEditor(selector) {
         valueSensitive = /\[\s*value\b/i.test(css);
         styleSensitive = /\[\s*style\b/i.test(css);
     }
-    function read() {
+    function read(background = false) {
+        if (!background) cancel();
         if (!document.querySelector(selector)) return {reason:"editor scope removed"};
         if (!editing()) invalidate();
         record(observer.takeRecords());
@@ -149,9 +232,13 @@ export function trackEditor(selector) {
         }
         previous = stamp;
         active = focus;
-        const changed = dirty.size;
+        if (dirty.size && memo.core) memo.core.report = null;
+        const changed = dirty.size + preparedChanges;
         dirty.clear();
-        return {memo,changed};
+        const elapsed = preparationMs;
+        preparedChanges = background ? changed : 0;
+        if (!background) preparationMs = 0;
+        return {memo,changed,preparationMs:elapsed};
     }
     // Reuse captures independently of layout work. Include overlapping layers
     // even when pointer-events:none keeps them out of elementsFromPoint.
@@ -167,7 +254,6 @@ export function trackEditor(selector) {
         const absolute = targets.map(({rect,...target})=>({...target,left:rect.left,right:rect.right}));
         const layers = [absolute,collected.viewportWidth,collected.viewportHeight,devicePixelRatio,
             scrollX,document.fonts.status,document.fonts.size];
-        // Thin remnants of a glyph can rasterize differently at the viewport edge.
         if (targets.some(({rect})=>rect.bottom-rect.top < 8)) layers.push(offset);
         const bottom = Math.max(...targets.map(target=>target.rect.bottom)) + 64;
         // An unchanged layout has the same candidates. Recheck their paint,
@@ -259,7 +345,13 @@ export function trackEditor(selector) {
         }
         return color.join(",");
     }
-    return {read,samePaint,surface,dispose:()=>{
+    return {read,samePaint,surface,inheritedContrast,arm(callback) {
+        if (typeof requestIdleCallback === "function" && document.body.getElementsByTagName("*").length >= 150) {
+            prepare = callback;
+        }
+    },dispose:()=>{
+        cancel();
+        prepare = null;
         document.removeEventListener("scroll",invalidate,true);
         observer.disconnect();
     }};

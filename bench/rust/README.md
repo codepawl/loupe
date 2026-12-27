@@ -86,6 +86,18 @@ Keep these checks separate from the 19 updates when comparing fallback rates. Th
 
 Compare findings, warnings, metrics and focus deferral in `checks`. The `preserved` flag checks focus, value, selection direction and field scrolling. Live pages can change between reads. Inspect mismatches and errors before interpreting latency. Count every full scan after setup as a fallback. Report `pixels` separately because those scans still run all DOM detectors.
 
+### Measure editor preparation
+
+Rows marked `prepared` used DOM checks completed between edits. Include every `refresh` in latency and fallback counts, even when only contrast required new screenshots.
+
+| Field | Milliseconds measured |
+| --- | --- |
+| `scan` | Elapsed time of the public call, including any fallback. |
+| `preparationMs` | Browser work during the preceding pause, including interrupted passes. |
+| `scanPlusPreparation` | Sum of the two timings. Excludes time spent waiting for the page to settle. |
+
+Set `LOUPE_BENCH_IDLE=0` to disable preparation. Use the same app, actions and round count for each comparison. The runner waits 1,150 ms on HN Search and 400 ms elsewhere before calling `scan()`. An immediate call can take longer.
+
 ## Rebuild the bundled module
 
 The package includes the compiled module. To rebuild it with Rust, run the following commands and repeat the checks above.

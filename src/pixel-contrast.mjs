@@ -166,7 +166,7 @@ function rgbToHex(rgb) {
     );
 }
 
-export function collectPixelTargets(maxTargets, getStyle = node => window.getComputedStyle(node), getRect = node => node.getBoundingClientRect(), textRects, readText, surface) {
+export function collectPixelTargets(maxTargets, getStyle = node => window.getComputedStyle(node), getRect = node => node.getBoundingClientRect(), textRects, readText, surface, readOnly = false) {
     const parseRgba = (value) => {
         const match = String(value || "").match(/rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[,/\s]+([\d.]+))?/i);
         if (!match) {
@@ -312,7 +312,7 @@ export function collectPixelTargets(maxTargets, getStyle = node => window.getCom
         return { left: minLeft, top: minTop, right: maxRight, bottom: maxBottom };
     };
 
-    document.querySelectorAll("[data-loupe-pixel-id]").forEach((node) => {
+    if (!readOnly) document.querySelectorAll("[data-loupe-pixel-id]").forEach((node) => {
         node.removeAttribute("data-loupe-pixel-id");
     });
 
@@ -371,7 +371,7 @@ export function collectPixelTargets(maxTargets, getStyle = node => window.getCom
         }
 
         const pixelId = String(targets.length + 1);
-        element.setAttribute("data-loupe-pixel-id", pixelId);
+        if (!readOnly) element.setAttribute("data-loupe-pixel-id", pixelId);
         const fontSize = parseFloat(style.fontSize) || 16;
         const fontWeight = parseInt(style.fontWeight, 10) || 400;
         const isLarge = fontSize >= 24 || (fontSize >= 18.66 && fontWeight >= 700);
@@ -414,8 +414,15 @@ export async function runDualCapturePixelContrast(page, ignoreRuleSet = new Set(
 
     let beforeBuffer = null;
     let afterBuffer = null;
+    const screenshot = { type: "png", animations: "disabled" };
+    // Keep the origin and horizontal scale fixed. Include the last sampled
+    // row even when just a sliver of a label remains at the top edge.
+    const height = Math.ceil(Math.max(...collected.targets.map(t=>t.rect.bottom)))+2;
+    if (collected.offsetY !== undefined && height < collected.viewportHeight/3) {
+        screenshot.clip = {x:0,y:0,width:collected.viewportWidth,height};
+    }
     try {
-        beforeBuffer = await page.screenshot({ type: "png", animations: "disabled" });
+        beforeBuffer = await page.screenshot(screenshot);
         await page.evaluate(() => {
             const style = document.createElement("style");
             style.setAttribute("data-loupe-pixel-probe", "1");
@@ -424,7 +431,7 @@ export async function runDualCapturePixelContrast(page, ignoreRuleSet = new Set(
             document.head.appendChild(style);
             return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         });
-        afterBuffer = await page.screenshot({ type: "png", animations: "disabled" });
+        afterBuffer = await page.screenshot(screenshot);
     } catch {
         return empty;
     } finally {
@@ -450,7 +457,7 @@ export async function runDualCapturePixelContrast(page, ignoreRuleSet = new Set(
     }
 
     const scaleX = beforePng.width / Math.max(1, collected.viewportWidth);
-    const scaleY = beforePng.height / Math.max(1, collected.viewportHeight);
+    const scaleY = screenshot.clip ? scaleX : beforePng.height / Math.max(1, collected.viewportHeight);
     const backgrounds = [];
     const surfaces = {};
     // Retain sampled background colors only. Never keep screenshots or foreground pixels.

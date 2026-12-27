@@ -141,8 +141,13 @@ On pages with up to 2,500 body descendants, focus an editor before the first sca
 | Path | What loupe checked |
 | --- | --- |
 | `fields` | Remeasured form text and checked local rules using the previous layout. |
+| `prepared` | Validated a layout prepared between edits and checked the current project rules. |
 | `pixels` | Ran DOM detectors again and reused measured background colors or unchanged contrast results. |
-| `refresh` | Ran a full audit because it could not reuse the layout or pixel results. |
+| `refresh` | Needed a fresh layout or new contrast screenshots. Check `reason` for the cause. |
+
+In the development version, editor sessions can prepare layout checks between edits on pages with 150 to 2,500 body descendants. Preparation starts after a short pause if the browser has idle time. A new mutation cancels unfinished work. Calling `scan()` immediately still works.
+
+`report.preparationMs` measures background work since the previous scan, including discarded work. Add it to the elapsed time of `scan()` to estimate total processing time. Pass `prepareOnIdle: false` to `createIncrementalAudit` to run checks only on demand.
 
 Larger pages use the independent list checks. These track field values even when a script changes them without firing an input event. After editing ends, keyboard checks resume.
 

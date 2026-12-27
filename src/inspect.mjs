@@ -25,6 +25,7 @@ const createHitTestProbe = ${createHitTestProbe.toString()};
 const runLayoutDetectors = ${runLayoutDetectors.toString()};
 const runVisualDetectors = ${runVisualDetectors.toString()};
 const runSpacingDetectors = ${runSpacingDetectors.toString()};
+function* stages() {
 const memo = evalOptions.editorState?.memo;
 const saved = memo?.core;
 const ctx = saved?.ctx ?? createInspectContext(evalOptions);
@@ -35,20 +36,39 @@ if (saved) {
     ctx.highlightBoxes.length = saved.boxes;
 } else {
     ctx.pairs = pairSearch ?? (() => null);
+    if (evalOptions.prepare) yield;
     runLayoutDetectors(ctx, createHitTestProbe(ctx));
+    if (evalOptions.prepare) yield;
     runVisualDetectors(ctx);
+    if (evalOptions.prepare) yield;
     runSpacingDetectors(ctx);
+    if (evalOptions.prepare) yield;
     (${inspectIcons.toString()})(ctx, report);
     if (memo) memo.core = {ctx, findings:ctx.findings.length, warnings:ctx.warnings.length, boxes:ctx.highlightBoxes.length};
 }
-(${inspectCardsAndForms.toString()})(ctx, report);
-(${inspectTheme.toString()})(ctx, report);
-if (evalOptions.scroll) (${inspectScroll.toString()})(ctx, report);
-const result = ctx.finalize();
+let result = saved?.report;
+if (!result) {
+    (${inspectCardsAndForms.toString()})(ctx, report);
+    (${inspectTheme.toString()})(ctx, report);
+    if (evalOptions.scroll) (${inspectScroll.toString()})(ctx, report);
+    result = ctx.finalize();
+}
+if (evalOptions.prepare) {
+    if (evalOptions.pixels) memo.core.targets = collectPixels(${MAX_PIXEL_TARGETS}, ctx.getStyle, ctx.getRect, ctx.textRects, ctx.directText, evalOptions.editor.surface, true);
+    memo.core.prepared = true;
+    memo.core.report = result;
+    return;
+}
 if (memo) {
     result.reusedLayout = Boolean(saved);
+    result.prepared = Boolean(saved?.prepared);
+    result.preparationMs = evalOptions.editorState.preparationMs;
+    if (saved) {
+        saved.prepared = false;
+        saved.report = null;
+    }
     result.changed = evalOptions.editorState.changed;
-    result.scanned = saved ? ctx.select("input,textarea,select").length : ctx.allElements.length;
+    result.scanned = saved && !result.prepared ? ctx.select("input,textarea,select").length : ctx.allElements.length;
 }
 if (saved?.targets?.targets.length === 0 && evalOptions.pixels) {
     result.pixelTargets = saved.targets;
@@ -58,11 +78,11 @@ if (saved?.targets?.targets.length === 0 && evalOptions.pixels) {
 } else if (collectPixels && evalOptions.pixels) {
     try {
         result.pixelTargets = collectPixels(${MAX_PIXEL_TARGETS}, ctx.getStyle, ctx.getRect, ctx.textRects, ctx.directText, evalOptions.editor?.surface);
-        if (memo) memo.core.targets = result.pixelTargets;
         if (memo && !saved?.targets && evalOptions.editor.samePaint(result.pixelTargets)) {
             result.samePaint = true;
             document.querySelectorAll("[data-loupe-pixel-id]").forEach(node=>node.removeAttribute("data-loupe-pixel-id"));
         }
+        if (memo) memo.core.targets = result.pixelTargets;
     } catch {
         // The standalone pixel pass can retry with fresh geometry.
     }
@@ -73,6 +93,9 @@ if (memo && !result.samePaint && result.pixelTargets?.targets.length &&
     document.querySelectorAll("[data-loupe-pixel-id]").forEach(node=>node.removeAttribute("data-loupe-pixel-id"));
 }
 return result;
+}
+const task = stages();
+return evalOptions.prepare ? task : task.next().value;
 `
 );
 
@@ -92,12 +115,20 @@ const installInspector = new Function(`
         if (options.editor) {
             options.editorState = options.editor.read();
             if (options.editorState.reason) return {fallback:options.editorState.reason};
+            if (options.prepareOnIdle) {
+                const {pixels,slopCopy,editor} = options;
+                editor.arm(editorState=>inspect({editorState,editor,prepare:true,pixels,slopCopy},pairSearch,collectPixels));
+            }
         }
         if (options.tracker) {
             options.scope = options.tracker.read(options.textWords);
             if (options.scope.reason) return { fallback: options.scope.reason };
         }
         const result = inspect(options, pairSearch, collectPixels);
+        if (result.prepared) {
+            result.inheritedContrast = result.findings.filter(item=>item.kind==="contrast-check" &&
+                options.editor.inheritedContrast(item.selector)).map(item=>item.selector);
+        }
         if (options.readLocal) result.localScene = scene(options.scope?.visibleRoots);
         if (options.scope) {
             result.scanned = options.scope.bodyNodes.length;
@@ -152,6 +183,7 @@ export async function inspectPageState(page, inspectOptions = {}) {
         scroll: Boolean(inspectOptions.scroll),
         state: inspectOptions.state,
         editor: inspectOptions.editor,
+        prepareOnIdle: inspectOptions.prepareOnIdle,
         surfaces: inspectOptions.surfaces,
         readLocal: Boolean(inspectOptions.readLocal),
         overlay: inspectOptions.overlay,

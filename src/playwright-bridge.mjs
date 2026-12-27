@@ -36,6 +36,7 @@ async function runAudit(page, options, session) {
         focus: focus && !options.a11y,
         protectEditing: session?.protectEditing ?? (focus && options.checkFocus === undefined),
         editor: session?.editor,
+        prepareOnIdle: options.prepareOnIdle !== false,
         surfaces: session?.capture?.surfaces,
         tracker: session?.tracker,
         readLocal: Boolean(overlap || runtime),
@@ -52,9 +53,11 @@ async function runAudit(page, options, session) {
         // An active portal already contains the complete modal scope.
         if (session.editor) {
             session.layout = inspection.reusedLayout;
+            session.prepared = inspection.prepared;
+            session.preparationMs = inspection.preparationMs;
             // The editor guard rejects stylesheet, layout and selector state changes.
             // Never carry source attribution across a rejected layout.
-            if (!session.layout) session.rules.clear();
+            if (!session.layout || session.prepared) session.rules.clear();
             session.paint = false;
         } else if (!inspection.modal) {
             session.initialPills ??= inspection.metrics.pillCount;
@@ -82,6 +85,8 @@ async function runAudit(page, options, session) {
             : inspection.samePaint && reusePixelContrast(session?.capture,inspection.pixelTargets);
         const pixelResult = reuse || await runDualCapturePixelContrast(page, ignoreRuleSet, inspection.samePaint ? undefined : inspection.pixelTargets);
         if (session?.editor) {
+            session.recapture = Boolean(inspection.pixelTargets?.targets.length && !reuse);
+            if (session.recapture) session.layout = false;
             session.paint = Boolean(reuse);
             session.capture = pixelResult.checked ? pixelResult : null;
             if (session.capture) session.capture.offsetY = inspection.pixelTargets?.offsetY;
@@ -118,6 +123,7 @@ async function runAudit(page, options, session) {
             const missing = [];
             for (const finding of targets) {
                 const key = attributionKey(finding);
+                if (finding.kind === "contrast-check" && inspection.inheritedContrast?.includes(finding.selector)) continue;
                 if (!key || !session.rules.has(key)) missing.push(finding);
                 else if (session.rules.get(key)) finding.cssRule = session.rules.get(key);
             }
@@ -203,9 +209,10 @@ export function createIncrementalAudit(page, rowSelector, options = {}) {
         if (state) {
             const delta = await runAudit(page, state.editor ? options : partial, state);
             if (state.editor && !delta.fallback) {
-                const path = state.layout ? "fields" : state.paint ? "pixels" : "refresh";
+                const path = state.layout ? (state.prepared ? "prepared" : "fields") : state.paint ? "pixels" : "refresh";
                 return { ...delta, mode:path === "refresh" ? "full" : "incremental", path,
-                    ...(path === "refresh" ? {reason:"layout and paint changed"} : {}),
+                    preparationMs:state.preparationMs,
+                    ...(path === "refresh" ? {reason:state.recapture ? "fresh contrast capture" : "layout changed"} : {}),
                     scanned:state.scanned, changed:state.changed };
             }
             if (!delta.fallback) {

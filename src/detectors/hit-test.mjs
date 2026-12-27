@@ -52,6 +52,9 @@ export function createHitTestProbe({ buildCssSelector, getStyle, isClearColor, e
         if (budget <= 0 || !document.adoptedStyleSheets || !blocker.isConnected) return null;
         const suffixes = candidates(blocker, blocker.contains(control));
         if (!suffixes.length) return null;
+        // Reject only a real CSS trial. Visible menus and ordinary ancestors
+        // can be ruled out above without changing the document.
+        if (evalOptions?.prepare) throw Error("live hit test required");
         const selector = buildCssSelector(blocker);
         if (!selector) return null;
         try {

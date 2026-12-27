@@ -34,7 +34,7 @@ async function run([app,url,selector,field],round) {
     const page = await browser.newPage({viewport:{width:1280,height:720},locale:"en-US"});
     const row = {app,round,samples:[],interactions:[]};
     results.push(row);
-    const options = {projectDir,noReceipt:true};
+    const options = {projectDir,noReceipt:true,prepareOnIdle:process.env.LOUPE_BENCH_IDLE !== "0"};
     const session = createIncrementalAudit(page,selector,options);
     page.setDefaultTimeout(7000);
     try {
@@ -90,7 +90,8 @@ async function run([app,url,selector,field],round) {
                 focus:delta.focusDeferred===full.focusDeferred,
             };
             const sample = {label,mode:delta.mode,path:delta.path,reason:delta.reason,scan:elapsed,full:total,editing,preserved,
-                scanned:delta.scanned,changed:delta.changed,checks,equal:Object.values(checks).every(Boolean),
+                scanned:delta.scanned,changed:delta.changed,preparationMs:delta.preparationMs ?? 0,
+                scanPlusPreparation:elapsed+(delta.preparationMs ?? 0),checks,equal:Object.values(checks).every(Boolean),
                 findings:full.findings.map(item=>item.kind),warnings:full.warnings.map(item=>item.kind)};
             if (!sample.equal) {
                 const first = [...full.findings,...full.warnings];

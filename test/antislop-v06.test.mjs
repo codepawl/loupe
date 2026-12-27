@@ -443,6 +443,107 @@ test("incremental scans keep independent edits, invalidate global changes and re
     }
 });
 
+test("idle editor preparation revalidates late changes and never tags the live DOM", async () => {
+    const browser = await launchBrowser(loadPlaywright([process.cwd()]));
+    const page = await browser.newPage();
+    const session = createIncrementalAudit(page,"input");
+    try {
+        await page.setContent('<style>button{width:120px;height:40px}.small{height:14px}aside{color:#eee}</style>' +
+            '<input aria-label="Search"><button>Search</button><main></main><aside><span>Account</span></aside>' +
+            '<span hidden></span>'.repeat(160));
+        await page.locator("input").focus();
+        await session.scan();
+        await page.evaluate(()=>{
+            window.idles = 0;
+            window.requestIdleCallback = callback => setTimeout(()=>{
+                callback(deadline);
+                window.idles++;
+            },0);
+            window.cancelIdleCallback = clearTimeout;
+            if (window.scheduler?.postTask) {
+                const post = scheduler.postTask.bind(scheduler);
+                scheduler.postTask = (callback,options)=>post(()=>{
+                    callback();
+                    window.idles++;
+                },options);
+            }
+            const deadline = {timeRemaining:()=>8};
+            window.tags = 0;
+            new MutationObserver(records=>window.tags+=records.length).observe(document,{
+                attributes:true,subtree:true,attributeFilter:["data-loupe-pixel-id"],
+            });
+            document.querySelector("button").className = "small";
+        });
+        await page.waitForFunction(()=>window.idles >= 5);
+        const compare = async () => {
+            const result = await session.scan();
+            assert.deepEqual(result.result.viewports,(await auditPage(page)).result.viewports);
+            return result;
+        };
+        const small = await compare();
+        assert.equal(small.path,"prepared");
+        assert.ok(small.preparationMs > 0);
+        assert.ok(small.warnings.some(item=>item.kind==="tiny-target"));
+        assert.ok(small.findings.some(item=>item.kind==="contrast-check" && !item.cssRule));
+        await page.evaluate(()=>{
+            window.idles = 0;
+            document.styleSheets[0].insertRule("aside span{color:#ddd}",3);
+            document.querySelector("aside").classList.add("modified");
+        });
+        await page.waitForFunction(()=>window.idles >= 5);
+        const authored = await compare();
+        assert.equal(authored.path,"prepared");
+        assert.ok(authored.findings.some(item=>item.kind==="contrast-check" && item.cssRule?.includes("aside span")));
+        await page.evaluate(()=>{
+            window.idles = 0;
+            document.querySelector("main").innerHTML = '<button></button>';
+        });
+        await page.waitForFunction(()=>window.idles >= 5);
+        await page.evaluate(()=>{
+            document.styleSheets[0].cssRules[1].style.height = "40px";
+            document.querySelector("main button").textContent = "Apply";
+        });
+        const fixed = await compare();
+        assert.ok(!fixed.warnings.some(item=>item.kind==="tiny-target"));
+        assert.ok(!fixed.findings.some(item=>item.kind==="unlabeled-control"));
+        assert.equal(await page.evaluate(()=>window.tags),0);
+        await page.evaluate(()=>{
+            window.idles = 0;
+            const box = document.querySelector("button").getBoundingClientRect();
+            const glass = document.createElement("div");
+            glass.id = "glass";
+            Object.assign(glass.style,{position:"fixed",opacity:"0",background:"red",zIndex:"5",
+                left:box.left+"px",top:box.top+"px",width:box.width+"px",height:box.height+"px"});
+            document.body.append(glass);
+        });
+        await page.waitForFunction(()=>window.idles>=2);
+        const blocked = await compare();
+        assert.ok(blocked.findings.some(item=>item.kind==="click-intercepted" && item.hitTest?.restored===0));
+        assert.equal(await page.evaluate(()=>document.adoptedStyleSheets.length),0);
+        await page.locator("#glass").evaluate(node=>node.remove());
+        await page.evaluate(()=>document.querySelector("main").remove());
+        await session.dispose();
+        const count = await page.evaluate(()=>window.idles);
+        await page.waitForTimeout(350);
+        assert.equal(await page.evaluate(()=>window.idles),count);
+        const manual = createIncrementalAudit(page,"input",{prepareOnIdle:false});
+        try {
+            await manual.scan();
+            await page.evaluate(()=>document.querySelector("button").classList.remove("small"));
+            await page.waitForTimeout(350);
+            const fresh = await manual.scan();
+            assert.equal(fresh.preparationMs,0);
+            assert.equal(await page.evaluate(()=>window.idles),count);
+            assert.deepEqual(fresh.result.viewports,(await auditPage(page)).result.viewports);
+        } finally {
+            await manual.dispose();
+        }
+    } finally {
+        await session.dispose();
+        await browser.close();
+    }
+});
+
 test("editor invalidates layout for media changes and drawing without DOM mutations", async () => {
     const browser = await launchBrowser(loadPlaywright([process.cwd()]));
     const page = await browser.newPage({colorScheme:"light"});

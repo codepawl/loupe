@@ -9,6 +9,7 @@ export interface AuditPageOptions {
     a11y?: boolean;
     pixelContrast?: boolean;
     checkFocus?: boolean;
+    prepareOnIdle?: boolean;
 }
 
 export interface AuditPageReport {
@@ -33,7 +34,8 @@ export declare function auditPage(page: unknown, options?: AuditPageOptions): Pr
 export interface IncrementalAuditReport extends AuditPageReport {
     mode: "full" | "incremental";
     reason?: string;
-    path?: "fields" | "pixels" | "refresh";
+    path?: "fields" | "pixels" | "refresh" | "prepared";
+    preparationMs?: number;
     scanned: number;
     changed: number;
 }
