@@ -1313,6 +1313,7 @@ export function runLayoutDetectors(ctx, probeHitTest) {
         let firstBlocker = null;
         let mixedBlockers = false;
         let ancestorHits = 0;
+        // Only a blocker at every point can trigger this rule. One clear hit settles it.
         for (const [sampleX, sampleY] of samplePoints) {
             if (isClippedByAncestor(element, sampleX, sampleY)) {
                 blockedCount = -1;
@@ -1320,24 +1321,24 @@ export function runLayoutDetectors(ctx, probeHitTest) {
             }
             const hitNode = document.elementFromPoint(sampleX, sampleY);
             if (!hitNode) {
-                continue;
+                break;
             }
             if (hitNode === element || element.contains(hitNode) || isOwnLabelOrSameLink(hitNode)) {
-                continue;
+                break;
             }
             const invisibleLayer = transparentBlocker(hitNode, element);
             if (hitNode.contains(element)) {
                 ancestorHits += 1;
             } else if (!invisibleLayer) {
                 if (!activeModal && isFullscreenBackdrop(hitNode)) {
-                    continue;
+                    break;
                 }
                 if (window.scrollY > 2 && !item.isOverlay && isFixedOrStickyOverlay(hitNode)) {
-                    continue;
+                    break;
                 }
                 const blockerLayer = getFloatingLayer(hitNode);
                 if (blockerLayer && blockerLayer !== item.floatingLayer) {
-                    continue;
+                    break;
                 }
             }
             blockedCount += 1;

@@ -443,6 +443,77 @@ test("incremental scans keep independent edits, invalidate global changes and re
     }
 });
 
+test("nested drafts remeasure text, retain selection and invalidate layout and pixel evidence", async () => {
+    const browser = await launchBrowser(loadPlaywright([process.cwd()]));
+    const page = await browser.newPage();
+    const session = createIncrementalAudit(page,"main input");
+    try {
+        await page.setContent(`<style>
+            p {background:linear-gradient(white,white);color:#222}
+            input {width:100px;height:36px;font-size:16px}
+        </style><main><article><section><div><p>Account details</p>
+        <input placeholder="Enter a very long account name" value="Draft" onblur="this.remove()">
+        </div></section></article></main>`);
+        const input = page.locator("input");
+        await input.focus();
+        const compare = async () => {
+            const before = await input.evaluate(n=>[n.value,n.selectionStart,n.selectionEnd,n.selectionDirection]);
+            const actual = await session.scan();
+            assert.equal(actual.focusDeferred,true);
+            assert.deepEqual(await page.locator("input:focus").evaluate(n=>
+                [n.value,n.selectionStart,n.selectionEnd,n.selectionDirection]),before);
+            const full = await auditPage(page);
+            assert.deepEqual(actual.result.viewports,full.result.viewports);
+            assert.equal(actual.passed,full.passed);
+            return actual;
+        };
+        assert.equal((await compare()).mode,"full");
+        await input.evaluate(n=>n.setSelectionRange(1,4,"backward"));
+        assert.equal((await compare()).path,"fields");
+        await input.fill("");
+        assert.ok((await compare()).warnings.some(x=>x.kind==="placeholder-clipped"));
+        await input.fill("Revised");
+        assert.ok(!(await compare()).warnings.some(x=>x.kind==="placeholder-clipped"));
+        await page.evaluate(()=>document.styleSheets[0].cssRules[0].style.background="linear-gradient(#333,#333)");
+        const dark = await compare();
+        assert.equal(dark.mode,"full");
+        assert.ok([...dark.findings,...dark.warnings].some(x=>x.kind==="pixel-contrast"));
+        await page.evaluate(()=>document.querySelector("main").insertAdjacentHTML("beforeend","<button></button>"));
+        assert.notEqual((await compare()).path,"fields");
+        await input.evaluate(n=>n.type="email");
+        await compare();
+        await page.goto("data:text/html,<main>New page</main>");
+        assert.equal((await session.scan()).mode,"full");
+    } finally {
+        await session.dispose();
+        await browser.close();
+    }
+});
+
+test("nested rows detect silent value changes outside the current working set", async () => {
+    const browser = await launchBrowser(loadPlaywright([process.cwd()]));
+    const page = await browser.newPage();
+    const session = createIncrementalAudit(page,"ul > li");
+    try {
+        await page.setContent(`<style>li{height:60px}input{width:140px;height:38px;font:16px Arial}</style>
+            <main><article><section><div><ul>${Array.from({length:30},(_,i)=>
+                `<li id="row${i}"><input aria-label="Description ${i}" value="Draft"
+                    placeholder="Write a long description here for this row"></li>`).join("")}</ul></div></section></article></main>`);
+        await session.scan();
+        for (const text of ["","Revised"]) {
+            await page.locator("#row5 input").evaluate((node,value)=>{ node.value = value; },text);
+            const delta = await session.scan();
+            const full = await auditPage(page);
+            assert.equal(delta.mode,"incremental",delta.reason);
+            assert.equal(delta.warnings.some(item=>item.kind==="placeholder-clipped"),!text);
+            assert.deepEqual(delta.result.viewports,full.result.viewports);
+        }
+    } finally {
+        await session.dispose();
+        await browser.close();
+    }
+});
+
 test("a full fallback preserves a focused editor that commits on blur", async () => {
     const browser = await launchBrowser(loadPlaywright([process.cwd()]));
     const page = await browser.newPage();

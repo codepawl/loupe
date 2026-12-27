@@ -53,6 +53,9 @@ export function runVisualDetectors(ctx) {
         return { lc: sapc > -0.1 ? 0 : (sapc + 0.027) * 100, bgY, txtY };
     };
 
+    // A media-free page needs no per-label hit-stack walk. When media is
+    // present, ask the browser only at points within its painted bounds.
+    const media = [...ctx.lookup("img,video,canvas")].map(node=>ctx.getRect(node));
     // contrast-check: WCAG 2.0 text contrast against composited background color
     // plus apca-contrast (0.0.98G-4g) strictly on WCAG 2.0 blind spots (dark-mode reverse polarity & thin fonts)
     for (const element of allElements) {
@@ -84,9 +87,9 @@ export function runVisualDetectors(ctx) {
         }
         const centerX = Math.max(0, Math.min(viewportWidth - 1, (tightRect.left + tightRect.right) / 2));
         const centerY = Math.max(0, Math.min(viewportHeight - 1, (tightRect.top + tightRect.bottom) / 2));
-        const hitStack = document.elementsFromPoint(centerX, centerY);
-        const overMedia = hitStack.some((node) => node.matches("img, video, canvas"));
-        if (overMedia) {
+        if (media.some(box=>centerX >= box.left-1 && centerX <= box.right+1 &&
+            centerY >= box.top-1 && centerY <= box.bottom+1) &&
+            document.elementsFromPoint(centerX, centerY).some(node=>node.matches("img,video,canvas"))) {
             continue;
         }
         const fgAlpha = foregroundRgba[3];

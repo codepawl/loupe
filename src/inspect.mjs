@@ -25,20 +25,42 @@ const createHitTestProbe = ${createHitTestProbe.toString()};
 const runLayoutDetectors = ${runLayoutDetectors.toString()};
 const runVisualDetectors = ${runVisualDetectors.toString()};
 const runSpacingDetectors = ${runSpacingDetectors.toString()};
-const ctx = createInspectContext(evalOptions);
-ctx.pairs = pairSearch ?? (() => null);
-runLayoutDetectors(ctx, createHitTestProbe(ctx));
-runVisualDetectors(ctx);
-runSpacingDetectors(ctx);
+const memo = evalOptions.editorState?.memo;
+const saved = memo?.core;
+const ctx = saved?.ctx ?? createInspectContext(evalOptions);
 const report = (${createReporter.toString()})(ctx);
-(${inspectIcons.toString()})(ctx, report);
+if (saved) {
+    ctx.findings.length = saved.findings;
+    ctx.warnings.length = saved.warnings;
+    ctx.highlightBoxes.length = saved.boxes;
+} else {
+    ctx.pairs = pairSearch ?? (() => null);
+    runLayoutDetectors(ctx, createHitTestProbe(ctx));
+    runVisualDetectors(ctx);
+    runSpacingDetectors(ctx);
+    (${inspectIcons.toString()})(ctx, report);
+    if (memo) memo.core = {ctx, findings:ctx.findings.length, warnings:ctx.warnings.length, boxes:ctx.highlightBoxes.length};
+}
 (${inspectCardsAndForms.toString()})(ctx, report);
 (${inspectTheme.toString()})(ctx, report);
 if (evalOptions.scroll) (${inspectScroll.toString()})(ctx, report);
 const result = ctx.finalize();
-if (collectPixels && evalOptions.pixels) {
+if (memo) {
+    result.reusedLayout = Boolean(saved);
+    result.changed = evalOptions.editorState.changed;
+    result.scanned = saved ? ctx.select("input,textarea,select").length : ctx.allElements.length;
+}
+if (saved?.targets && evalOptions.pixels && evalOptions.editor.samePaint(saved.targets)) {
+    result.samePaint = true;
+    result.pixelTargets = saved.targets;
+} else if (collectPixels && evalOptions.pixels) {
     try {
         result.pixelTargets = collectPixels(${MAX_PIXEL_TARGETS}, ctx.getStyle, ctx.getRect, ctx.textRects, ctx.directText);
+        if (memo) memo.core.targets = result.pixelTargets;
+        if (memo && !saved?.targets && evalOptions.editor.samePaint(result.pixelTargets)) {
+            result.samePaint = true;
+            document.querySelectorAll("[data-loupe-pixel-id]").forEach(node=>node.removeAttribute("data-loupe-pixel-id"));
+        }
     } catch {
         // The standalone pixel pass can retry with fresh geometry.
     }
@@ -47,7 +69,7 @@ return result;
 `
 );
 
-// Reuse the compiled detector, never the DOM caches or the result. A navigation
+// Only a guarded editor session can keep a detector context. Navigation
 // destroys its execution context, even when the next URL is identical.
 const inspectors = new WeakMap();
 const pairModule = readFileSync(new URL("./detectors/pairs.wasm", import.meta.url), "base64");
@@ -60,6 +82,10 @@ const installInspector = new Function(`
     const probes = new Map();
     let next = 0;
     const scan = options => {
+        if (options.editor) {
+            options.editorState = options.editor.read();
+            if (options.editorState.reason) return {fallback:options.editorState.reason};
+        }
         if (options.tracker) {
             options.scope = options.tracker.read(options.textWords);
             if (options.scope.reason) return { fallback: options.scope.reason };
@@ -88,7 +114,7 @@ const installInspector = new Function(`
         // Preserve the screenshot and axe ordering when either still needs the page.
         const active = document.activeElement;
         if (options.protectEditing && active && (active.isContentEditable ||
-            active.matches("textarea,input") && active.selectionStart != null)) {
+            active.matches("textarea,input") && (active.selectionStart != null || active.matches("input[type=email],input[type=number]")))) {
             // A native Tab can commit a React editor through its blur handler.
             result.focusDeferred = true;
         }
@@ -117,6 +143,7 @@ export async function inspectPageState(page, inspectOptions = {}) {
         pixels: Boolean(inspectOptions.pixels),
         scroll: Boolean(inspectOptions.scroll),
         state: inspectOptions.state,
+        editor: inspectOptions.editor,
         readLocal: Boolean(inspectOptions.readLocal),
         overlay: inspectOptions.overlay,
         focus: Boolean(inspectOptions.focus),
@@ -153,7 +180,7 @@ async function evaluateInspector(page, options, canRetry) {
     } catch (error) {
         if (inspectors.get(page) === pending) inspectors.delete(page);
         if (!/context was destroyed|different context|JSHandles can be evaluated only|Cannot find context/i.test(error.message)) throw error;
-        if (options.tracker) return { fallback: "document changed" };
+        if (options.tracker || options.editor) return { fallback: "document changed" };
         if (!canRetry) throw error;
         return evaluateInspector(page, options, false);
     }

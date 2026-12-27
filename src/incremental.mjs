@@ -9,7 +9,7 @@ export function trackRows(selector) {
     // Outside siblings stay in DOM order and are always inspected.
     const wrappers = new Set();
     for (let node = parent; node !== document.body; node = node.parentElement) {
-        if (!node || !node.matches("div,section,ul,ol") || node.matches("[role],[tabindex],[hidden],[aria-hidden=true]")) {
+        if (!node || !node.matches("div,section,main,article,ul,ol") || node.matches("[role],[tabindex],[hidden],[aria-hidden=true]")) {
             return unsupported("nontrivial list container");
         }
         const style = getComputedStyle(node);
@@ -168,6 +168,13 @@ export function trackRows(selector) {
         if (i === undefined) return;
         for (const neighbor of rows.slice(Math.max(0, i - 1), i + 2)) included.add(neighbor);
     };
+    // Native edits and programmatic .value writes need not emit a mutation.
+    const fields = new Map();
+    const fieldSelector = "input,textarea,select";
+    function indexFields(root) {
+        for (const node of root.querySelectorAll(fieldSelector)) fields.set(node,[node.value,node.checked]);
+    }
+    indexFields(document);
     const initialInline = new WeakMap();
     const edited = new Set();
     const ruleTargets = new Set();
@@ -252,7 +259,19 @@ export function trackRows(selector) {
                 if (change.type !== "attributes") structureChanged = true;
                 continue;
             }
+            if (change.type === "childList") {
+                for (const node of change.addedNodes) {
+                    if (node.nodeType !== 1) continue;
+                    if (node.matches(fieldSelector)) fields.set(node,[node.value,node.checked]);
+                    indexFields(node);
+                }
+            }
             const row = rowOf(target);
+            if (change.type === "attributes" && change.attributeName === "value" && target.matches("input") &&
+                !rules.some(entry=>/\[\s*value\b/i.test(entry.selector))) {
+                if (index.has(row)) pending.add(row);
+                continue;
+            }
             if (!index.has(row) || (change.type === "attributes" && change.attributeName !== "class")) {
                 reason = "DOM or stylesheet structure changed";
                 continue;
@@ -308,6 +327,21 @@ export function trackRows(selector) {
             !visible(portal) || portal.matches('[aria-hidden=true],[hidden]') || getComputedStyle(portal).visibility !== "visible" ||
             +getComputedStyle(portal).opacity === 0 || portal.querySelector(forbidden) || portal.querySelector(portalSelector))) {
             return { reason:"unsupported modal" };
+        }
+        for (const [field,last] of fields) {
+            if (!field.isConnected) {
+                fields.delete(field);
+                continue;
+            }
+            if (last[0] !== field.value || last[1] !== field.checked || field === document.activeElement) {
+                const row = rowOf(field);
+                if (index.has(row)) {
+                    modified.add(row);
+                    pending.add(row);
+                }
+                last[0] = field.value;
+                last[1] = field.checked;
+            }
         }
         const changed = new Set(pending);
         if (structureChanged && structuralSelectors) return {reason:"structural selector"};

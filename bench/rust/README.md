@@ -62,6 +62,28 @@ Each round contains 24 updates. It includes text replacement, insertion, removal
 
 The runner compares each report with a fresh full scan before saving the sample. Check that the file contains 24 samples per round and the process exits successfully. Divide the number of samples with `mode: "full"` by all samples to compute fallback rate. Initial setup has its own timing. Compare `scan` with `full` for audit latency and use `total` for the React update plus scan. Report latency across all samples as well as the incremental subset.
 
+## Check focused editors
+
+Run the nested React fixture after installing the React bundles above.
+
+```sh
+NODE_PATH="$PWD/.bench-react/node_modules" node bench/rust/react.mjs editor.json 3 editor
+```
+
+The fixture starts with 10,000 elements and eight wrappers around a list. Each round checks six editing steps, eight DOM updates and two CSS changes. The runner compares each step with a full scan and checks that the input keeps focus.
+
+Run the public app comparison with Chrome installed and network access.
+
+```sh
+node bench/rust/live-editors.mjs live.json 2
+```
+
+The runner opens fresh contexts for TodoMVC, HN Search, React Hook Form and React Select. Add `todo`, `search`, `form` or `select` after the round count to test one site. The search demo sends sample queries to its public search service.
+
+Each round records 19 updates and four separate setup scans. The runner enables the three local rules and disables receipt writes. Timing includes the Playwright round trip. Page loading, actions, settling time and the reference audit sit outside the scan timer.
+
+Compare findings, warnings, metrics and focus deferral in `checks`. The `preserved` flag checks focus, value, selection direction and field scrolling. Live pages can change between reads. Inspect mismatches and errors before interpreting latency. Count every full scan after setup as a fallback. Report `pixels` separately because those scans still run all DOM detectors.
+
 ## Rebuild the bundled module
 
 The package includes the compiled module. To rebuild it with Rust, run the following commands and repeat the checks above.

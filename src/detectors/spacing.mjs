@@ -294,36 +294,21 @@ export function runSpacingDetectors(ctx) {
         }
         return items;
     };
-    const hasSiblingBetween = (container, textItem, side) => {
+    const hasSiblingBetween = (siblings, textItem, side) => {
         const itemRect = textItem.rect;
         const textMidY = (itemRect.top + itemRect.bottom) / 2;
         const textMidX = (itemRect.left + itemRect.right) / 2;
-        for (const element of container.querySelectorAll("button, a[href], input, select, textarea, svg, img, [role='button']")) {
-            if (!isVisible(element) || element === textItem.owner || element.contains(textItem.owner) || textItem.owner.contains(element)) {
-                continue;
+        const horizontal = side === "left" || side === "right";
+        for (const {element,otherRect} of siblings) {
+            if (element === textItem.owner) continue;
+            if (horizontal) {
+                if (otherRect.top >= textMidY + 8 || otherRect.bottom <= textMidY - 8) continue;
+                if (side === "right" ? otherRect.left < itemRect.right - 2 : otherRect.right > itemRect.left + 2) continue;
+            } else {
+                if (otherRect.left >= textMidX + 8 || otherRect.right <= textMidX - 8) continue;
+                if (side === "top" ? otherRect.bottom > itemRect.top + 2 : otherRect.top < itemRect.bottom - 2) continue;
             }
-            const otherStyle = getStyle(element);
-            if (otherStyle.position === "absolute" || otherStyle.position === "fixed") {
-                continue;
-            }
-            const otherRect = getRect(element);
-            if (side === "right") {
-                if (otherRect.left >= itemRect.right - 2 && otherRect.top < textMidY + 8 && otherRect.bottom > textMidY - 8) {
-                    return true;
-                }
-            } else if (side === "left") {
-                if (otherRect.right <= itemRect.left + 2 && otherRect.top < textMidY + 8 && otherRect.bottom > textMidY - 8) {
-                    return true;
-                }
-            } else if (side === "top") {
-                if (otherRect.bottom <= itemRect.top + 2 && otherRect.left < textMidX + 8 && otherRect.right > textMidX - 8) {
-                    return true;
-                }
-            } else if (side === "bottom") {
-                if (otherRect.top >= itemRect.bottom - 2 && otherRect.left < textMidX + 8 && otherRect.right > textMidX - 8) {
-                    return true;
-                }
-            }
+            if (!element.contains(textItem.owner) && !textItem.owner.contains(element)) return true;
         }
         return false;
     };
@@ -377,6 +362,14 @@ export function runSpacingDetectors(ctx) {
             continue;
         }
 
+        // Resolve the controls once per container. Larger gaps cannot change an established minimum.
+        const siblings = [];
+        for (const element of container.querySelectorAll("button, a[href], input, select, textarea, svg, img, [role='button']")) {
+            if (!isVisible(element)) continue;
+            const position = getStyle(element).position;
+            if (position === "absolute" || position === "fixed") continue;
+            siblings.push({element,otherRect:getRect(element)});
+        }
         let minLeft = Infinity;
         let minRight = Infinity;
         let minTop = Infinity;
@@ -386,16 +379,16 @@ export function runSpacingDetectors(ctx) {
             const rightGap = innerRight - item.rect.right;
             const topGap = item.rect.top - innerTop;
             const bottomGap = innerBottom - item.rect.bottom;
-            if (leftGap >= -1 && !hasSiblingBetween(container, item, "left")) {
+            if (leftGap >= -1 && leftGap < minLeft && !hasSiblingBetween(siblings, item, "left")) {
                 minLeft = Math.min(minLeft, leftGap);
             }
-            if (rightGap >= -1 && !hasSiblingBetween(container, item, "right")) {
+            if (rightGap >= -1 && rightGap < minRight && !hasSiblingBetween(siblings, item, "right")) {
                 minRight = Math.min(minRight, rightGap);
             }
-            if (topGap >= -1 && !hasSiblingBetween(container, item, "top")) {
+            if (topGap >= -1 && topGap < minTop && !hasSiblingBetween(siblings, item, "top")) {
                 minTop = Math.min(minTop, topGap);
             }
-            if (bottomGap >= -1 && !hasSiblingBetween(container, item, "bottom")) {
+            if (bottomGap >= -1 && bottomGap < minBottom && !hasSiblingBetween(siblings, item, "bottom")) {
                 minBottom = Math.min(minBottom, bottomGap);
             }
         }

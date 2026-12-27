@@ -33,6 +33,7 @@ export declare function auditPage(page: unknown, options?: AuditPageOptions): Pr
 export interface IncrementalAuditReport extends AuditPageReport {
     mode: "full" | "incremental";
     reason?: string;
+    path?: "fields" | "pixels" | "refresh";
     scanned: number;
     changed: number;
 }

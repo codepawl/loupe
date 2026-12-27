@@ -106,7 +106,7 @@ Use `withLoupe` from `@codepawlhq/loupe/playwright` inside Playwright Test to ca
 
 ### Incremental CSS audits (experimental)
 
-Keep a session open while editing a list of independent sibling rows. The rows can sit directly under `body` or inside plain `div`, `section`, `ul` and `ol` wrappers. For a React root, use a selector such as `#root > article`. This example assumes an open Playwright page with a price inside an article.
+Keep a session open while editing a list of independent sibling rows. The rows can sit directly under `body` or inside plain `main`, `article`, `div`, `section`, `ul` and `ol` wrappers. For a React root, use a selector such as `#root > article`. This example assumes an open Playwright page with a price inside an article.
 
 ```js
 import { createIncrementalAudit } from "@codepawlhq/loupe/playwright";
@@ -128,13 +128,23 @@ try {
 
 Pass `projectDir` to load the same local checks as `auditPage(page, { projectDir })`. Each scan reads the current rule status and rechecks visible controls for clipped actions, squeezed text and low-contrast placeholders. Add `noReceipt: true` to leave history and promotion counters unchanged.
 
-The first scan runs a full audit and checks the smaller scan against it. Later scans revisit edited rows, their neighbors, the list boundaries and the surrounding UI. The session reuses the baseline focus and pixel checks. It can also reuse a successful overlay test after checking the current hit stack.
+The first scan runs a full audit. For independent lists, loupe also compares the smaller scan with that baseline. Later scans revisit edited rows, their neighbors, the list boundaries and the surrounding UI. The session reuses the baseline focus and pixel checks. It can also reuse a successful overlay test after checking the current hit stack.
 
 The session can recheck text and class changes, children inside a row and rows added or removed at the end. It samples the current frame of local animations. A fixed modal mounted directly under `body` can temporarily replace the list as the inspection scope. Start the session before opening the modal.
 
 Check `report.mode` and `report.reason` after each scan. Reordering rows, resizing the list globally, moving the viewport, large animation groups and unsupported styles can trigger a full audit. Always verify the final state with `auditPage(page)`. To compare animation frames, pause playback at the same time for both scans.
 
 When a text editor has focus, Playwright audits defer automatic Tab checks to avoid committing edits on blur. The report includes `focusDeferred: true`. Finish editing and rescan, or set `checkFocus: true` to request native keyboard checks during a full audit.
+
+On pages with up to 2,500 body descendants, focus an editor before the first scan. Pass a selector for the field or list. Check `report.path` to see which work loupe repeated.
+
+| Path | What loupe checked |
+| --- | --- |
+| `fields` | Remeasured form text and checked local rules using the previous layout. |
+| `pixels` | Ran DOM detectors again and reused the contrast measurements for unchanged backgrounds. |
+| `refresh` | Ran a full audit because it could not reuse the layout or pixel results. |
+
+Larger pages use the independent list checks. These track field values even when a script changes them without firing an input event. A full scan can still be necessary when editing ends.
 
 [Run the comparison against full audits](bench/rust/README.md#check-incremental-css-edits).
 

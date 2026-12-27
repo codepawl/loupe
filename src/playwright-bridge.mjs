@@ -1,4 +1,5 @@
 import { setupRules, inspectRules, finalizeRules } from "./rules/runtime.mjs";
+import { trackEditor } from "./editor.mjs";
 import { trackRows } from "./incremental.mjs";
 import { runAxeAudit } from "./a11y.mjs";
 import { collectSearchRoots } from "./browser.mjs";
@@ -33,20 +34,25 @@ async function runAudit(page, options, session) {
         slopCopy: Boolean(options.slopCopy),
         pixels,
         focus: focus && !options.a11y,
-        protectEditing: focus && options.checkFocus === undefined,
+        protectEditing: session?.protectEditing ?? (focus && options.checkFocus === undefined),
+        editor: session?.editor,
         tracker: session?.tracker,
         readLocal: Boolean(overlap || runtime),
-        textWords: session?.metrics.textWords,
+        textWords: session?.metrics?.textWords,
     });
     const [inspection,local] = overlap
         ? await Promise.all([pending, new Promise(resolve => setImmediate(resolve)).then(() => setupRules(options))])
         : [await pending,runtime];
     if (inspection.fallback) return inspection;
+    if (session?.deferred && !inspection.focusDeferred) return {fallback:"editor closed"};
     if (session) {
         session.scanned = inspection.scanned;
         session.changed = inspection.changed;
         // An active portal already contains the complete modal scope.
-        if (!inspection.modal) {
+        if (session.editor) {
+            session.layout = inspection.reusedLayout;
+            session.paint = false;
+        } else if (!inspection.modal) {
             session.initialPills ??= inspection.metrics.pillCount;
             const baseline = session.metrics;
             const [interactive,buttons,links] = inspection.controlDelta;
@@ -67,7 +73,12 @@ async function runAudit(page, options, session) {
     const warnings = filterByIgnoreRules([...inspection.warnings], ignoreRuleSet);
 
     if (pixels) {
-        const pixelResult = await runDualCapturePixelContrast(page, ignoreRuleSet, inspection.pixelTargets);
+        const reuse = inspection.samePaint && session?.capture;
+        const pixelResult = reuse || await runDualCapturePixelContrast(page, ignoreRuleSet, inspection.samePaint ? undefined : inspection.pixelTargets);
+        if (session?.editor) {
+            session.paint = Boolean(reuse);
+            session.capture = pixelResult.checked ? pixelResult : null;
+        }
         findings.push(...pixelResult.findings);
         warnings.push(...pixelResult.warnings);
     }
@@ -92,7 +103,7 @@ async function runAudit(page, options, session) {
     }
 
     if (findings.length > 0 && typeof page.context === "function") {
-        if (session) {
+        if (session?.tracker) {
             const targets = cssBlameTargets(findings);
             const missing = [];
             for (const finding of targets) {
@@ -172,7 +183,7 @@ export function createIncrementalAudit(page, rowSelector, options = {}) {
     const partial = { ...options, checkFocus: false, pixelContrast: false };
     const clear = async () => {
         if (!state) return;
-        const { tracker } = state;
+        const tracker = state.tracker ?? state.editor;
         state = undefined;
         await tracker.evaluate(handle => handle.dispose()).catch(() => {});
         await tracker.dispose().catch(() => {});
@@ -180,20 +191,32 @@ export function createIncrementalAudit(page, rowSelector, options = {}) {
     const scan = async () => {
         let reason = "initial";
         if (state) {
-            const delta = await runAudit(page, partial, state);
+            const delta = await runAudit(page, state.editor ? options : partial, state);
+            if (state.editor && !delta.fallback) {
+                const path = state.layout ? "fields" : state.paint ? "pixels" : "refresh";
+                return { ...delta, mode:path === "refresh" ? "full" : "incremental", path,
+                    ...(path === "refresh" ? {reason:"layout and paint changed"} : {}),
+                    scanned:state.scanned, changed:state.changed };
+            }
             if (!delta.fallback) {
                 return { ...delta, mode: "incremental", scanned: state.scanned, changed: state.changed };
             }
             reason = delta.fallback;
             await clear();
         }
+        if (options.checkFocus === undefined) {
+            const editor = await page.evaluateHandle(trackEditor,rowSelector);
+            if (await editor.evaluate(value=>Boolean(value))) {
+                state = {editor};
+                const seed = await runAudit(page,options,state);
+                if (!seed.fallback) return {...seed,mode:"full",reason,scanned:state.scanned,changed:0};
+                await clear();
+            } else await editor.dispose();
+        }
         const full = await auditPage(page, options);
         const metrics = full.result.viewports[0].base.metrics;
-        if (full.focusDeferred) {
-            return { ...full, mode:"full", reason:"active text editor", scanned:metrics.domElements, changed:0 };
-        }
         const [tracker] = await Promise.all([page.evaluateHandle(trackRows, rowSelector), prepareCssBlame(page)]);
-        state = { tracker, metrics, rules: new Map() };
+        state = { tracker, metrics, rules: new Map(), protectEditing: options.checkFocus === undefined, deferred:full.focusDeferred };
         const preview = await runAudit(page, { ...partial, noReceipt: true }, state);
         const sameIssues = !preview.fallback &&
             JSON.stringify([full.findings, full.warnings]) === JSON.stringify([preview.findings, preview.warnings]);

@@ -26,11 +26,13 @@ const browser = await chromium.launch({channel:"chrome",args:[
 ]});
 const results = { layout, samples:[] };
 const save = () => writeFileSync(output,JSON.stringify(results,null,2));
-function mount(dense) {
+function mount({dense,deep}) {
     const {createElement:h,memo,useState} = React;
     const Row = memo(function Row({index,change}) {
         return h(dense?"li":"article",{id:"item"+index,className:change.live?"pulse":change.dim?"dim":""},
-            h("b",null,change.name || "Stock"),h(dense?"button":"span",null,dense?"Open":"East"),
+            h("b",null,change.name || "Stock"),
+            deep && index === 4 ? h("input",{value:change.draft??"Draft",placeholder:"Price",className:change.hint?"faint":"",
+                onChange:event=>window.change({draft:event.target.value})}) : h(dense?"button":"span",null,dense?"Open":"East"),
             h(dense?"button":"span",null,dense?"Copy":"Ready"),h("button",{style:{height:change.small?"14px":"38px"}},"Edit"),
             change.badge && h("span",null,"New"));
     });
@@ -44,7 +46,9 @@ function mount(dense) {
                 h("div",{className:"row"},h("p",{style:{width:state.copy?"58px":"200px"}},"Sample ".repeat(10)),
                     h("button",null,"Apply")),
                 h("button",{id:"save",style:{marginLeft:state.clip?"202px":"150px"}},"Save")),document.body);
-        const items = Array.from({length:1999+(state.extra?1:0)},(_,index)=>h(Row,{index,key:index,change:index===4?state:clean}));
+        const items = Array.from({length:(deep?1998:1999)+(state.extra?1:0)},(_,index)=>h(Row,{index,key:index,change:index===4?state:clean}));
+        if (deep) return ["main","section","div","article","div","section","div","div"].reduce(
+            (child,tag)=>h(tag,null,child),h("ul",null,items));
         if (dense) return h(React.Fragment,null,h("header",null,h("b",null,"Tasks")),h("section",null,h("ul",null,items)),modal);
         return h(React.Fragment,null,h("header",null,h("b",null,"Inventory"),h("span",null,"Warehouse"),h("span",null,"Today")),items,modal);
     }
@@ -65,11 +69,12 @@ const actions = [
     ["global","resize"],["global","restore"],
 ];
 try {
-    const dense = layout === "tasks";
+    const deep = layout === "editor";
+    const dense = deep || layout === "tasks";
     const page = await browser.newPage(dense ? {viewport:{width:1280,height:720}} : {viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:2});
     await page.setContent(`<!doctype html><meta name="viewport" content="width=device-width"><style>
     body{margin:0;padding:16px;background:white;color:#161616;font:16px/20px Arial}
-    article,li,header{display:flex;align-items:center;gap:12px;height:56px}
+    article[id],li,header{display:flex;align-items:center;gap:12px;height:56px}
     ul{margin:0;padding:0}button{width:72px;height:38px} .dim b{color:#eee}
     @keyframes pulse{from{height:12px;opacity:.96}to{height:12px;opacity:1}}
     .pulse button{animation:pulse 800ms infinite alternate}
@@ -81,7 +86,8 @@ try {
         const path = join(dirname(require.resolve(name)),"umd",name+".production.min.js");
         await page.addScriptTag({path});
     }
-    await page.evaluate(mount,dense);
+    await page.evaluate(mount,{deep,dense});
+    if (deep) await page.locator("input").focus();
     results.react = await page.evaluate(()=>React.version);
     await page.evaluate(()=>document.fonts.ready.then(()=>true));
     assert.equal(await page.locator("body *").count(),10000);
@@ -92,10 +98,17 @@ try {
     results.reason = seed.reason;
     console.log("seed",results.setup,seed.reason,seed.findings.map(i=>i.kind),seed.warnings.map(i=>i.kind));
     for (let round=0; round<Number(rounds); round++) {
-        for (const [group,label,value,expected] of actions) {
+        const steps = deep ? [
+            ["typing","select"],["typing","type"],["typing","clear",{draft:""}],
+            ["typing","hint",{hint:true},"local-hint-contrast"],["typing","fill",{draft:"Draft"}],
+            ["typing","reset",{hint:false}],...actions.slice(0,10),
+        ] : actions;
+        for (const [group,label,value,expected] of steps) {
             const begin = performance.now();
             await page.evaluate(({group,label,value})=>{
-                if (group==="global") document.styleSheets[0].cssRules[1].style.height=label==="resize"?"64px":"56px";
+                if (label==="select") document.querySelector("input").setSelectionRange(1,4,"backward");
+                else if (label==="type") window.change({draft:"New"});
+                else if (group==="global") document.styleSheets[0].cssRules[1].style.height=label==="resize"?"64px":"56px";
                 else if (group==="animation" && !value) {
                     if (label==="start") {
                         window.motion=document.querySelector("#item4 button").animate(
@@ -117,6 +130,11 @@ try {
                 scan:end-tick,total:end-begin,full:elapsed,kinds};
             results.samples.push(sample);
             console.log(group,label,delta.mode,delta.reason||"",Math.round(sample.scan),kinds.join(","));
+            if (deep) {
+                assert.equal(delta.focusDeferred,true);
+                assert.equal(full.focusDeferred,true);
+                assert.equal(await page.locator("input:focus").count(),1);
+            }
             assert.deepEqual(delta.result.viewports,full.result.viewports,label);
             assert.equal(delta.passed,full.passed);
             if (expected) assert(kinds.includes(expected),label+" missing "+expected);
