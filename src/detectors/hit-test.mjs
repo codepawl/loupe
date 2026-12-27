@@ -62,7 +62,7 @@ export function createHitTestProbe({ buildCssSelector, getStyle, isClearColor, e
             // Reuse a successful static overlay trial only while the live hit
             // stack still places this control immediately below the same layer.
             const cached = proofs?.get(control);
-            if (cached?.blocker === blocker && cached.selector === selector && suffixes[0] === "" &&
+            if (cached?.blocker === blocker && cached.proof.samples === points.length && cached.selector === selector && suffixes[0] === "" &&
                 points.every(([x, y]) => {
                     const stack = document.elementsFromPoint(x, y);
                     return stack[0] === blocker && stack[1] && reaches(stack[1]);

@@ -443,6 +443,32 @@ test("incremental scans keep independent edits, invalidate global changes and re
     }
 });
 
+test("editor attribution follows replacement rules even when the controls do not move", async () => {
+    const browser = await launchBrowser(loadPlaywright([process.cwd()]));
+    const page = await browser.newPage();
+    const session = createIncrementalAudit(page,"input");
+    try {
+        await page.setContent('<style>button{width:90px;height:42px} #a{margin-right:-20px}</style>' +
+            '<button id="a">Settings</button><button>Help</button><div><input aria-label="Draft"></div>');
+        await page.locator("input").focus();
+        for (const selector of ["#a","button#a"]) {
+            await page.evaluate(value=>{
+                document.querySelector("style").textContent = "button{width:90px;height:42px} "+value+"{margin-right:-20px}";
+            },selector);
+            for (const text of ["Draft","Edited"]) {
+                await page.locator("input").fill(text);
+                const report = await session.scan();
+                assert.deepEqual(report.result.viewports,(await auditPage(page)).result.viewports);
+                assert.ok(report.findings.find(item=>item.kind==="overlap")?.cssRule?.includes(selector));
+                if (text==="Edited") assert.equal(report.path,"fields");
+            }
+        }
+    } finally {
+        await session.dispose();
+        await browser.close();
+    }
+});
+
 test("nested drafts remeasure text, retain selection and invalidate layout and pixel evidence", async () => {
     const browser = await launchBrowser(loadPlaywright([process.cwd()]));
     const page = await browser.newPage();
@@ -687,6 +713,113 @@ test("hidden icon text cannot name a button, but sibling text, aria labels and i
         const issues = result.viewports[0].base.findings.filter(item => item.kind === "unlabeled-control");
         assert.deepEqual(issues.map(item => item.selector), ["#menu"]);
     });
+});
+
+test("vertical scroll rescores measured glyph rows and recaptures newly exposed text", async () => {
+    const browser = await launchBrowser(loadPlaywright([process.cwd()]));
+    const page = await browser.newPage();
+    const session = createIncrementalAudit(page,"input");
+    try {
+        await page.setContent(`<style>body{margin:0;height:2000px}
+            label{display:block;color:white;font:20px/40px Arial;background:linear-gradient(#eee,#bbb)}
+            input{margin-top:120px}</style><label for="edit">Shipping address</label><input id="edit">`);
+        await page.locator("input").focus();
+        const compare = async offset => {
+            await page.evaluate(y=>scrollTo(0,y),offset);
+            const result = await session.scan();
+            assert.deepEqual(result.result.viewports,(await auditPage(page)).result.viewports);
+            assert.ok(result.findings.some(item=>item.kind==="pixel-contrast"));
+            return result;
+        };
+        assert.equal((await compare(18)).mode,"full");
+        assert.equal((await compare(24)).path,"pixels");
+        assert.equal((await compare(30)).mode,"full");
+        assert.equal((await compare(0)).mode,"full");
+    } finally {
+        await session.dispose();
+        await browser.close();
+    }
+});
+
+test("contrast reuse stops when a background icon reaches the label", async () => {
+    const browser = await launchBrowser(loadPlaywright([process.cwd()]));
+    const page = await browser.newPage();
+    const session = createIncrementalAudit(page,"#draft");
+    try {
+        const svg = encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="150" height="50"><rect width="150" height="50" fill="#222"/></svg>');
+        await page.setContent(`<style>body {background:white}
+            label {display:block;color:#333;font:20px/50px Arial;padding-left:180px;
+                background:url("data:image/svg+xml,${svg}") no-repeat 0 50%}</style>
+            <input id="draft" aria-label="Draft"><label for="draft">Read</label>`);
+        await page.locator("input").focus();
+        await session.scan();
+        const compare = async () => {
+            const result = await session.scan();
+            assert.deepEqual(result.result.viewports,(await auditPage(page)).result.viewports);
+            assert.equal(await page.locator("[data-loupe-pixel-id]").count(),0);
+            return result;
+        };
+        await page.locator("label").evaluate(node=>node.textContent="Review it");
+        assert.equal((await compare()).path,"pixels");
+        await page.locator("label").evaluate(node=>node.style.paddingLeft="12px");
+        const result = await compare();
+        assert.equal(result.mode,"full");
+        assert.ok(result.findings.some(item=>item.kind==="pixel-contrast"));
+    } finally {
+        await session.dispose();
+        await browser.close();
+    }
+});
+
+test("center intercepts and stuck disclosures match native clicks as React-style state changes", async () => {
+    const browser = await launchBrowser(loadPlaywright([process.cwd()]));
+    const page = await browser.newPage();
+    const session = createIncrementalAudit(page,"#edit");
+    try {
+        await page.setContent(`<style>
+            section {position:relative;width:200px}
+            button {width:200px;height:60px}
+            #glass {position:absolute;top:0;left:80px;width:40px;height:60px;opacity:0;background:red}
+        </style><input id="edit" aria-label="Draft">
+        <section><button id="more" aria-expanded="false" aria-controls="details">More</button>
+        <div id="glass"></div></section><div id="details" role="region" hidden>Details</div>
+        <script>document.querySelector("button").onclick = event => {
+            event.currentTarget.setAttribute("aria-expanded","true");
+        }</script>`);
+        const input = page.locator("#edit");
+        const button = page.locator("#more");
+        const compare = async () => {
+            await input.focus();
+            const actual = await session.scan();
+            assert.deepEqual(actual.result.viewports,(await auditPage(page)).result.viewports);
+            return [...actual.findings,...actual.warnings];
+        };
+        const initial = await compare();
+        const center = initial.find(item=>item.kind==="click-center-blocked");
+        assert.equal(center.hitTest.samples,1);
+        assert.equal(center.hitTest.during,1);
+        assert.equal(center.hitTest.before,0);
+        assert.equal(center.hitTest.restored,0);
+        assert.equal(await button.getAttribute("aria-expanded"),"false");
+        const rect = await button.boundingBox();
+        await page.mouse.click(rect.x+100,rect.y+30);
+        assert.equal(await button.getAttribute("aria-expanded"),"false");
+        await page.mouse.click(rect.x+15,rect.y+30);
+        assert.ok((await compare()).some(item=>item.kind==="expanded-panel-hidden"));
+        await page.locator("#glass").evaluate(node=>{
+            node.style.left="0";
+            node.style.width="100%";
+        });
+        const blocked = await compare();
+        assert.equal(blocked.find(item=>item.kind==="click-intercepted").hitTest.samples,5);
+        assert.ok(!blocked.some(item=>item.kind==="click-center-blocked"));
+        await page.locator("#glass").evaluate(node=>node.style.pointerEvents="none");
+        await page.locator("#details").evaluate(node=>node.hidden=false);
+        assert.ok(!(await compare()).some(item=>["click-center-blocked","expanded-panel-hidden","click-intercepted"].includes(item.kind)));
+    } finally {
+        await session.dispose();
+        await browser.close();
+    }
 });
 
 test("click-intercepted catches transparent surfaces but respects visible menus and pass-through layers", async () => {

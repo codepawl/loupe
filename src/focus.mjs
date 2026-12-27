@@ -209,13 +209,33 @@ export function createFocusProbe() {
             };
         };
 
-        const snapshotAll = (element) => ({
-            self: pickProps(getComputedStyle(element)),
-            before: pickPseudo(element, "::before"),
-            after: pickPseudo(element, "::after"),
-            parent: element.parentElement ? pickProps(getComputedStyle(element.parentElement)) : null,
-            child: element.firstElementChild ? pickProps(getComputedStyle(element.firstElementChild)) : null,
-        });
+        const snapshotAll = (element) => {
+            const snapshot = {
+                self: pickProps(getComputedStyle(element)),
+                before: pickPseudo(element, "::before"),
+                after: pickPseudo(element, "::after"),
+                parent: element.parentElement ? pickProps(getComputedStyle(element.parentElement)) : null,
+                child: element.firstElementChild ? pickProps(getComputedStyle(element.firstElementChild)) : null,
+            };
+            // A background tab may not produce a single frame during the probe.
+            // Read the destination of native CSS transitions without seeking them.
+            for (const [node,part] of [[element,"self"],[element.parentElement,"parent"],[element.firstElementChild,"child"]]) {
+                if (!node) continue;
+                for (const animation of node.getAnimations()) {
+                    if (!(animation instanceof CSSTransition) || animation.playState==="paused") continue;
+                    if (animation.effect?.getComputedTiming().endTime > 250) continue;
+                    const pseudo = animation.effect?.pseudoElement;
+                    const target = pseudo ? part === "self" && snapshot[pseudo.slice(2)] : snapshot[part];
+                    if (!target) continue;
+                    const end = animation.effect?.getKeyframes().at(-1);
+                    if (!end) continue;
+                    for (const key of Object.keys(target)) {
+                        if (Object.hasOwn(end,key)) target[key] = String(end[key]);
+                    }
+                }
+            }
+            return snapshot;
+        };
 
         const isClearColor = (color) =>
             !color || color === "transparent" || /(,\s*0\)|\/\s*0\))$/.test(color);
@@ -232,11 +252,7 @@ export function createFocusProbe() {
             return durations.some((duration) => duration > 0);
         };
 
-        let focusedSnapshot = isOutlineSuppressed(styleCheck) ? snapshotAll(active) : { self: styleCheck };
-        if (isOutlineSuppressed(focusedSnapshot.self) && hasTransition(active)) {
-            await new Promise((resolve) => setTimeout(resolve, 30));
-            focusedSnapshot = snapshotAll(active);
-        }
+        const focusedSnapshot = isOutlineSuppressed(styleCheck) ? snapshotAll(active) : { self: styleCheck };
 
         const isObscuredByFixedChrome = (target, targetRect) => {
             if (

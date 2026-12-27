@@ -39,6 +39,8 @@ const FIX_HINTS = Object.freeze({
     "webfont-failure": "Verify the @font-face font URL returns HTTP 200 with valid CORS headers.",
     "layout-shift": "Reserve intrinsic width/height or aspect-ratio on images, embeds, and async slots to keep CLS < 0.10.",
     "broken-anchor-link": "Add a matching id attribute for the fragment target or update the href.",
+    "click-center-blocked": "Move the invisible layer away from the control or let pointer events pass through it.",
+    "expanded-panel-hidden": "Keep aria-expanded in sync with the visibility of the controlled panel.",
     "click-intercepted": "Fix pointer-events or stacking order (z-index) so no invisible overlay intercepts clicks.",
     "dark-mode-native-control-mismatch": "Set color-scheme: dark on :root (or the dark theme class) so native inputs and scrollbars match the dark surface.",
     "apca-contrast": "Increase foreground/background luminance separation (especially thin fonts and light-on-dark copy).",

@@ -1,5 +1,6 @@
 export function createInspectContext(evalOptions) {
-    const styleCache = new WeakMap();
+    // Computed style declarations stay live. Geometry is always scan-local.
+    const styleCache = evalOptions.editorState?.memo.styles ?? new WeakMap();
     const rectCache = new WeakMap();
     const visibilityCache = new WeakMap();
     const overlayCache = new WeakMap();
@@ -55,21 +56,34 @@ export function createInspectContext(evalOptions) {
         return visible;
     };
 
-    const isClippedByAncestor = (element, pointX, pointY) => {
-        for (let ancestor = element.parentElement; ancestor; ancestor = ancestor.parentElement) {
-            const style = getStyle(ancestor);
+    // Siblings share the same clipping chain for a synchronous layout pass.
+    const clips = new WeakMap();
+    function clippingParent(node) {
+        let parent = node.parentElement;
+        const skipped = [];
+        while (parent && !clips.has(parent)) {
+            const style = getStyle(parent);
             if (style.overflowX !== "visible" || style.overflowY !== "visible") {
-                const box = getRect(ancestor);
-                if (pointX < box.left || pointX > box.right || pointY < box.top || pointY > box.bottom) {
-                    return true;
-                }
+                clips.set(parent,parent);
+                break;
             }
+            skipped.push(parent);
+            parent = parent.parentElement;
+        }
+        const nearest = parent && clips.get(parent);
+        for (const item of skipped) clips.set(item,nearest);
+        return nearest;
+    }
+    const isClippedByAncestor = (element, pointX, pointY) => {
+        for (let ancestor = clippingParent(element); ancestor; ancestor = clippingParent(ancestor)) {
+            const box = getRect(ancestor);
+            if (pointX < box.left || pointX > box.right || pointY < box.top || pointY > box.bottom) return true;
         }
         return false;
     };
 
     const isScrolledOutsideScrollContainer = (element, box) => {
-        for (let ancestor = element.parentElement; ancestor; ancestor = ancestor.parentElement) {
+        for (let ancestor = clippingParent(element); ancestor; ancestor = clippingParent(ancestor)) {
             const style = getStyle(ancestor);
             const scrolls = /auto|scroll/.test(style.overflowX + style.overflowY);
             if (scrolls && (ancestor.scrollHeight > ancestor.clientHeight + 2 || ancestor.scrollWidth > ancestor.clientWidth + 2)) {
@@ -378,7 +392,9 @@ export function createInspectContext(evalOptions) {
     const isClearColor = (color) =>
         !color || color === "transparent" || /(,\s*0\)|\/\s*0\))$/.test(color);
 
+    const colors = new Map();
     const parseRgba = (colorString) => {
+        if (colors.has(colorString)) return colors.get(colorString);
         if (!colorString || colorString === "transparent") {
             return [0, 0, 0, 0];
         }
@@ -391,7 +407,9 @@ export function createInspectContext(evalOptions) {
             return null;
         }
         const alpha = parts.length >= 4 ? Math.max(0, Math.min(1, parts[3])) : 1;
-        return [parts[0], parts[1], parts[2], alpha];
+        const parsed = [parts[0], parts[1], parts[2], alpha];
+        colors.set(colorString,parsed);
+        return parsed;
     };
 
     const relativeLuminance = (rgb) => {
@@ -541,36 +559,34 @@ export function createInspectContext(evalOptions) {
         return lineTops.length;
     };
 
+    const backgrounds = new WeakMap();
     const compositeEffectiveBackground = (element) => {
         const layers = [];
-        let hasGradientOrImage = false;
+        let result = [255,255,255];
         for (let node = element; node && node.nodeType === 1; node = node.parentElement) {
+            if (backgrounds.has(node)) {
+                result = backgrounds.get(node);
+                break;
+            }
             const style = getStyle(node);
             if (style.backgroundImage && style.backgroundImage !== "none") {
-                hasGradientOrImage = true;
+                backgrounds.set(node,null);
+                result = null;
                 break;
             }
             const rgba = parseRgba(style.backgroundColor);
-            if (rgba && rgba[3] > 0) {
-                layers.push(rgba);
-                if (rgba[3] >= 0.99) {
-                    break;
-                }
+            layers.push({node,rgba});
+            if (rgba?.[3] >= 0.99) break;
+        }
+        for (let index = layers.length-1; index >= 0; index--) {
+            const {node,rgba} = layers[index];
+            if (result && rgba?.[3] > 0) {
+                const alpha = rgba[3];
+                result = result.map((value,i)=>rgba[i]*alpha + value*(1-alpha));
             }
+            backgrounds.set(node,result);
         }
-        if (hasGradientOrImage) {
-            return null;
-        }
-        let composited = [255, 255, 255];
-        for (let index = layers.length - 1; index >= 0; index -= 1) {
-            const [r, g, b, alpha] = layers[index];
-            composited = [
-                r * alpha + composited[0] * (1 - alpha),
-                g * alpha + composited[1] * (1 - alpha),
-                b * alpha + composited[2] * (1 - alpha),
-            ];
-        }
-        return composited;
+        return result;
     };
 
     const bodyNodes = evalOptions.scope?.bodyNodes ?? document.querySelectorAll("body *");

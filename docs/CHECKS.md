@@ -18,6 +18,7 @@ When a dialog is open (`dialog[open]`, `[role="dialog"]`, `[role="alertdialog"]`
 | --- | --- | --- |
 | Icons | `invisible-icon` below 1.6 contrast, `svg-viewbox-clipped` | `icon-off-center`, low contrast below 2.5, uncertain gradient contrast |
 | Scrolling | `sticky-collision`, `bottom-bar-permanent-occlusion`, `anchor-occluded`, `stuck-scroll-lock` | |
+| Interaction | | `click-center-blocked`, `expanded-panel-hidden` |
 | Forms | `input-icon-overlap`, `validation-overlap` | `input-text-clipped`, `placeholder-clipped` |
 | Theme | | `dark-mode-white-input`, `dark-mode-white-island` |
 | Lists | | `uneven-card-row`, `misaligned-card-footer`, `raw-empty-table` |
@@ -37,9 +38,13 @@ The outer `kind` identifies the rule. The outer report can contain page text, so
 
 When a layer covers a control, `click-intercepted` checks the center and four points inside the visible bounds. If all five hit the same layer, loupe can temporarily apply `pointer-events: none` to that layer. Eligible layers include transparent overlays and an ancestor's `::before` or `::after`.
 
-Loupe reports a trial only when all five points reach the control and removing the rule restores the original targets. The CLI prints the tested CSS and hit counts. JSON includes them in `finding.hitTest`. The original finding still fails the run.
+For a fully covered control, loupe verifies that all five points reach it during the trial and the original targets return afterward. The CLI prints the tested CSS and hit counts. JSON includes them in `finding.hitTest`. The original finding still fails the run.
+
+When an edge works but the center hits an invisible layer, loupe tries the same change at the center alone. A successful trial produces a `click-center-blocked` warning with `hitTest.samples` set to `1`.
 
 The probe uses `document.elementFromPoint`. It does not dispatch clicks, test event handlers or edit files. A successful trial confirms the hit targets at those points. An overlay can still serve a purpose elsewhere on the page.
+
+The `expanded-panel-hidden` warning checks a button with `aria-expanded="true"` and a single `aria-controls` target. The panel must still have `display: none` after its animations finish. Missing targets and ambiguous IDs do not qualify.
 
 Loupe tries up to 12 rules per inspection. It skips ambiguous selectors and withholds a trial if a second layer still blocks any point.
 
@@ -129,6 +134,8 @@ Findings return exit code `1`.
 | `non-concentric-radius` | Nested corner-hugging surfaces use pinched radii instead of concentric outer minus inset math. |
 | `orphan-radio-input` | Standalone unnamed radio input or unchecked lone radio that cannot be unselected. |
 | `destructive-cta-adjacent` | Destructive button touches a primary confirm CTA or shares similar styling within `12px`. |
+| `click-center-blocked` | An invisible layer blocks the center of a control while an edge still works. |
+| `expanded-panel-hidden` | An expanded button points to one identifiable panel that still has `display: none`. |
 | `double-leading-icon` | Collapsible button stacks 2 or more leading SVG icons before its text label. |
 | `status-badge-noise` | Repeated list or table rows stamp routine status pills across most rows instead of reserving badges for exceptions. |
 | `decorative-left-border` | Sibling cards use repeated or rainbow thick colored left accent borders without semantic meaning. |

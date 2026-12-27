@@ -141,10 +141,12 @@ On pages with up to 2,500 body descendants, focus an editor before the first sca
 | Path | What loupe checked |
 | --- | --- |
 | `fields` | Remeasured form text and checked local rules using the previous layout. |
-| `pixels` | Ran DOM detectors again and reused the contrast measurements for unchanged backgrounds. |
+| `pixels` | Ran DOM detectors again and reused measured background colors or unchanged contrast results. |
 | `refresh` | Ran a full audit because it could not reuse the layout or pixel results. |
 
-Larger pages use the independent list checks. These track field values even when a script changes them without firing an input event. A full scan can still be necessary when editing ends.
+Larger pages use the independent list checks. These track field values even when a script changes them without firing an input event. After editing ends, keyboard checks resume.
+
+On smaller pages, loupe can recheck contrast after a vertical scroll from the background samples it already measured. Newly visible text, thin fragments and changed layers can require fresh screenshots.
 
 [Run the comparison against full audits](bench/rust/README.md#check-incremental-css-edits).
 
@@ -171,7 +173,7 @@ The 0.6.0 quality suite caught all 81 expected issues across 61 broken fixtures 
 - Flags empty states that flash during loading and skeletons that change shape before content appears.
 
 - Crawls safe controls for `dead-control`, `popover-covers-trigger`, `trigger-position-jump`, `hover-geometry-shift`, and `orphan-radio-input`.
-- Audits `focus-trap`, `focus-obscured`, `click-intercepted`, `destructive-cta-adjacent`, `double-leading-icon`, and optional `axe-core` (`--a11y`).
+- Audits `focus-trap`, `focus-obscured`, `click-intercepted`, `click-center-blocked`, `expanded-panel-hidden`, `destructive-cta-adjacent`, `double-leading-icon`, and optional `axe-core` (`--a11y`).
 - Reports CDP `quirks-mode`, `mixed-content`, `csp-violation`, `cors-error`, `webfont-fallback`, `hydration-mismatch`, and `layout-shift`.
 - Emits CDP CSS blame, `file:line` traces, `-crop.png` crops, run receipts, and `craft` or `walkthrough` handoff packets.
 

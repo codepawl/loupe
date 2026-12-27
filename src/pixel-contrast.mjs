@@ -166,7 +166,7 @@ function rgbToHex(rgb) {
     );
 }
 
-export function collectPixelTargets(maxTargets, getStyle = node => window.getComputedStyle(node), getRect = node => node.getBoundingClientRect(), textRects, readText) {
+export function collectPixelTargets(maxTargets, getStyle = node => window.getComputedStyle(node), getRect = node => node.getBoundingClientRect(), textRects, readText, surface) {
     const parseRgba = (value) => {
         const match = String(value || "").match(/rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[,/\s]+([\d.]+))?/i);
         if (!match) {
@@ -376,6 +376,8 @@ export function collectPixelTargets(maxTargets, getStyle = node => window.getCom
         const fontWeight = parseInt(style.fontWeight, 10) || 400;
         const isLarge = fontSize >= 24 || (fontSize >= 18.66 && fontWeight >= 700);
         targets.push({
+            ...(surface ? {surface:surface(element,textRect),documentTop:textRect.top+scrollY,
+                documentBottom:textRect.bottom+scrollY} : {}),
             id: pixelId,
             element: describeElement(element),
             selector: buildSelector(element),
@@ -392,7 +394,7 @@ export function collectPixelTargets(maxTargets, getStyle = node => window.getCom
         });
     }
 
-    return { targets, viewportWidth, viewportHeight };
+    return { targets, viewportWidth, viewportHeight, ...(surface ? {offsetY:scrollY} : {}) };
 }
 
 export async function collectMediaBackedTextTargets(page) {
@@ -449,20 +451,23 @@ export async function runDualCapturePixelContrast(page, ignoreRuleSet = new Set(
 
     const scaleX = beforePng.width / Math.max(1, collected.viewportWidth);
     const scaleY = beforePng.height / Math.max(1, collected.viewportHeight);
-    const findings = [];
-    const warnings = [];
-    const highlightBoxes = [];
-
+    const backgrounds = [];
+    const surfaces = {};
+    // Retain sampled background colors only. Never keep screenshots or foreground pixels.
+    const bands = [];
+    const retain = Number.isInteger(collected.offsetY) && scaleY === 1;
     for (const target of collected.targets) {
         const x0 = Math.max(0, Math.floor(target.rect.left * scaleX));
         const y0 = Math.max(0, Math.floor(target.rect.top * scaleY));
         const x1 = Math.min(beforePng.width - 1, Math.ceil(target.rect.right * scaleX));
         const y1 = Math.min(beforePng.height - 1, Math.ceil(target.rect.bottom * scaleY));
         const bgSamples = [];
-        const fgSamples = [];
+        const rows = retain && (y1-y0+1)*(x1-x0+1) <= 65536 ? [] : null;
+        const stepX = Math.max(1, Math.floor((x1 - x0 + 1) / 8));
 
         for (let py = y0; py <= y1; py += 1) {
             const rowBase = py * beforePng.width * 4;
+            const start = bgSamples.length;
             for (let px = x0; px <= x1; px += 1) {
                 const offset = rowBase + px * 4;
                 const rA = beforePng.rgba[offset];
@@ -474,15 +479,16 @@ export async function runDualCapturePixelContrast(page, ignoreRuleSet = new Set(
                 const delta = Math.max(Math.abs(rA - rB), Math.abs(gA - gB), Math.abs(bA - bB));
                 if (delta >= GLYPH_DELTA_THRESHOLD) {
                     bgSamples.push([rB, gB, bB]);
-                    fgSamples.push([rA, gA, bA]);
                 }
             }
+            if (rows) rows.push(bgSamples.slice(start));
         }
 
+        // Only retain measured glyph colors. Sparse fallback samples depend on the new crop.
+        if (rows && rows.length) bands.push({top:y0+collected.offsetY,rows});
         if (bgSamples.length < MIN_GLYPH_PIXELS) {
             // Near-invisible text (e.g. 1.0:1 fg matching bg) yields near-zero A/B delta.
             // Sample the interior of Buffer B directly when the element is visually on top.
-            const stepX = Math.max(1, Math.floor((x1 - x0 + 1) / 8));
             const stepY = Math.max(1, Math.floor((y1 - y0 + 1) / 6));
             for (let py = y0; py <= y1; py += stepY) {
                 const rowBase = py * beforePng.width * 4;
@@ -497,6 +503,41 @@ export async function runDualCapturePixelContrast(page, ignoreRuleSet = new Set(
         }
 
         const backgroundRgb = pickQuantizedBackground(bgSamples);
+        backgrounds.push([target,backgroundRgb]);
+        if (target.surface && backgroundRgb.join(",") === target.surface &&
+            bgSamples.every(sample=>sample.every((channel,i)=>channel===backgroundRgb[i]))) {
+            surfaces[target.surface] = backgroundRgb;
+        }
+    }
+    const result = scorePixelTargets(backgrounds,surfaces);
+    if (collected.offsetY !== undefined) {
+        result.offsetY = collected.offsetY;
+        if (bands.length === collected.targets.length) result.bands = bands;
+    }
+    return result;
+}
+
+export function reusePixelContrast(capture,collected) {
+    if (!capture || capture.offsetY === collected.offsetY) return capture;
+    if (!capture.bands || !Number.isInteger(collected.offsetY) || capture.bands.length !== collected.targets.length) return null;
+    const backgrounds = [];
+    for (const [index,target] of collected.targets.entries()) {
+        const {top,rows} = capture.bands[index];
+        const start = Math.floor(target.rect.top) + collected.offsetY - top;
+        const end = Math.min(collected.viewportHeight-1,Math.ceil(target.rect.bottom)) + collected.offsetY - top;
+        if (start < 0 || end >= rows.length) return null;
+        const samples = rows.slice(start,end+1).flat();
+        if (samples.length < MIN_GLYPH_PIXELS) return null;
+        backgrounds.push([target,pickQuantizedBackground(samples)]);
+    }
+    return {...scorePixelTargets(backgrounds,capture.surfaces),bands:capture.bands,offsetY:collected.offsetY};
+}
+
+export function scorePixelTargets(backgrounds,surfaces) {
+    const findings = [];
+    const warnings = [];
+    const highlightBoxes = [];
+    for (const [target,backgroundRgb] of backgrounds) {
         const bgLum = relativeLuminance(backgroundRgb);
         const fgLum = relativeLuminance(target.fgRgb);
         const ratio = contrastRatio(fgLum, bgLum);
@@ -531,6 +572,7 @@ export async function runDualCapturePixelContrast(page, ignoreRuleSet = new Set(
         findings,
         warnings,
         highlightBoxes,
-        checked: collected.targets.length,
+        checked: backgrounds.length,
+        surfaces,
     };
 }

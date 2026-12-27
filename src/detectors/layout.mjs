@@ -1313,7 +1313,8 @@ export function runLayoutDetectors(ctx, probeHitTest) {
         let firstBlocker = null;
         let mixedBlockers = false;
         let ancestorHits = 0;
-        // Only a blocker at every point can trigger this rule. One clear hit settles it.
+        let reachableEdge = false;
+        // The center is sampled first. A clear edge rules out complete obstruction.
         for (const [sampleX, sampleY] of samplePoints) {
             if (isClippedByAncestor(element, sampleX, sampleY)) {
                 blockedCount = -1;
@@ -1324,6 +1325,7 @@ export function runLayoutDetectors(ctx, probeHitTest) {
                 break;
             }
             if (hitNode === element || element.contains(hitNode) || isOwnLabelOrSameLink(hitNode)) {
+                reachableEdge = blockedCount > 0;
                 break;
             }
             const invisibleLayer = transparentBlocker(hitNode, element);
@@ -1345,6 +1347,16 @@ export function runLayoutDetectors(ctx, probeHitTest) {
             const blocker = invisibleLayer || hitNode;
             firstBlocker ??= blocker;
             if (blocker !== firstBlocker) mixedBlockers = true;
+        }
+        if (reachableEdge && !mixedBlockers && firstBlocker && getStyle(firstBlocker).opacity === "0" &&
+            !firstBlocker.matches("button,a[href],input,select,textarea,label,[role],[onclick],[tabindex]") &&
+            !firstBlocker.getAnimations().some(animation=>animation.playState === "running")) {
+            const hitTest = probeHitTest(element,firstBlocker,[samplePoints[0]]);
+            if (hitTest) warnings.push({
+                kind:"click-center-blocked", element:describeElement(element), selector:buildCssSelector(element),
+                message:"An invisible layer blocks the center of this control. An edge still responds.",
+                hitTest, box:boxOf(box),
+            });
         }
         if (blockedCount === samplePoints.length && firstBlocker) {
             const hitTest = mixedBlockers ? null : probeHitTest(element, firstBlocker, samplePoints);
@@ -2013,6 +2025,21 @@ export function runLayoutDetectors(ctx, probeHitTest) {
                 });
             }
         }
+    }
+
+    // Only flag a connected, explicitly controlled panel after its transition.
+    for (const trigger of ctx.select('button[aria-expanded="true"][aria-controls], [role="button"][aria-expanded="true"][aria-controls]')) {
+        const id = trigger.getAttribute("aria-controls").trim();
+        if (!id || /\s/.test(id) || trigger.disabled || trigger.closest('[inert],[aria-disabled="true"]')) continue;
+        const panel = document.getElementById(id);
+        if (!panel || panel === trigger || !panel.matches('[hidden],dialog:not([open]),[role="region"],[role="menu"],[role="listbox"],[role="dialog"]')) continue;
+        if (getStyle(panel).display !== "none" || panel.getAnimations({subtree:true}).length ||
+            trigger.getAnimations().some(animation=>animation.playState==="running")) continue;
+        if (document.querySelectorAll("#"+CSS.escape(id)).length !== 1) continue;
+        warnings.push({
+            kind:"expanded-panel-hidden", element:describeElement(trigger), selector:buildCssSelector(trigger),
+            box:boxOf(getRect(trigger)), message:"This control reports an expanded panel, but the panel is still hidden.",
+        });
     }
 
     // double-leading-icon: collapsible disclosure buttons stacking 2+ small SVG icons before the first text node

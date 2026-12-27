@@ -80,7 +80,9 @@ node bench/rust/live-editors.mjs live.json 2
 
 The runner opens fresh contexts for TodoMVC, HN Search, React Hook Form and React Select. Add `todo`, `search`, `form` or `select` after the round count to test one site. The search demo sends sample queries to its public search service.
 
-Each round records 19 updates and four separate setup scans. The runner enables the three local rules and disables receipt writes. Timing includes the Playwright round trip. Page loading, actions, settling time and the reference audit sit outside the scan timer.
+Each round records 19 updates and four separate setup scans. The `interactions` array holds six additional checks. TodoMVC gets a temporary invisible layer over the center of its input, then a pass-through fix. React Select gets four keyboard actions using Escape and ArrowDown.
+
+Keep these checks separate from the 19 updates when comparing fallback rates. The injected layer exists only in the benchmark browser. The runner enables the three local rules and disables receipt writes. Timing includes the Playwright round trip. Page loading, actions, settling time and the reference audit sit outside the scan timer.
 
 Compare findings, warnings, metrics and focus deferral in `checks`. The `preserved` flag checks focus, value, selection direction and field scrolling. Live pages can change between reads. Inspect mismatches and errors before interpreting latency. Count every full scan after setup as a fallback. Report `pixels` separately because those scans still run all DOM detectors.
 

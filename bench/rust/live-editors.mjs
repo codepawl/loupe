@@ -32,7 +32,7 @@ const results = [];
 const save = () => writeFileSync(output,JSON.stringify(results,null,2));
 async function run([app,url,selector,field],round) {
     const page = await browser.newPage({viewport:{width:1280,height:720},locale:"en-US"});
-    const row = {app,round,samples:[]};
+    const row = {app,round,samples:[],interactions:[]};
     results.push(row);
     const options = {projectDir,noReceipt:true};
     const session = createIncrementalAudit(page,selector,options);
@@ -56,7 +56,7 @@ async function run([app,url,selector,field],round) {
         row.react = await page.evaluate(()=>[...document.querySelectorAll("body *")].some(node=>
             Object.keys(node).some(key=>key.startsWith("__reactFiber") || key.startsWith("__reactInternal"))));
         if (!row.react) throw Error("Missing React runtime");
-        const scan = async label => {
+        const scan = async (label,interaction=false) => {
             await page.waitForTimeout(app==="search"?1150:400);
             const focus = await page.evaluateHandle(()=>{
                 const node = document.activeElement;
@@ -99,6 +99,7 @@ async function run([app,url,selector,field],round) {
                 console.log("difference",index,first[index]?.kind,second[index]?.kind,JSON.stringify(checks));
             }
             if (label==="setup") row.setup=sample;
+            else if (interaction) row.interactions.push(sample);
             else row.samples.push(sample);
             console.log(app,label,sample.mode,Math.round(elapsed),sample.reason||sample.path||"",sample.equal,preserved,editing);
             save();
@@ -123,6 +124,25 @@ async function run([app,url,selector,field],round) {
             await scan("type");
             await editor.press("Enter");
             await scan("commit");
+            // Inject only in the isolated browser context. Keep these samples
+            // separate from defects and latency in the unmodified public app.
+            await input.focus();
+            const glass = await input.evaluateHandle(field=>{
+                const box = field.getBoundingClientRect();
+                const blocker = document.createElement("div");
+                blocker.id = "loupe-benchmark-glass";
+                Object.assign(blocker.style,{position:"fixed",zIndex:"99999",opacity:"0",background:"red",
+                    top:box.top+"px",left:(box.left+box.width/2-10)+"px",width:"20px",height:box.height+"px"});
+                document.body.append(blocker);
+                return blocker;
+            });
+            await scan("injected-center",true);
+            if (!row.interactions.at(-1).warnings.includes("click-center-blocked")) throw Error("Missed injected center blocker");
+            await glass.evaluate(node=>node.style.pointerEvents="none");
+            await scan("pass-through",true);
+            if (row.interactions.at(-1).warnings.includes("click-center-blocked")) throw Error("Stale center blocker");
+            await glass.evaluate(node=>node.remove());
+            await glass.dispose();
         } else {
             const text = {search:"browser",form:"Olivia",select:"blue"}[app];
             await input.fill(text);
@@ -134,6 +154,14 @@ async function run([app,url,selector,field],round) {
             await scan("backspace");
             await input.fill("");
             await scan("clear");
+            if (app==="select") {
+                for (const key of ["Escape","ArrowDown","ArrowDown","Escape"]) {
+                    await input.press(key);
+                    const expanded = await input.getAttribute("aria-expanded");
+                    if (expanded !== String(key!=="Escape")) throw Error("Unexpected menu state after "+key);
+                    await scan(key,true);
+                }
+            }
         }
     } catch (error) {
         row.error=error.message.slice(0,150);
@@ -148,7 +176,7 @@ try {
     for (let round=0;round<Number(rounds);round++) {
         for (const app of apps) if (!only || only===app[0]) await run(app,round);
     }
-    if (results.some(row=>row.error || [row.setup,...row.samples].some(sample=>!sample.equal || !sample.preserved))) process.exitCode=1;
+    if (results.some(row=>row.error || [row.setup,...row.samples,...row.interactions].some(sample=>!sample.equal || !sample.preserved))) process.exitCode=1;
 } finally {
     await browser.close();
     rmSync(projectDir,{recursive:true,force:true});

@@ -6,7 +6,7 @@ import { collectSearchRoots } from "./browser.mjs";
 import { cssBlameTargets, enrichFindingsWithCssBlame, prepareCssBlame } from "./css-blame.mjs";
 import { checkFocusVisibility } from "./focus.mjs";
 import { inspectPageState } from "./inspect.mjs";
-import { runDualCapturePixelContrast } from "./pixel-contrast.mjs";
+import { runDualCapturePixelContrast, scorePixelTargets, reusePixelContrast } from "./pixel-contrast.mjs";
 import { formatAgentSummary, formatSummary } from "./report.mjs";
 
 function filterByIgnoreRules(items, ignoreRuleSet) {
@@ -36,6 +36,7 @@ async function runAudit(page, options, session) {
         focus: focus && !options.a11y,
         protectEditing: session?.protectEditing ?? (focus && options.checkFocus === undefined),
         editor: session?.editor,
+        surfaces: session?.capture?.surfaces,
         tracker: session?.tracker,
         readLocal: Boolean(overlap || runtime),
         textWords: session?.metrics?.textWords,
@@ -51,6 +52,9 @@ async function runAudit(page, options, session) {
         // An active portal already contains the complete modal scope.
         if (session.editor) {
             session.layout = inspection.reusedLayout;
+            // The editor guard rejects stylesheet, layout and selector state changes.
+            // Never carry source attribution across a rejected layout.
+            if (!session.layout) session.rules.clear();
             session.paint = false;
         } else if (!inspection.modal) {
             session.initialPills ??= inspection.metrics.pillCount;
@@ -73,11 +77,14 @@ async function runAudit(page, options, session) {
     const warnings = filterByIgnoreRules([...inspection.warnings], ignoreRuleSet);
 
     if (pixels) {
-        const reuse = inspection.samePaint && session?.capture;
+        const reuse = inspection.reuseSurface
+            ? scorePixelTargets(inspection.pixelTargets.targets.map(target=>[target,session.capture.surfaces[target.surface]]),session.capture.surfaces)
+            : inspection.samePaint && reusePixelContrast(session?.capture,inspection.pixelTargets);
         const pixelResult = reuse || await runDualCapturePixelContrast(page, ignoreRuleSet, inspection.samePaint ? undefined : inspection.pixelTargets);
         if (session?.editor) {
             session.paint = Boolean(reuse);
             session.capture = pixelResult.checked ? pixelResult : null;
+            if (session.capture) session.capture.offsetY = inspection.pixelTargets?.offsetY;
         }
         findings.push(...pixelResult.findings);
         warnings.push(...pixelResult.warnings);
@@ -103,18 +110,21 @@ async function runAudit(page, options, session) {
     }
 
     if (findings.length > 0 && typeof page.context === "function") {
-        if (session?.tracker) {
+        if (session) {
             const targets = cssBlameTargets(findings);
+            const attributionKey = finding => session.editor
+                ? JSON.stringify([finding.kind,finding.hitTest?.selector,finding.selector])
+                : inspection.styleKeys[inspection.findings.indexOf(finding)];
             const missing = [];
             for (const finding of targets) {
-                const key = inspection.styleKeys[inspection.findings.indexOf(finding)];
+                const key = attributionKey(finding);
                 if (!key || !session.rules.has(key)) missing.push(finding);
                 else if (session.rules.get(key)) finding.cssRule = session.rules.get(key);
             }
             await enrichFindingsWithCssBlame(page.context(), page, missing);
             if (session.rules.size > 256) session.rules.clear();
             for (const finding of missing) {
-                const key = inspection.styleKeys[inspection.findings.indexOf(finding)];
+                const key = attributionKey(finding);
                 if (key) session.rules.set(key, finding.cssRule);
             }
         } else {
@@ -207,7 +217,7 @@ export function createIncrementalAudit(page, rowSelector, options = {}) {
         if (options.checkFocus === undefined) {
             const editor = await page.evaluateHandle(trackEditor,rowSelector);
             if (await editor.evaluate(value=>Boolean(value))) {
-                state = {editor};
+                state = {editor,rules:new Map()};
                 const seed = await runAudit(page,options,state);
                 if (!seed.fallback) return {...seed,mode:"full",reason,scanned:state.scanned,changed:0};
                 await clear();

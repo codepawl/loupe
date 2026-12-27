@@ -4,6 +4,9 @@ Notable changes to `@codepawlhq/loupe` are recorded here.
 
 ## 0.7.0 (unreleased)
 
+- Added warnings for invisible layers that block center clicks and expanded buttons whose controlled panels stay hidden.
+- Editor sessions can reuse measured background colors across focus changes, list edits and vertical scrolling. Keyboard checks resume when editing ends.
+- Focus checks read the final CSS values of short transitions when Chrome delays the first frame.
 - Incremental audits now track focused fields in nested lists. Smaller pages can reuse layout checks while typing and pixel evidence when the background stays unchanged.
 - Spacing checks now collect nearby controls once per container. Hit tests stop as soon as a sample rules out full obstruction.
 - Incremental audits can follow local DOM edits, appended rows, bounded animations and fixed modal portals in independent lists. Reports explain when a full scan was needed.

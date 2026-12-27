@@ -50,12 +50,14 @@ if (memo) {
     result.changed = evalOptions.editorState.changed;
     result.scanned = saved ? ctx.select("input,textarea,select").length : ctx.allElements.length;
 }
-if (saved?.targets && evalOptions.pixels && evalOptions.editor.samePaint(saved.targets)) {
+if (saved?.targets?.targets.length === 0 && evalOptions.pixels) {
+    result.pixelTargets = saved.targets;
+} else if (saved?.targets && evalOptions.pixels && evalOptions.editor.samePaint(saved.targets)) {
     result.samePaint = true;
     result.pixelTargets = saved.targets;
 } else if (collectPixels && evalOptions.pixels) {
     try {
-        result.pixelTargets = collectPixels(${MAX_PIXEL_TARGETS}, ctx.getStyle, ctx.getRect, ctx.textRects, ctx.directText);
+        result.pixelTargets = collectPixels(${MAX_PIXEL_TARGETS}, ctx.getStyle, ctx.getRect, ctx.textRects, ctx.directText, evalOptions.editor?.surface);
         if (memo) memo.core.targets = result.pixelTargets;
         if (memo && !saved?.targets && evalOptions.editor.samePaint(result.pixelTargets)) {
             result.samePaint = true;
@@ -64,6 +66,11 @@ if (saved?.targets && evalOptions.pixels && evalOptions.editor.samePaint(saved.t
     } catch {
         // The standalone pixel pass can retry with fresh geometry.
     }
+}
+if (memo && !result.samePaint && result.pixelTargets?.targets.length &&
+    result.pixelTargets.targets.every(target=>target.surface && evalOptions.surfaces?.[target.surface])) {
+    result.reuseSurface = true;
+    document.querySelectorAll("[data-loupe-pixel-id]").forEach(node=>node.removeAttribute("data-loupe-pixel-id"));
 }
 return result;
 `
@@ -118,7 +125,7 @@ const installInspector = new Function(`
             // A native Tab can commit a React editor through its blur handler.
             result.focusDeferred = true;
         }
-        if (options.focus && !result.focusDeferred && (!options.pixels || result.pixelTargets?.targets.length === 0)) {
+        if (options.focus && !result.focusDeferred && (!options.pixels || result.reuseSurface || result.pixelTargets?.targets.length === 0)) {
             result.probeId = ++next;
             probes.set(next, prepare());
         }
@@ -144,6 +151,7 @@ export async function inspectPageState(page, inspectOptions = {}) {
         scroll: Boolean(inspectOptions.scroll),
         state: inspectOptions.state,
         editor: inspectOptions.editor,
+        surfaces: inspectOptions.surfaces,
         readLocal: Boolean(inspectOptions.readLocal),
         overlay: inspectOptions.overlay,
         focus: Boolean(inspectOptions.focus),
@@ -167,7 +175,20 @@ async function evaluateInspector(page, options, canRetry) {
     }
     try {
         const inspector = await pending;
-        const result = await inspector.evaluate((inspect, args) => inspect(args), options);
+        const payload = await inspector.evaluate((inspect,args)=>{
+            const report = inspect(args);
+            if (!args.editor || report.fallback) return report;
+            // Avoid Playwright wrapping every property of large reports. Fall
+            // back to native serialization when JSON would drop a value.
+            let exact = true;
+            const packed = JSON.stringify(report,(_key,value)=>{
+                if (value === undefined || typeof value === "number" &&
+                    (!Number.isFinite(value) || Object.is(value,-0))) exact = false;
+                return value;
+            });
+            return exact ? packed : report;
+        },options);
+        const result = typeof payload === "string" ? JSON.parse(payload) : payload;
         const id = result.probeId;
         if (id) {
             delete result.probeId;
