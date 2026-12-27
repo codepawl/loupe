@@ -123,7 +123,7 @@ export function decodePngBuffer(buffer) {
     return { width, height, rgba };
 }
 
-function relativeLuminance(rgb) {
+export function relativeLuminance(rgb) {
     const channel = (value) => {
         const normalized = Math.max(0, Math.min(255, value)) / 255;
         return normalized <= 0.03928 ? normalized / 12.92 : Math.pow((normalized + 0.055) / 1.055, 2.4);
@@ -131,7 +131,7 @@ function relativeLuminance(rgb) {
     return 0.2126 * channel(rgb[0]) + 0.7152 * channel(rgb[1]) + 0.0722 * channel(rgb[2]);
 }
 
-function contrastRatio(lumA, lumB) {
+export function contrastRatio(lumA, lumB) {
     const bright = Math.max(lumA, lumB);
     const dark = Math.min(lumA, lumB);
     return (bright + 0.05) / (dark + 0.05);
@@ -321,8 +321,11 @@ export function collectPixelTargets(maxTargets, getStyle = node => window.getCom
     const candidates = document.querySelectorAll("h1, h2, h3, h4, p, a, button, span, label, li");
     const targets = [];
 
+    const previous = maxTargets?.panels?.previous;
+    const limit = maxTargets?.max ?? maxTargets;
     for (const element of candidates) {
-        if (targets.length >= maxTargets) {
+        if (previous?.has(element)) continue;
+        if (targets.length >= limit) {
             break;
         }
         const directText = readText ? readText(element) : Array.from(element.childNodes)

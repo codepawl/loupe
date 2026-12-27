@@ -1,6 +1,12 @@
 const CSS_BLAME_MAX_FINDINGS = 8;
 
 const CULPRIT_PROPERTIES_BY_KIND = Object.freeze({
+    "invisible-icon": ["color", "fill", "stroke", "background-color", "background", "opacity"],
+    "svg-viewbox-clipped": ["overflow", "width", "height"],
+    "sticky-collision": ["position", "top", "bottom", "inset", "z-index"],
+    "anchor-occluded": ["scroll-margin-top", "scroll-margin-block-start", "scroll-margin"],
+    "input-icon-overlap": ["padding-right", "padding-inline-end", "padding-left", "padding", "width"],
+    "validation-overlap": ["position", "top", "bottom", "transform", "margin-top"],
     "horizontal-overflow": ["width", "min-width", "max-width", "inline-size", "overflow", "overflow-x", "margin-left", "margin-right"],
     overlap: ["position", "top", "left", "right", "bottom", "z-index", "margin-top", "margin-left", "margin-right", "margin-bottom", "transform"],
     "surface-overlap": ["position", "top", "left", "right", "bottom", "z-index", "padding-top", "margin-top", "scroll-margin-top"],

@@ -589,7 +589,7 @@ export function createInspectContext(evalOptions) {
             element.matches('dialog[open], [role="dialog"], [role="alertdialog"], [aria-modal="true"]') &&
             !element.closest('[aria-hidden="true"]')
     );
-    const activeModal = activeModals.length > 0 ? activeModals[activeModals.length - 1] : null;
+    const activeModal = activeModals.at(-1) ?? evalOptions.overlay ?? null;
     const allElements = activeModal
         ? visibleElements.filter((element) => element === activeModal || activeModal.contains(element))
         : visibleElements;

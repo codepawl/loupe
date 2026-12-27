@@ -763,6 +763,7 @@ export function runVisualDetectors(ctx) {
         textLums.sort((first, second) => first - second);
         const medianTextLum = textLums.length > 0 ? textLums[Math.floor(textLums.length / 2)] : 0;
         if (rootBgLum < 0.12 && medianTextLum > 0.5) {
+            ctx.metricsState.darkSurface = true;
             const rootScheme = (getStyle(rootElement).colorScheme || "normal").trim().toLowerCase();
             const osPrefersDark =
                 typeof window.matchMedia === "function" && window.matchMedia("(prefers-color-scheme: dark)").matches;

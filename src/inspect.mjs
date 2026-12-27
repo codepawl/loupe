@@ -8,6 +8,12 @@ import { runLayoutDetectors } from "./detectors/layout.mjs";
 import { runSpacingDetectors } from "./detectors/spacing.mjs";
 import { runVisualDetectors } from "./detectors/visual.mjs";
 
+import { createReporter } from "./detectors/evidence.mjs";
+import { inspectIcons } from "./detectors/svg.mjs";
+import { inspectCardsAndForms } from "./detectors/cards-and-forms.mjs";
+import { inspectTheme } from "./detectors/theme.mjs";
+import { inspectScroll } from "./detectors/scroll.mjs";
+
 const INSPECT_PAGE_FN = new Function(
     "evalOptions",
     "pairSearch",
@@ -23,6 +29,11 @@ ctx.pairs = pairSearch ?? (() => null);
 runLayoutDetectors(ctx, createHitTestProbe(ctx));
 runVisualDetectors(ctx);
 runSpacingDetectors(ctx);
+const report = (${createReporter.toString()})(ctx);
+(${inspectIcons.toString()})(ctx, report);
+(${inspectCardsAndForms.toString()})(ctx, report);
+(${inspectTheme.toString()})(ctx, report);
+if (evalOptions.scroll) (${inspectScroll.toString()})(ctx, report);
 const result = ctx.finalize();
 if (collectPixels && evalOptions.pixels) {
     try {
@@ -93,6 +104,9 @@ export async function inspectPageState(page, inspectOptions = {}) {
     const options = {
         slopCopy: Boolean(inspectOptions.slopCopy),
         pixels: Boolean(inspectOptions.pixels),
+        scroll: Boolean(inspectOptions.scroll),
+        state: inspectOptions.state,
+        overlay: inspectOptions.overlay,
         focus: Boolean(inspectOptions.focus),
     };
     if (inspectOptions.tracker) {

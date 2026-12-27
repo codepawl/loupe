@@ -23,6 +23,9 @@ import {
 } from "./diff.mjs";
 import { checkFocusVisibility } from "./focus.mjs";
 import { checkHoverGeometryShift } from "./hover.mjs";
+import { capturePanels, checkLoading, deepState } from "./state-probes.mjs";
+import { checkGradientIcons } from "./icon-pixels.mjs";
+import { probeInputs } from "./input-probe.mjs";
 import { inspectPageState } from "./inspect.mjs";
 import { runDualCapturePixelContrast } from "./pixel-contrast.mjs";
 import { captureProofPack } from "./proof.mjs";
@@ -143,22 +146,20 @@ async function crawlInteractiveStates(page, options, baseResult, runtimeErrors, 
     const stateWarnings = [];
     const ignoreDeadControls = ignoreRuleSet.has("dead-control") || ignoreRuleSet.has("dead-controls");
     const baseFindingKeys = new Set(baseResult.findings.map(findingSignature));
-    const seenNestedModalKeys = new Set(
-        (baseResult.warnings || [])
-            .filter((warning) => warning.kind === "nested-modal")
-            .map(findingSignature)
-    );
+    const seenWarnings = new Set(baseResult.warnings.map(findingSignature));
     const candidates = await collectCrawlCandidates(page, options.maxStates);
     const staticCanvasIndices = candidates.length > 0 ? await detectStaticCanvases(page) : [];
 
     for (let stateIndex = 0; stateIndex < candidates.length; stateIndex += 1) {
         const candidate = candidates[stateIndex];
         const errorsBefore = runtimeErrors.length;
+        let panels, panel;
         try {
             const targetLocator = page.locator(`[data-loupe-id="${candidate.probeId}"]`).first();
             if ((await targetLocator.count()) === 0 || !(await targetLocator.isVisible().catch(() => false))) {
                 continue;
             }
+            panels = await page.evaluateHandle(capturePanels, options.deep);
             const preSnapshot = await capturePreClickSnapshot(page, candidate.probeId, staticCanvasIndices);
             await targetLocator.scrollIntoViewIfNeeded({ timeout: 2000 });
             await targetLocator.click({ timeout: 2000 });
@@ -175,7 +176,16 @@ async function crawlInteractiveStates(page, options, baseResult, runtimeErrors, 
                     urlBefore: preSnapshot.fingerprint?.url || "",
                 }
             );
-            const stateInspection = await inspectPageState(page, { slopCopy: Boolean(options.slopCopy) });
+            panel = await panels.evaluateHandle(snapshot => snapshot.opened() || null);
+            const stateInspection = await inspectPageState(page, {
+                slopCopy: Boolean(options.slopCopy), state: "opened", overlay: panel.asElement(),
+            });
+            if (options.deep) {
+                await deepState(page, stateInspection, ignoreRuleSet, options.pixelContrast !== false, panels);
+                if (options.pixelContrast !== false && !ignoreRuleSet.has("invisible-icon")) {
+                    stateInspection.warnings.push(...await checkGradientIcons(page, panels));
+                }
+            }
             const rawNewFindings = stateInspection.findings.filter((finding) => !baseFindingKeys.has(findingSignature(finding)));
             for (const message of postSnapshot.shiftIssues) {
                 rawNewFindings.push({ kind: "disclosure-sibling-shift", message });
@@ -197,14 +207,12 @@ async function crawlInteractiveStates(page, options, baseResult, runtimeErrors, 
                 });
             }
             const newFindings = filterFindingsByRules(rawNewFindings, ignoreRuleSet);
+            if (newFindings.length) await enrichFindingsWithCssBlame(page.context(), page, newFindings);
             const filteredWarnings = filterFindingsByRules(stateInspection.warnings, ignoreRuleSet);
             for (const warning of filteredWarnings) {
-                if (warning.kind !== "nested-modal") {
-                    continue;
-                }
-                const nestedKey = findingSignature(warning);
-                if (!seenNestedModalKeys.has(nestedKey)) {
-                    seenNestedModalKeys.add(nestedKey);
+                const key = findingSignature(warning);
+                if (!seenWarnings.has(key)) {
+                    seenWarnings.add(key);
                     stateWarnings.push({
                         ...warning,
                         message: `${warning.message} (after clicking "${candidate.label}")`,
@@ -245,6 +253,14 @@ async function crawlInteractiveStates(page, options, baseResult, runtimeErrors, 
                 beforeOverlayState,
                 afterOverlayState
             );
+            if (!dismissResult.issues.length && (postSnapshot.hasModalNow || panel.asElement()) &&
+                !ignoreRuleSet.has("stuck-scroll-lock") && await panels.evaluate(snapshot => snapshot.locked())) {
+                newFindings.push({
+                    kind: "stuck-scroll-lock", element: "body", message: "Scrolling remains locked after dismissal",
+                    evidence: { schemaVersion: 1, state: "dismissed", metric: "locked", value: 1, threshold: 1,
+                        viewport: [viewport.width, viewport.height] },
+                });
+            }
             const overlayHighlightBoxes = [];
             if (dismissResult.focusTrapFindings.length > 0 && !ignoreRuleSet.has("focus-trap")) {
                 for (const finding of dismissResult.focusTrapFindings) {
@@ -286,6 +302,9 @@ async function crawlInteractiveStates(page, options, baseResult, runtimeErrors, 
                 state: candidate.label,
                 clickError: error.message.split("\n")[0],
             });
+        } finally {
+            await panel?.dispose().catch(() => {});
+            await panels?.dispose().catch(() => {});
         }
     }
     return { stateResults, deadControls, stateWarnings };
@@ -649,7 +668,19 @@ async function probeViewport(browser, targetUrl, viewport, options, screenshotsD
             await applyContentStress(page, 1.5);
         }
 
-        const rawBaseResult = await inspectPageState(page, { slopCopy: Boolean(options.slopCopy) });
+        const rawBaseResult = await inspectPageState(page, { slopCopy: Boolean(options.slopCopy), scroll: true });
+        if (!ignoreRuleSet.has("stuck-loading-state")) {
+            const loading = await checkLoading(page);
+            if (loading) rawBaseResult.warnings.push(loading);
+        }
+        if (options.deep && options.pixelContrast !== false && !ignoreRuleSet.has("invisible-icon")) {
+            rawBaseResult.warnings.push(...await checkGradientIcons(page));
+        }
+        if (options.probeInputs) {
+            const input = await probeInputs(browser, targetUrl, viewport);
+            rawBaseResult.findings.push(...input.findings);
+            rawBaseResult.warnings.push(...input.warnings);
+        }
         const auditFindings = [...cdpAudit.findings];
         const auditWarnings = [...cdpAudit.warnings];
         const filteredBaseFindings = filterFindingsByRules(
@@ -937,7 +968,7 @@ async function probeViewport(browser, targetUrl, viewport, options, screenshotsD
         }
 
         const crawlResult = options.crawl
-            ? await crawlInteractiveStates(page, options, rawBaseResult, runtimeErrors, viewport, screenshotsDirectory, ignoreRuleSet)
+            ? await crawlInteractiveStates(page, options, baseResult, runtimeErrors, viewport, screenshotsDirectory, ignoreRuleSet)
             : { stateResults: [], deadControls: [], stateWarnings: [] };
         if (Array.isArray(crawlResult.stateWarnings) && crawlResult.stateWarnings.length > 0) {
             baseResult.warnings = [...baseResult.warnings, ...crawlResult.stateWarnings];

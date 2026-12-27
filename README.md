@@ -25,7 +25,9 @@
 
 `loupe` finds UI bugs in a real browser and points your coding agent to the affected elements. A full scan needs no project selectors or test scripts.
 
-In [0.6.0](CHANGELOG.md), loupe can test a CSS fix for a blocked button and undo it. The [experimental Playwright API](#incremental-css-audits-experimental) can recheck individual rows after an agent edits CSS.
+The [0.7.0 development build](CHANGELOG.md) checks icons, form fields and sticky bars. It also reports UI defects that appear after opening a drawer. See the [state checks](docs/CHECKS.md#state-checks) and [optional probes](docs/CLI.md#optional-probes).
+
+Loupe can test a CSS fix for a blocked button and undo it. The [experimental Playwright API](#incremental-css-audits-experimental) can recheck individual rows after an agent edits CSS.
 
 ## Install
 
@@ -124,7 +126,9 @@ Use this mode for local CSS edits on static pages. It supports changes such as c
 
 ## Benchmarks
 
-On a static list with 10,000 elements, loupe verified a CSS fix in **9.46 ms** incrementally versus **332.57 ms** for a full scan. These are medians of seven runs after setup. Both scans returned identical findings and warnings across all 14 edits and reversals.
+The 0.7.0 development suite found all 177 expected findings and warnings on Windows. Its 152 clean cases produced three mobile font warnings and no failing findings. The suite includes six viewport variants of each new layout.
+
+In 0.6.0, on a static list with 10,000 elements, loupe verified a CSS fix in **9.46 ms** incrementally versus **332.57 ms** for a full scan. These are medians of seven runs after setup. Both scans returned identical findings and warnings across all 14 edits and reversals.
 
 The 0.6.0 quality suite caught all 81 expected issues across 61 broken fixtures on Windows and Linux. Among 56 clean fixtures, Windows had no false positives and Linux had one. Both runs produced three warnings. [Benchmark results and limits](BENCHMARKS.md)
 

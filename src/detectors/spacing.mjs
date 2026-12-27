@@ -339,6 +339,7 @@ export function runSpacingDetectors(ctx) {
                 return false;
             }
             const style = getStyle(element);
+            if (/auto|scroll/.test(style.overflowX) && element.scrollWidth > element.clientWidth + 2 && element.querySelector(":scope > table")) return false;
             if ((style.overflowY === "auto" || style.overflowY === "scroll") && element.scrollHeight > element.clientHeight + 2) {
                 return false;
             }

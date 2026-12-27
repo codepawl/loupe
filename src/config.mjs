@@ -31,6 +31,8 @@ const ALLOWED_CONFIG_KEYS = new Set([
     "serveTimeout",
     "discover",
     "projectDir",
+    "deep",
+    "probeInputs",
     "pixelContrast",
     "vlmHandoff",
     "ignore",
@@ -231,6 +233,8 @@ export function loadConfigFile(configPath) {
     if (parsed.projectDir !== undefined) {
         normalized.projectDir = parsed.projectDir ? path.resolve(baseDirectory, String(parsed.projectDir)) : "";
     }
+    if (parsed.deep !== undefined) normalized.deep = Boolean(parsed.deep);
+    if (parsed.probeInputs !== undefined) normalized.probeInputs = Boolean(parsed.probeInputs);
     if (parsed.pixelContrast !== undefined) {
         normalized.pixelContrast = Boolean(parsed.pixelContrast);
     }
@@ -314,6 +318,8 @@ export function mergeConfigWithCli(configOptions, cliOptions, providedFlags = ne
         serveTimeout: pick("serveTimeout"),
         discover: pick("discover"),
         projectDir: pick("projectDir"),
+        deep: pick("deep"),
+        probeInputs: pick("probeInputs"),
         pixelContrast: pick("pixelContrast"),
         vlmHandoff: pick("vlmHandoff"),
         ignoreRules: dedupeStrings([configOptions.ignoreRules, cliOptions.ignoreRules]),

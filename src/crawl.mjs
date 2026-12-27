@@ -130,6 +130,12 @@ export async function collectCrawlCandidates(page, maxStates) {
                     orderedNodes.push(element);
                 }
             }
+            // Only explicit, non-submitting disclosure buttons qualify without ARIA.
+            for (const button of document.querySelectorAll("button")) {
+                if (seenNodes.has(button) || button.form || button.closest("form,[inert],[aria-hidden=true]")) continue;
+                const label = (button.getAttribute("aria-label") || button.innerText || "").trim();
+                if (/^(?:(?:open|show|view) )?(?:settings|filters?|preferences|menu|details|drawer|sidebar|dialog|help|options)$/i.test(label)) orderedNodes.push(button);
+            }
             const candidates = [];
             const seenLabels = new Set();
             for (const element of orderedNodes) {

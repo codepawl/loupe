@@ -1,5 +1,28 @@
 # Benchmarks
 
+## 0.7.0 development build
+
+The Windows and macOS runs of `node bench/run-bench.mjs` matched 177 expected finding and warning kinds across 157 broken cases. None of the 152 clean cases failed. Both runs reported three mobile font warnings for 14 px fields in `accessible-form`.
+
+The suite adds 16 pairs of layouts at six viewport sizes. Each pair changes one condition. The 96 extra cases per side share templates. The score measures expected rule kinds per case, not every affected element or accuracy across arbitrary websites.
+
+### Incremental CSS checks on Windows
+
+The [incremental benchmark](bench/rust/README.md#check-incremental-css-edits) compares static lists of 10,000 elements after each CSS change and reversal. It checks findings, warnings, pass status and viewport reports against a full audit. All 180 comparisons matched. A separate global change forced a full scan on each list.
+
+| List | Comparisons | Scan median | Edit plus scan median | Edit plus scan p95 | Full median |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Mixed | 60 | 11.03 ms | 11.97 ms | 16.17 ms | 386.97 ms |
+| Text | 54 | 10.16 ms | 11.32 ms | 15.00 ms | 371.60 ms |
+| Dense | 66 | 12.54 ms | 13.44 ms | 19.16 ms | 446.84 ms |
+| Combined | 180 | 11.44 ms | 12.37 ms | 17.04 ms | 398.47 ms |
+
+The edit and scan finished under 20 ms in 174 of 180 runs. The slowest took 33.74 ms. For edits alone, excluding reversals, p95 was 20.37 ms. The initial sessions took 546 to 624 ms. These timings exclude page load.
+
+### Icon checks
+
+Run `node bench/measure-icons.mjs` with Chrome installed. The script times only the SVG detector after context creation. Each inspection samples up to 40 visible icons. With 120 simple icons the median was 0.8 ms. With 1,000 icons it was 1.1 ms. Deep screenshot checks cost extra.
+
 ## 0.6.0
 
 On Windows 11, `node bench/run-bench.mjs` at `f9d27ef` found all 81 expected issues across 61 broken fixtures. The 56 clean fixtures produced no failing findings. Three warnings came from `accessible-form`. Median latency was 296 ms and p95 was 659 ms.

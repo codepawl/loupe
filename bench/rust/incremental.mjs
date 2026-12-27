@@ -18,7 +18,15 @@ const context = await browser.newContext({
 });
 
 const results = [];
-const median = (values) => values.slice().sort((a, b) => a - b)[Math.floor(values.length / 2)];
+function summarize(samples, key) {
+    const values = samples.map(sample => sample[key]).sort((a, b) => a - b);
+    const middle = Math.floor(values.length / 2);
+    return {
+        median: (values[middle] + values[Math.floor((values.length - 1) / 2)]) / 2,
+        p95: values[Math.ceil(.95 * values.length) - 1],
+        under20: values.filter(value => value < 20).length,
+    };
+}
 const shape = ({ findings, warnings, passed, result }) => ({
     findings,
     warnings,
@@ -109,13 +117,11 @@ async function run(type) {
             }
         }
     }
-    console.log(
-        type,
-        samples.length,
-        "edits",
-        median(samples.map((sample) => sample.total)),
-        median(samples.map((sample) => sample.full)),
-    );
+    console.log(type, samples.length, "edits and reversals", {
+        scan: summarize(samples, "scan"),
+        editAndScan: summarize(samples, "total"),
+        full: summarize(samples, "full"),
+    });
     const globalStart = performance.now();
     await page.evaluate(() => {
         document.styleSheets[0].cssRules[1].style.height = "64px";

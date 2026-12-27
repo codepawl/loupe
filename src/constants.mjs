@@ -175,6 +175,8 @@ export function createDefaultOptions() {
         serveTimeout: 30000,
         discover: false,
         projectDir: "",
+        deep: false,
+        probeInputs: false,
         pixelContrast: true,
         vlmHandoff: false,
         tasteBankDir: "",
@@ -321,6 +323,8 @@ export function normalizeProbeOptions(rawOptions = {}) {
                   ? rawOptions.discover
                   : 10,
         projectDir: rawOptions.projectDir === undefined ? defaults.projectDir : String(rawOptions.projectDir),
+        deep: Boolean(rawOptions.deep),
+        probeInputs: Boolean(rawOptions.probeInputs),
         pixelContrast: rawOptions.pixelContrast === undefined ? defaults.pixelContrast : Boolean(rawOptions.pixelContrast),
         vlmHandoff: rawOptions.vlmHandoff === undefined ? defaults.vlmHandoff : Boolean(rawOptions.vlmHandoff),
         tasteBankDir: rawOptions.tasteBankDir === undefined ? defaults.tasteBankDir : String(rawOptions.tasteBankDir),

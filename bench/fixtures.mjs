@@ -1,4 +1,7 @@
+import { stateFixtures } from "./state-fixtures.mjs";
+
 export const CLEAN_FIXTURES = [
+    ...stateFixtures(false),
     {
         name: "saas-landing",
         viewports: ["desktop", "mobile"],
@@ -1146,6 +1149,7 @@ const count = Number.isNaN(value) ? 0 : value;</code></pre>
 ];
 
 export const BROKEN_FIXTURES = [
+    ...stateFixtures(true),
     {
         name: "overlap-and-clip",
         viewports: ["desktop"],

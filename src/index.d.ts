@@ -60,6 +60,8 @@ export interface ProbeOptions {
     discover?: boolean | number;
     projectDir?: string;
     pixelContrast?: boolean;
+    deep?: boolean;
+    probeInputs?: boolean;
     vlmHandoff?: boolean;
     tasteBankDir?: string;
     ignoreRules?: string[];
@@ -144,6 +146,8 @@ export interface LoadedConfigFile {
     discover?: boolean | number;
     projectDir?: string;
     pixelContrast?: boolean;
+    deep?: boolean;
+    probeInputs?: boolean;
     vlmHandoff?: boolean;
     ignoreRules: string[];
     ignoreUrls: string[];
@@ -151,7 +155,17 @@ export interface LoadedConfigFile {
     daemon?: boolean;
 }
 
+export interface RuleEvidence {
+    schemaVersion: 1;
+    state: string;
+    metric: string;
+    value: number;
+    threshold: number;
+    viewport: [number, number];
+}
+
 export interface ProbeFinding {
+    evidence?: RuleEvidence;
     kind: string;
     element?: string;
     selector?: string;
@@ -177,6 +191,7 @@ export interface ProbeFinding {
 }
 
 export interface ProbeWarning {
+    evidence?: RuleEvidence;
     kind: string;
     element: string;
     selector?: string;

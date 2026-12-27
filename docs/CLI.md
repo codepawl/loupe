@@ -22,6 +22,17 @@ Both `--flag value` and `--flag=value` forms work. Unknown flags print the close
 
 A successful trial leaves the page unchanged and the finding open. JSON reports include `finding.hitTest` when the trial succeeds. For repeated edits to static lists, the [Playwright session](../README.md#incremental-css-audits-experimental) can reuse an initial audit across edits.
 
+## Optional probes
+
+The CLI checks static field geometry by default. On scrollable pages with eligible bars, it briefly scrolls to the middle and end. Scroll listeners can run. The probe restores the initial position.
+
+1. Run `loupe index.html --deep --format agent` to check keyboard focus and pixel contrast in opened states.
+2. Run `loupe index.html --probe-inputs --format json` to compare empty, filled and cleared text fields.
+
+The input probe loads a second page without the original credentials. It allows same-origin GET requests during setup and blocks service workers and WebSockets. It goes offline before filling up to four text fields outside forms. Use a test environment. A page that requires authentication or third-party scripts may render differently in this context.
+
+The matching configuration keys are `deep` and `probeInputs`. Both default to `false`. The Playwright `auditPage` API inspects the current state. Use `runProbe` for the scroll, loading and interactive passes.
+
 ## Exit codes
 
 | Code | Meaning |

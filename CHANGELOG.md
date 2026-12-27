@@ -2,6 +2,15 @@
 
 Notable changes to `@codepawlhq/loupe` are recorded here.
 
+## 0.7.0 (unreleased)
+
+- Added SVG contrast, clipping and alignment checks. Dark pages now get separate checks for bright fields and panels.
+- Added checks for uneven card rows, misplaced footers, empty tables, loading indicators and field text that clips or overlaps other controls.
+- Added scroll checks for sticky collisions, covered anchors, bottom bars and pages that stay locked after a dialog closes.
+- The crawler recognizes more drawer buttons and reports new warnings from opened states. `--deep` adds focus and pixel checks.
+- Added `--probe-inputs` for isolated input checks and versioned measurements on new reports.
+- Expanded the benchmark with 16 paired scenarios across six viewport sizes. Excluded horizontal scrolling table wrappers from the cramped text check.
+
 ## 0.6.0 (2026-12-27)
 
 ### Added

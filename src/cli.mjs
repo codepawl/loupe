@@ -97,6 +97,8 @@ const KNOWN_FLAGS = new Set([
     "--no-config",
     "--preset",
     "--viewports",
+    "--deep",
+    "--probe-inputs",
     "--crawl",
     "--no-crawl",
     "--max-states",
@@ -157,6 +159,8 @@ export function printUsage() {
         "  --viewports <list>      Comma-separated WxH sizes or presets (default: desktop,mobile)",
         "                          Presets: desktop-lg (1440x900), desktop (1280x720), tablet (768x1024),",
         "                          tablet-landscape (1024x768), narrow (720x720), mobile (390x844), reflow (320x568)",
+        "  --deep                  Check pixels and keyboard focus in opened states",
+        "  --probe-inputs          Test text fields in an isolated offline page after loading",
         "  --crawl                 Enable interactive crawl (default: enabled)",
         "  --no-crawl              Inspect initial paint only; skip clicking interactive controls",
         "  --max-states <n>        Max interactive controls to click per viewport (default: 8)",
@@ -311,6 +315,10 @@ function parseArgumentsInternal(argv) {
             options.viewports = tokens.map(parseViewportToken);
             providedFlags.add("viewports");
             index = parsed.nextIndex;
+        } else if (flag === "--deep" || flag === "--probe-inputs") {
+            const key = flag === "--deep" ? "deep" : "probeInputs";
+            options[key] = true;
+            providedFlags.add(key);
         } else if (flag === "--crawl") {
             options.crawl = true;
             providedFlags.add("crawl");

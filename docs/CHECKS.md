@@ -12,6 +12,27 @@ On local dev servers (React, Vue, Svelte, or Astro), `loupe` also extracts norma
 
 When a dialog is open (`dialog[open]`, `[role="dialog"]`, `[role="alertdialog"]`, or `[aria-modal="true"]`), checks scope inside the dialog and ignore full-screen backdrops. Failure screenshots capture the page before dismissing open or stuck overlays.
 
+## State checks
+
+| Area | Findings | Warnings |
+| --- | --- | --- |
+| Icons | `invisible-icon` below 1.6 contrast, `svg-viewbox-clipped` | `icon-off-center`, low contrast below 2.5, uncertain gradient contrast |
+| Scrolling | `sticky-collision`, `bottom-bar-permanent-occlusion`, `anchor-occluded`, `stuck-scroll-lock` | |
+| Forms | `input-icon-overlap`, `validation-overlap` | `input-text-clipped`, `placeholder-clipped` |
+| Theme | | `dark-mode-white-input`, `dark-mode-white-island` |
+| Lists | | `uneven-card-row`, `misaligned-card-footer`, `raw-empty-table` |
+| Loading | | `stuck-loading-state` when the main area still shows a loader after an extra 600 ms |
+
+The geometry pass samples up to 40 visible monochrome icons between 10 and 48 CSS pixels. Deep mode compares screenshots with and without up to three gradient icons per inspection. Card checks compare surfaced siblings of equal width in the same row. An intentional light section can use `data-theme="light"`.
+
+New checks attach a versioned `evidence` object to the JSON report. For example, a white icon on white can yield this measurement.
+
+```json
+{"schemaVersion":1,"state":"base","metric":"contrastRatio","value":1,"threshold":1.6,"viewport":[1280,720]}
+```
+
+The outer `kind` identifies the rule. The outer report can contain page text, source paths and selectors. Keep those fields local. Measurements do not store field values, screenshots or page text. This version does not generate rules or write a history of page snapshots.
+
 ## Blocked buttons
 
 When a layer covers a control, `click-intercepted` checks the center and four points inside the visible bounds. If all five hit the same layer, loupe can temporarily apply `pointer-events: none` to that layer. Eligible layers include transparent overlays and an ancestor's `::before` or `::after`.
