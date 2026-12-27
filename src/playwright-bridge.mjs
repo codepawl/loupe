@@ -2,7 +2,7 @@ import { setupRules, inspectRules, finalizeRules } from "./rules/runtime.mjs";
 import { trackRows } from "./incremental.mjs";
 import { runAxeAudit } from "./a11y.mjs";
 import { collectSearchRoots } from "./browser.mjs";
-import { enrichFindingsWithCssBlame } from "./css-blame.mjs";
+import { cssBlameTargets, enrichFindingsWithCssBlame } from "./css-blame.mjs";
 import { checkFocusVisibility } from "./focus.mjs";
 import { inspectPageState } from "./inspect.mjs";
 import { runDualCapturePixelContrast } from "./pixel-contrast.mjs";
@@ -25,13 +25,21 @@ async function runAudit(page, options, session) {
     const strictWarnings = Boolean(options.strictWarnings);
     const pixels = options.pixelContrast !== false && !ignoreRuleSet.has("pixel-contrast");
     const focus = options.checkFocus !== false && (!ignoreRuleSet.has("focus-visible") || !ignoreRuleSet.has("focus-obscured"));
-    const inspection = await inspectPageState(page, {
+    // Once tracking is active the browser can inspect while Node re-reads
+    // the project. A changed or disabled rule takes effect on the next scan.
+    const overlap = session && options.projectDir;
+    const runtime = !overlap && options.projectDir ? setupRules(options) : null;
+    const pending = inspectPageState(page, {
         slopCopy: Boolean(options.slopCopy),
         pixels,
         focus: focus && !options.a11y,
         tracker: session?.tracker,
+        readLocal: Boolean(overlap || runtime),
         textWords: session?.metrics.textWords,
     });
+    const [inspection,local] = overlap
+        ? await Promise.all([pending, new Promise(resolve => setImmediate(resolve)).then(() => setupRules(options))])
+        : [await pending,runtime];
     if (inspection.fallback) return inspection;
     if (session) {
         session.scanned = inspection.scanned;
@@ -43,8 +51,7 @@ async function runAudit(page, options, session) {
         inspection.metrics = { ...session.metrics, pillCount: session.metrics.pillCount + pillDelta };
         inspection.interactiveCount = session.metrics.interactiveCount;
     }
-    const runtime = options.projectDir ? setupRules(options) : null;
-    if (runtime) await inspectRules(page,runtime,inspection,ignoreRuleSet);
+    if (local) await inspectRules(page,local,inspection,ignoreRuleSet);
     const findings = filterByIgnoreRules([...inspection.findings], ignoreRuleSet);
     const warnings = filterByIgnoreRules([...inspection.warnings], ignoreRuleSet);
 
@@ -74,17 +81,18 @@ async function runAudit(page, options, session) {
     }
 
     if (findings.length > 0 && typeof page.context === "function") {
-        if (session && findings.length <= 8) {
+        if (session) {
+            const targets = cssBlameTargets(findings);
             const missing = [];
-            for (const [index, finding] of findings.entries()) {
-                const key = inspection.styleKeys[index];
+            for (const finding of targets) {
+                const key = inspection.styleKeys[inspection.findings.indexOf(finding)];
                 if (!key || !session.rules.has(key)) missing.push(finding);
                 else if (session.rules.get(key)) finding.cssRule = session.rules.get(key);
             }
             await enrichFindingsWithCssBlame(page.context(), page, missing);
             if (session.rules.size > 256) session.rules.clear();
-            for (const [index, finding] of findings.entries()) {
-                const key = inspection.styleKeys[index];
+            for (const finding of missing) {
+                const key = inspection.styleKeys[inspection.findings.indexOf(finding)];
                 if (key) session.rules.set(key, finding.cssRule);
             }
         } else {
@@ -123,7 +131,7 @@ async function runAudit(page, options, session) {
         ],
     };
 
-    finalizeRules(runtime, probeShape.url, passed, options.ignoreRules);
+    finalizeRules(local, probeShape.url, passed, options.ignoreRules);
     const summary = formatSummary(probeShape);
     const agentSummary = formatAgentSummary(probeShape);
 
@@ -144,12 +152,12 @@ async function runAudit(page, options, session) {
 }
 
 // Experimental for static lists. A new session always starts with a full audit.
-export function createIncrementalAudit(page, rowSelector) {
+export function createIncrementalAudit(page, rowSelector, options = {}) {
     if (!rowSelector?.trim()) throw new TypeError("Expected a nonempty CSS row selector");
     let state;
     let closed = false;
     let queue = Promise.resolve();
-    const partial = { checkFocus: false, pixelContrast: false };
+    const partial = { ...options, checkFocus: false, pixelContrast: false };
     const clear = async () => {
         if (!state) return;
         const { tracker } = state;
@@ -167,11 +175,11 @@ export function createIncrementalAudit(page, rowSelector) {
             reason = delta.fallback;
             await clear();
         }
-        const full = await auditPage(page);
+        const full = await auditPage(page, options);
         const metrics = full.result.viewports[0].base.metrics;
         const tracker = await page.evaluateHandle(trackRows, rowSelector);
         state = { tracker, metrics, rules: new Map() };
-        const preview = await runAudit(page, partial, state);
+        const preview = await runAudit(page, { ...partial, noReceipt: true }, state);
         const sameIssues = !preview.fallback &&
             JSON.stringify([full.findings, full.warnings]) === JSON.stringify([preview.findings, preview.warnings]);
         if (!sameIssues) {

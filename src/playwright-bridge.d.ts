@@ -36,7 +36,7 @@ export interface IncrementalAuditReport extends AuditPageReport {
     changed: number;
 }
 
-export declare function createIncrementalAudit(page: unknown, rowSelector: string): {
+export declare function createIncrementalAudit(page: unknown, rowSelector: string, options?: AuditPageOptions): {
     scan(): Promise<IncrementalAuditReport>;
     dispose(): Promise<void>;
 };

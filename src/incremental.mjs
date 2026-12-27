@@ -8,7 +8,7 @@ export function trackRows(selector) {
     }
     if (
         document.querySelector(
-            "iframe, video, audio, img, canvas, svg, dialog, [aria-modal=true], [contenteditable], [tabindex]",
+            "iframe, video, audio, img, canvas, svg, dialog:modal, [aria-modal=true], [contenteditable], [tabindex]",
         )
     ) {
         return unsupported("dynamic content or custom focus order");
@@ -38,7 +38,7 @@ export function trackRows(selector) {
         for (const sheet of original) {
             if (sheet.disabled || sheet.media.length) return unsupported("conditional stylesheet");
             for (const rule of sheet.cssRules) {
-                if (!rule.selectorText || /:(has|focus|hover|active|visited)|\[\s*style\b|::|@/i.test(rule.cssText)) {
+                if (!rule.selectorText || /:(has|focus|hover|active|visited)|\[\s*style\b|::(?!placeholder\b)|@/i.test(rule.cssText)) {
                     return unsupported("context-dependent stylesheet");
                 }
                 rules.push({ rule, selector: rule.selectorText, css: rule.style.cssText, original: rule.style.cssText });
@@ -53,6 +53,9 @@ export function trackRows(selector) {
     const fixed = roots.filter((root) => !index.has(root));
     const included = new Set();
     const bounds = new Map();
+    // Stable, independent rows cannot paint outside their vertical bounds.
+    // Keep every visible row for local checks, even when it is untouched.
+    const visibleRoots = [];
     const signature = () =>
         [
             innerWidth,
@@ -74,6 +77,7 @@ export function trackRows(selector) {
     for (const root of roots) {
         const row = index.has(root);
         const rect = root.getBoundingClientRect();
+        if (!row || (rect.bottom > 0 && rect.top < innerHeight)) visibleRoots.push(root);
         if (row) {
             if (rect.height < 24 || rect.top < lastBottom) return unsupported("non-independent rows");
             lastBottom = rect.bottom;
@@ -186,7 +190,11 @@ export function trackRows(selector) {
                     proofs = new WeakMap();
                 }
                 entry.css = rule.style.cssText;
-                const matches = document.querySelectorAll(entry.selector);
+                const selector = entry.selector.replace(/::placeholder\b/gi, "");
+                if (!selector || /(?:^|[\s,>+~])::placeholder/i.test(entry.selector)) {
+                    return { reason: "shared placeholder rule" };
+                }
+                const matches = document.querySelectorAll(selector);
                 if (matches.length > 16) return { reason: "shared CSS rule" };
                 for (const node of matches) {
                     let entries = declarations.get(node);
@@ -249,7 +257,7 @@ export function trackRows(selector) {
         }
         const bodyNodes = [...included].sort((a, b) => order.get(a) - order.get(b)).flatMap(nodes);
         if (bodyNodes.length > 512) return { reason: "working set exceeded 512 elements" };
-        return { bodyNodes, changed: changed.size, styleKey, lookup, proofs };
+        return { bodyNodes, visibleRoots, changed: changed.size, styleKey, lookup, proofs };
     }
     return { read, dispose: () => observer.disconnect() };
 }

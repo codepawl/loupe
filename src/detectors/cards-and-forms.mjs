@@ -5,7 +5,8 @@ export function inspectCardsAndForms(ctx, report) {
     for (const field of fields) {
         const style = getStyle(field);
         const rect = getRect(field);
-        const available = field.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+        const available = rect.height - parseFloat(style.borderTopWidth) - parseFloat(style.borderBottomWidth)
+            - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
         const text = field.value || field.placeholder;
         if (!text || field.disabled) continue;
         const fontSize = parseFloat(style.fontSize);
@@ -13,11 +14,13 @@ export function inspectCardsAndForms(ctx, report) {
             report(field, "input-text-clipped", "Field has too little height for its text", "contentHeightPx", available, fontSize - 3);
         }
         if (field.localName !== "input") continue;
-        const left = rect.left + parseFloat(style.paddingLeft) + field.clientLeft;
-        const right = rect.right - parseFloat(style.paddingRight) - field.clientLeft;
+        const left = rect.left + parseFloat(style.paddingLeft) + parseFloat(style.borderLeftWidth);
+        const right = rect.right - parseFloat(style.paddingRight) - parseFloat(style.borderRightWidth);
         canvas ??= document.createElement("canvas").getContext("2d");
         if (!canvas) continue;
-        canvas.font = style.font || (style.fontSize + " " + style.fontFamily);
+        const ink = field.value ? style : getComputedStyle(field,"::placeholder");
+        canvas.font = ink.font || (ink.fontStyle + " " + ink.fontWeight + " " + ink.fontSize + " " + ink.fontFamily);
+        canvas.letterSpacing = ink.letterSpacing === "normal" ? "0px" : ink.letterSpacing;
         const width = canvas.measureText(text.slice(0, 256)).width;
         if (!field.value && width > right - left + 4 && style.textOverflow !== "ellipsis") {
             report(field, "placeholder-clipped", "Placeholder exceeds the field width", "overflowPx", width - right + left, 4);

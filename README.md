@@ -111,7 +111,9 @@ For a static list with independent rows directly under `body`, keep a session op
 ```js
 import { createIncrementalAudit } from "@codepawlhq/loupe/playwright";
 
-const session = createIncrementalAudit(page, "body > article");
+const session = createIncrementalAudit(page, "body > article", {
+    projectDir: process.cwd(),
+});
 try {
     const baseline = await session.scan();
     await page.locator("#price").evaluate(node => {
@@ -123,6 +125,8 @@ try {
     await session.dispose();
 }
 ```
+
+Pass `projectDir` to load the same local checks as `auditPage(page, { projectDir })`. Each scan reads the current rule status and rechecks visible controls for clipped actions, squeezed text and low-contrast placeholders. Add `noReceipt: true` to leave history and promotion counters unchanged.
 
 The first scan runs a full audit and checks the smaller scan against it. Later scans revisit edited rows, their neighbors, the list boundaries and the surrounding UI. The session reuses the baseline focus and pixel checks. It can also reuse a successful overlay test after checking the current hit stack.
 

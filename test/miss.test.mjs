@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { auditPage, startMiss, finishMiss, exportMiss, manageRules } from "../src/index.mjs";
-import { project, history, scopeKey, loadRules } from "../src/rules/store.mjs";
+import { auditPage, createIncrementalAudit, startMiss, finishMiss, exportMiss, manageRules } from "../src/index.mjs";
+import { definition, project, history, scopeKey, loadRules } from "../src/rules/store.mjs";
 import { readScene } from "../src/rules/scene.mjs";
 import { createMcpHandler } from "../src/mcp.mjs";
 import { launchBrowser, loadPlaywright } from "../src/browser.mjs";
@@ -126,6 +126,144 @@ test("a recent conflict needs a second verified pair before activation", async (
         assert.equal((await finishMiss(page,args)).gate.pairs,2);
         await page.setContent('<div data-loupe-ignore="local-hint-contrast">' + form + '</div>');
         assert.deepEqual((await page.evaluate(readScene)).facts,[]);
+    } finally {
+        await page.close();
+    }
+});
+
+test("incremental tracks local controls outside dirty rows and counts each public scan once", async () => {
+    const scope = workspace("incremental-local");
+    const {rules} = project(scope.projectDir);
+    fs.mkdirSync(rules,{recursive:true});
+    const templates = ["action-clip","hint-contrast","squeezed-copy"];
+    for (const template of templates) {
+        fs.writeFileSync(path.join(rules,template+".json"),JSON.stringify(definition(template)));
+    }
+    const page = await browser.newPage();
+    const session = createIncrementalAudit(page,"article",scope);
+    try {
+        await page.setContent('<style>article{height:40px}#search::placeholder{color:black;opacity:1}</style>' +
+            '<div role="dialog" aria-modal="false" style="overflow:hidden;width:200px"><button id="save" style="width:80px;display:block">Save</button></div>' +
+            '<input id="search" placeholder="Search" style="background:white">' +
+            '<div style="display:flex;height:260px;align-items:start;font:16px/20px Arial"><p id="note" style="width:250px">' +
+            "Sample ".repeat(10) + '</p><button>Apply</button></div>' +
+            '<article><span>Stock</span></article>'.repeat(12));
+        const status = () => manageRules({...scope,action:"list"});
+        assert.equal((await session.scan()).mode,"full");
+        assert.ok(status().every(item=>item.clean===1));
+        for (const scan of await Promise.all([session.scan(),session.scan()])) assert.equal(scan.mode,"incremental");
+        assert.ok(status().every(item=>item.stage==="finding"));
+        const verify = async expected => {
+            const delta = await session.scan();
+            assert.equal(delta.mode,"incremental",delta.reason);
+            const full = await auditPage(page,{...scope,noReceipt:true});
+            assert.deepEqual(delta.result.viewports,full.result.viewports);
+            assert.deepEqual(delta.findings.filter(item=>item.kind.startsWith("local-")).map(item=>item.kind).sort(),
+                expected.map(name=>"local-"+name).sort());
+        };
+        await page.evaluate(()=>document.querySelector("#save").style.marginLeft="150px");
+        await verify(templates.slice(0,1));
+        await page.evaluate(()=>document.styleSheets[0].cssRules[1].style.color="#aaa");
+        await verify(templates.slice(0,2));
+        await page.evaluate(()=>document.querySelector("#note").style.width="64px");
+        await verify(templates);
+        manageRules({...scope,action:"disable",template:"squeezed-copy"});
+        await verify(templates.slice(0,2));
+        await page.evaluate(()=>document.body.append(document.createElement("br")));
+        const fallback = await session.scan();
+        assert.equal(fallback.mode,"full");
+        assert.deepEqual(fallback.result.viewports,(await auditPage(page,{...scope,noReceipt:true})).result.viewports);
+    } finally {
+        await session.dispose();
+        await page.close();
+    }
+});
+
+test("local checks follow scroll past 300 controls and retain unedited visible rows", async () => {
+    const scope = workspace("scroll-local");
+    const {rules} = project(scope.projectDir);
+    fs.mkdirSync(rules,{recursive:true});
+    fs.writeFileSync(path.join(rules,"hint-contrast.json"),JSON.stringify(definition("hint-contrast")));
+    const page = await browser.newPage();
+    const options = {...scope,noReceipt:true};
+    const session = createIncrementalAudit(page,"article",options);
+    try {
+        await page.setContent('<style>article{height:60px}input{background:white}input::placeholder{opacity:1;color:black}#late::placeholder{color:#aaa}</style>' +
+            Array.from({length:340},(_,index)=>'<article><input aria-label="Price '+index+'" id="'+(index===324?"late":"field"+index)+'" placeholder="Price"></article>').join(""));
+        await session.scan();
+        await page.locator("#late").evaluate(node=>node.scrollIntoView({block:"center"}));
+        const reset = await session.scan();
+        assert.equal(reset.mode,"full");
+        assert.ok(reset.warnings.some(item=>item.kind==="local-hint-contrast"));
+        for (const color of ["black","#aaa"]) {
+            await page.evaluate(value=>document.styleSheets[0].cssRules[3].style.color=value,color);
+            const delta = await session.scan();
+            assert.equal(delta.mode,"incremental",delta.reason);
+            const full = await auditPage(page,options);
+            assert.deepEqual(delta.result.viewports,full.result.viewports);
+            assert.equal(delta.warnings.some(item=>item.kind==="local-hint-contrast"),color!=="black");
+        }
+        // Repeated search fields have a page-wide duplicate count. Local
+        // recapture must defer to full rather than report a partial count.
+        await page.evaluate(()=>{
+            for (const input of document.querySelectorAll("input")) input.placeholder = "Search";
+        });
+        await session.scan();
+        const globalReport = await session.scan();
+        assert.equal(globalReport.mode,"full");
+        assert.ok(globalReport.warnings.some(item=>item.kind==="duplicate-control"));
+        assert.deepEqual(globalReport.result.viewports,(await auditPage(page,options)).result.viewports);
+    } finally {
+        await session.dispose();
+        await page.close();
+    }
+});
+
+test("real app controls distinguish hidden sprite text, reserved input space and clipped hints", async () => {
+    const page = await browser.newPage();
+    try {
+        await page.setContent(`<style>
+            .icon{display:block;text-indent:-9999px;background-image:linear-gradient(red,red);width:20px;height:20px;overflow:hidden}
+            button{background:blue;padding:10px}
+            section{position:relative;width:400px}
+            input{padding:10px 120px 10px 24px;box-sizing:border-box;width:400px;font:16px monospace}
+            div{position:absolute;right:10px;top:10px}
+            aside{position:absolute;left:-300px;width:280px}
+            </style><button><span class="icon">Search</span></button>
+            <aside><a href="/">Desktop drawer</a></aside>
+            <section><input placeholder="This hint fits in the box"><div><a href="/">Logo</a></div></section>
+            <nav>${"<li><a href='/'>A directory entry</a></li>".repeat(15)}</nav>`);
+        const kinds = async () => {
+            const result = await auditPage(page);
+            return [...result.warnings,...result.findings].map(item=>item.kind);
+        };
+        const clean = await kinds();
+        for (const kind of ["cramped-spacing","silent-truncation","overlap","viewport-clip","placeholder-clipped","bad-control-wrap"]) {
+            assert.ok(!clean.includes(kind),kind);
+        }
+        await page.evaluate(()=>{
+            document.querySelector("input").style.paddingRight = "0px";
+            document.querySelector("aside").style.left = "-30px";
+            document.querySelector("input").placeholder = "Very long placeholder ".repeat(5);
+            document.body.insertAdjacentHTML("beforeend",'<button style="padding:0;width:10px;height:10px">+</button>'.repeat(32));
+        });
+        const broken = await kinds();
+        for (const kind of ["overlap","viewport-clip","placeholder-clipped"]) assert.ok(broken.includes(kind),kind);
+    } finally {
+        await page.close();
+    }
+});
+
+test("transparent input layer above a painted canvas is not a blank drawing", async () => {
+    const page = await browser.newPage();
+    try {
+        await page.setContent('<style>canvas{position:absolute;inset:0}#paint{pointer-events:none}</style><canvas id="paint"></canvas><canvas id="input"></canvas>');
+        const blank = async () => (await auditPage(page)).warnings.filter(item=>item.kind==="blank-canvas");
+        assert.equal((await blank()).length,2);
+        await page.evaluate(()=>document.querySelector("#paint").getContext("2d").fillRect(0,0,300,150));
+        assert.equal((await blank()).length,0);
+        await page.evaluate(()=>document.querySelector("#input").style.left="310px");
+        assert.deepEqual((await blank()).map(item=>item.selector),["#input"]);
     } finally {
         await page.close();
     }

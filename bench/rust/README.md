@@ -42,6 +42,10 @@ The runner changes inline styles and stylesheet declarations on three 10,000-ele
 
 The `total` field measures the edit and the incremental scan together. The `full` field measures only the subsequent reference audit. Both times use milliseconds. Session setup and the global edit have separate timings. Append `smoke` to run one round on the mixed list.
 
+To include project rules, run `node bench/rust/incremental.mjs incremental.json local`. The runner creates a temporary project and activates all three rules. It adds a clipped dialog action, a faint placeholder and a narrow paragraph while keeping each list at 10,000 elements. It verifies that each repair changes the expected rule and each reversal restores the original report.
+
+Use `local-smoke` for one round or `local-readonly` to skip history and counter writes. For a default run, unset `LOUPE_NO_RECEIPT` first. These pages contain persistent findings, so the benchmark excludes the cost of writing a passing snapshot.
+
 ## Rebuild the bundled module
 
 The package includes the compiled module. To rebuild it with Rust, run the following commands and repeat the checks above.

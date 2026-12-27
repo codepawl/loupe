@@ -7,17 +7,18 @@ export function setupRules(options) {
     const noReceipt = options.noReceipt || process.env.LOUPE_NO_RECEIPT === "1";
     const capture = !noReceipt && (!process.env.NODE_TEST_CONTEXT || Boolean(process.env.LOUPE_CACHE_DIR));
     if (!capture && !rules.length) return null;
-    return { scope, rules, capture, noReceipt, scenes: [] };
+    const stages = new Map(rules.map(rule => [rule.template,status(scope,rule).stage]));
+    return { scope, rules, stages, capture, noReceipt, scenes: [] };
 }
 
 export async function inspectRules(page, runtime, report, ignore, state = "base") {
     if (!runtime) return;
-    const scene = await page.evaluate(readScene);
+    const scene = report.localScene ?? await page.evaluate(readScene);
     runtime.scenes.push({ ...scene, state });
     for (const rule of runtime.rules) {
         const kind = "local-" + rule.template;
         if (ignore.has(kind)) continue;
-        const { stage } = status(runtime.scope,rule);
+        const stage = runtime.stages.get(rule.template);
         if (stage === "disabled" || stage === "superseded") continue;
         if (report.findings.some(item => item.kind === rule.template) ||
             report.warnings.some(item => item.kind === rule.template)) {
@@ -41,8 +42,11 @@ export async function inspectRules(page, runtime, report, ignore, state = "base"
 export function finalizeRules(runtime, url, passed, ignored = []) {
     if (!runtime || runtime.noReceipt || !runtime.scenes.length) return;
     const {scope, rules, scenes} = runtime;
+    const pending = rules.filter(rule => runtime.stages.get(rule.template) === "canary" ||
+        runtime.superseded?.has(rule.template));
+    if (!pending.length && !(passed && runtime.capture)) return;
     withLock(scope, () => {
-        for (const rule of rules) {
+        for (const rule of pending) {
             if (ignored.includes("local-" + rule.template)) continue;
             if (runtime.superseded?.has(rule.template)) {
                 update(scope,rule,"supersede");

@@ -130,13 +130,16 @@ async function openSession(context, page) {
     }
 }
 
+export function cssBlameTargets(findings) {
+    return findings.filter(finding => finding && !finding.cssRule && finding.selector && CULPRIT_PROPERTIES_BY_KIND[finding.kind])
+        .slice(0, CSS_BLAME_MAX_FINDINGS);
+}
+
 export async function enrichFindingsWithCssBlame(context, page, findings) {
     if (!context || !page || !Array.isArray(findings) || findings.length === 0) {
         return;
     }
-    const targets = findings
-        .filter((finding) => finding && !finding.cssRule && finding.selector && CULPRIT_PROPERTIES_BY_KIND[finding.kind])
-        .slice(0, CSS_BLAME_MAX_FINDINGS);
+    const targets = cssBlameTargets(findings);
     if (targets.length === 0) {
         return;
     }

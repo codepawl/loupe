@@ -1,3 +1,4 @@
+import { readScene } from "./rules/scene.mjs";
 import { createFocusProbe } from "./focus.mjs";
 import { collectPixelTargets, MAX_PIXEL_TARGETS } from "./pixel-contrast.mjs";
 import { readFileSync } from "node:fs";
@@ -55,6 +56,7 @@ const installInspector = new Function(`
     const collectPixels = ${collectPixelTargets.toString()};
     const prepare = ${createFocusProbe.toString()};
     const inspect = ${INSPECT_PAGE_FN.toString()};
+    const scene = ${readScene.toString()};
     const probes = new Map();
     let next = 0;
     const scan = options => {
@@ -64,6 +66,7 @@ const installInspector = new Function(`
             options.scope.textWords = options.textWords;
         }
         const result = inspect(options, pairSearch, collectPixels);
+        if (options.readLocal) result.localScene = scene(options.scope?.visibleRoots);
         if (options.scope) {
             result.scanned = options.scope.bodyNodes.length;
             result.changed = options.scope.changed;
@@ -106,6 +109,7 @@ export async function inspectPageState(page, inspectOptions = {}) {
         pixels: Boolean(inspectOptions.pixels),
         scroll: Boolean(inspectOptions.scroll),
         state: inspectOptions.state,
+        readLocal: Boolean(inspectOptions.readLocal),
         overlay: inspectOptions.overlay,
         focus: Boolean(inspectOptions.focus),
     };

@@ -1,6 +1,6 @@
 // This is the entire browser-side vocabulary. No project text or predicates
 // enter the page. Numeric facts can be replayed without the original DOM.
-export function readScene() {
+export function readScene(visibleRoots) {
     const facts = [];
     const ignored = (node, kind) => Boolean(node.closest(
         '[data-loupe-ignore="*"],[data-loupe-ignore*="local-' + kind + '"]'
@@ -18,9 +18,18 @@ export function readScene() {
         }
         return path.join(".");
     }
+    const selector = 'button,a[href],[role=button],input[placeholder],textarea[placeholder],[contenteditable][data-placeholder]';
+    const candidates = visibleRoots
+        ? visibleRoots.flatMap(root => root.matches(selector) ? [root,...root.querySelectorAll(selector)] : [...root.querySelectorAll(selector)])
+        : document.querySelectorAll(selector);
+    const nodes = [];
+    for (const candidate of candidates) {
+        const bounds = candidate.getBoundingClientRect();
+        if (bounds.bottom > 0 && bounds.top < innerHeight) nodes.push(candidate);
+        if (nodes.length > 300) break;
+    }
     const start = performance.now();
-    const nodes = document.querySelectorAll('button,a[href],[role=button],input[placeholder],textarea[placeholder],[contenteditable][data-placeholder]');
-    const modal = [...document.querySelectorAll('dialog[open],[aria-modal=true]')].at(-1);
+    const modal = visibleRoots ? null : [...document.querySelectorAll('dialog:modal,[aria-modal=true]')].at(-1);
     let colorContext;
     const rgba = value => {
         if (!/^rgba?\(/.test(value)) {

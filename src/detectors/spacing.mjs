@@ -272,6 +272,9 @@ export function runSpacingDetectors(ctx) {
                     return NodeFilter.FILTER_REJECT;
                 }
                 const parentStyle = getStyle(parent);
+                if (parseFloat(parentStyle.textIndent) < -999 && parentStyle.backgroundImage !== "none") {
+                    return NodeFilter.FILTER_REJECT;
+                }
                 if (parentStyle.position === "absolute" || parentStyle.position === "fixed") {
                     return NodeFilter.FILTER_REJECT;
                 }

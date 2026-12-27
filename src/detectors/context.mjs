@@ -587,6 +587,7 @@ export function createInspectContext(evalOptions) {
     const activeModals = visibleElements.filter(
         (element) =>
             element.matches('dialog[open], [role="dialog"], [role="alertdialog"], [aria-modal="true"]') &&
+            !element.matches('[aria-modal="false"]:not(:modal)') &&
             !element.closest('[aria-hidden="true"]')
     );
     const activeModal = activeModals.at(-1) ?? evalOptions.overlay ?? null;
@@ -716,7 +717,24 @@ export function createInspectContext(evalOptions) {
     const visibleFindings = filterInlineIgnored(findings);
     const visibleWarnings = filterInlineIgnored(warnings);
     const enrichedFindings = visibleFindings.slice(0, 30).map((entry) => enrichWithLocation(entry));
-    const enrichedWarnings = visibleWarnings.slice(0, 20).map((entry) => enrichWithLocation(entry));
+    // Preserve each warning kind before filling the remaining report slots.
+    function limitedWarnings(items) {
+        if (items.length <= 20) return items;
+        const kinds = new Set();
+        const representatives = new Set();
+        for (const item of items) {
+            if (kinds.has(item.kind)) continue;
+            kinds.add(item.kind);
+            representatives.add(item);
+            if (representatives.size === 20) break;
+        }
+        for (const item of items) {
+            if (representatives.size === 20) break;
+            representatives.add(item);
+        }
+        return items.filter(item => representatives.has(item));
+    }
+    const enrichedWarnings = limitedWarnings(visibleWarnings).map((entry) => enrichWithLocation(entry));
 
     const buttonCount = interactive.filter((element) => element.matches('button, [role="button"], [role="tab"]')).length;
     const linkCount = interactive.filter((element) => element.matches("a[href]")).length;

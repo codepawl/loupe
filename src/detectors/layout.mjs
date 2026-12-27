@@ -89,6 +89,15 @@ export function runLayoutDetectors(ctx, probeHitTest) {
                 continue;
             }
             if (clearsFooter(first, second) || clearsFooter(second, first)) continue;
+            const field = first.element.matches("input") ? first : second;
+            const link = field === first ? second : first;
+            if (field.element.matches("input") && link.element.matches("a[href]")) {
+                const wrapper = link.element.parentElement;
+                const padding = parseFloat(getStyle(field.element).paddingRight);
+                if (wrapper.parentElement === field.element.parentElement && getStyle(wrapper).position === "absolute" &&
+                    link.box.left >= field.box.right - padding && link.box.right <= field.box.right &&
+                    link.box.top >= field.box.top && link.box.bottom <= field.box.bottom) continue;
+            }
             // A small end adornment can share a field or row without covering its text.
             const button = first.element.matches("button") ? first : second;
             const row = button === first ? second : first;
@@ -287,6 +296,12 @@ export function runLayoutDetectors(ctx, probeHitTest) {
             }
         }
         if (clippedSides.length > 0 && !isScrolledOutsideScrollContainer(element, box)) {
+            // A parked drawer can place an entire navigation tree offscreen.
+            const drawer = element.closest('aside,nav,[role="navigation"]');
+            if (drawer && drawer !== element && ["fixed","absolute"].includes(getStyle(drawer).position)) {
+                const bounds = getRect(drawer);
+                if (bounds.right <= 0 && box.right <= 0 && !drawer.contains(document.activeElement)) continue;
+            }
             findings.push({
                 kind: "viewport-clip",
                 element: describeElement(element),
@@ -344,6 +359,7 @@ export function runLayoutDetectors(ctx, probeHitTest) {
         }
         const style = getStyle(element);
         if (["hidden", "clip"].includes(style.overflowX) && element.scrollWidth > element.clientWidth + 2 && directText(element)) {
+            if (style.backgroundImage !== "none" && parseFloat(style.textIndent) < -999) continue;
             const text = getTightTextRect(element);
             const bounds = getRect(element);
             if (text && text.left >= bounds.left && text.right <= bounds.right && style.textOverflow !== "ellipsis") continue;
@@ -361,6 +377,7 @@ export function runLayoutDetectors(ctx, probeHitTest) {
 
     // Check structural clipping separately from single-line truncation.
     // Scrollable containers and decorative overhangs are intentional.
+    const paintedLayers = new Set();
     let canvasBudget = 8;
     for (const element of activeModal ? activeModal.querySelectorAll("canvas") : ctx.lookup("canvas")) {
         if (!canvasBudget) break;
@@ -377,7 +394,13 @@ export function runLayoutDetectors(ctx, probeHitTest) {
         try {
             ctx.drawImage(element, 0, 0, 64, 32);
             const pixels = ctx.getImageData(0, 0, 64, 32).data;
-            if (!pixels.some(value => value)) {
+            const layer = [box.left,box.top,box.width,box.height].join("/");
+            const positioned = style.position === "absolute" || style.position === "fixed";
+            if (pixels.some(value => value)) {
+                // Drawing apps put a transparent pointer layer above the artwork.
+                if (positioned && style.pointerEvents === "none") paintedLayers.add(layer);
+            } else {
+                if (positioned && style.pointerEvents !== "none" && paintedLayers.has(layer)) continue;
                 warnings.push({
                     kind: "blank-canvas", selector: buildCssSelector(element), element: describeElement(element),
                     message: "Large canvas sampled as fully transparent. Check whether drawing has finished.",
@@ -956,6 +979,8 @@ export function runLayoutDetectors(ctx, probeHitTest) {
     const horizontalBars = ctx.select('header, nav, [role="toolbar"], [role="menubar"], [role="tablist"]');
     const reportedWrapControls = new WeakSet();
     for (const bar of horizontalBars) {
+        // A long language directory is a wrapping list, not a compact toolbar.
+        if (bar.matches("nav") && getRect(bar).height > 180 && bar.querySelectorAll("li").length > 12) continue;
         const controls = [...bar.querySelectorAll('button, [role="button"], [role="tab"], a[href]')].filter(
             (control) => {
                 if (!isVisible(control) || reportedWrapControls.has(control)) {
