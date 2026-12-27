@@ -106,6 +106,11 @@ export function trackRows(selector) {
     const pending = new Set();
     let portal;
     let structureChanged = false;
+    // The row guard already excludes :focus selectors, sticky/fixed rows
+    // and custom Tab order. Only author styles can remove a native ring.
+    const focusStyle = /(?:^|[;{\s])(?:outline(?:-[\w-]+)?|all|appearance)\s*:/i;
+    let customFocus = rules.some(entry=>focusStyle.test(entry.css ?? entry.keyframes));
+    let refreshFocus = false;
     let tail = false;
     const initialWords = new WeakMap();
     const words = node => node.innerText.trim().split(/\s+/).filter(Boolean).length;
@@ -137,6 +142,7 @@ export function trackRows(selector) {
             initialWords.set(root,words(root));
         }
         for (const node of members) {
+            if (!customFocus && node.hasAttribute("style")) customFocus = focusStyle.test(node.style.cssText);
             const style = getComputedStyle(node);
             if (
                 node.shadowRoot ||
@@ -193,11 +199,16 @@ export function trackRows(selector) {
     }
     function record(records) {
         for (const change of records) {
+            if (change.target === document.documentElement && change.attributeName === "tabindex" &&
+                !change.target.hasAttribute("tabindex")) continue;
             // Only evict cached document queries whose membership can change.
             // CSS attribution uses a separate, live lookup below.
             if (change.type === "childList") {
                 for (const node of [...change.addedNodes,...change.removedNodes]) {
                     if (node.nodeType !== 1) continue;
+                    if (!customFocus && (node.hasAttribute("style") || node.querySelector("[style]"))) {
+                        customFocus = [node,...node.querySelectorAll("[style]")].some(item=>focusStyle.test(item.style.cssText));
+                    }
                     for (const query of selections.keys()) {
                         if (node.matches(query) || node.querySelector(query)) selections.delete(query);
                     }
@@ -473,8 +484,11 @@ export function trackRows(selector) {
         // descendants would revisit the entire list for every local edit.
         if (bodyNodes.length > 512) return { reason: "working set exceeded 512 elements" };
         if (portal) wordCount += words(portal);
+        // A class change can suppress a native outline without moving the control.
+        // Keep probing after a structural edit until a fresh baseline is taken.
+        if (customFocus && (structureChanged || changed.size || frames.size)) refreshFocus = true;
         structureChanged = false;
-        return { bodyNodes, visibleRoots:portal ? [portal] : visibleRoots, modal:Boolean(portal),
+        return { bodyNodes, refreshFocus, visibleRoots:portal ? [portal] : visibleRoots, modal:Boolean(portal),
             revision, textWords:wordCount, elementDelta, controlDelta, changed: changed.size, styleKey, lookup, proofs };
     }
     return { read, dispose: () => observer.disconnect() };

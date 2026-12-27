@@ -99,7 +99,7 @@ async function runAudit(page, options, session) {
         warnings.push(...axeResult.warnings);
     }
 
-    if (focus && !inspection.focusDeferred) {
+    if ((focus || session?.rowFocus && (inspection.refreshFocus || session.forceFocus)) && !inspection.focusDeferred) {
         const focusWarnings = await checkFocusVisibility(page, undefined, inspection.focusProbe);
         if (!ignoreRuleSet.has("focus-visible")) {
             warnings.push(...focusWarnings);
@@ -214,7 +214,7 @@ export function createIncrementalAudit(page, rowSelector, options = {}) {
             reason = delta.fallback;
             await clear();
         }
-        if (options.checkFocus === undefined) {
+        if (options.checkFocus !== true) {
             const editor = await page.evaluateHandle(trackEditor,rowSelector);
             if (await editor.evaluate(value=>Boolean(value))) {
                 state = {editor,rules:new Map()};
@@ -226,7 +226,11 @@ export function createIncrementalAudit(page, rowSelector, options = {}) {
         const full = await auditPage(page, options);
         const metrics = full.result.viewports[0].base.metrics;
         const [tracker] = await Promise.all([page.evaluateHandle(trackRows, rowSelector), prepareCssBlame(page)]);
-        state = { tracker, metrics, rules: new Map(), protectEditing: options.checkFocus === undefined, deferred:full.focusDeferred };
+        const rowFocus = options.checkFocus !== false &&
+            !(options.ignoreRules?.includes("focus-visible") && options.ignoreRules?.includes("focus-obscured"));
+        state = { tracker, metrics, rules: new Map(), rowFocus,
+            forceFocus: options.checkFocus === true, protectEditing: rowFocus && options.checkFocus === undefined,
+            deferred:full.focusDeferred };
         const preview = await runAudit(page, { ...partial, noReceipt: true }, state);
         const sameIssues = !preview.fallback &&
             JSON.stringify([full.findings, full.warnings]) === JSON.stringify([preview.findings, preview.warnings]);

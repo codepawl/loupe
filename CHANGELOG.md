@@ -4,6 +4,8 @@ Notable changes to `@codepawlhq/loupe` are recorded here.
 
 ## 0.7.0 (unreleased)
 
+- Repeated keyboard checks now start at the document boundary on pages with standard Tab order. Row edits trigger another check when styles can change focus rings.
+- Editor sessions recheck layout after media queries change, popovers open or canvases redraw. They can also reuse layout when callers set `checkFocus: false`.
 - Added warnings for invisible layers that block center clicks and expanded buttons whose controlled panels stay hidden.
 - Editor sessions can reuse measured background colors across focus changes, list edits and vertical scrolling. Keyboard checks resume when editing ends.
 - Focus checks read the final CSS values of short transitions when Chrome delays the first frame.

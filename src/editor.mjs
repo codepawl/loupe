@@ -49,6 +49,16 @@ export function trackEditor(selector) {
     // CSSOM edits do not emit DOM mutations. Compare the live declarations
     // without serializing every stylesheet into one string on every keystroke.
     const declarations = [];
+    const media = new Map();
+    function watchMedia(query) {
+        if (query && !media.has(query)) media.set(query,matchMedia(query));
+    }
+    function watchRules(rules) {
+        for (const rule of rules) {
+            watchMedia(rule.media?.mediaText);
+            if (rule.cssRules?.length) watchRules(rule.cssRules);
+        }
+    }
     function checkSheets() {
         let index = 0;
         let changed = false;
@@ -76,6 +86,19 @@ export function trackEditor(selector) {
         declarations.length = index;
         invalidate();
         const css = declarations.filter(value=>typeof value === "string").join("\n");
+        media.clear();
+        for (const sheet of [...document.styleSheets,...document.adoptedStyleSheets]) {
+            watchMedia(sheet.media.mediaText);
+            try {
+                watchRules(sheet.cssRules);
+            } catch {
+                // Cross-origin stylesheets hide their conditions.
+                for (const query of ["prefers-color-scheme: dark","prefers-reduced-motion: reduce",
+                    "forced-colors: active","prefers-contrast: more","pointer: coarse","hover: hover","print"]) {
+                    watchMedia(query === "print" ? query : "("+query+")");
+                }
+            }
+        }
         placeholderSensitive = /:placeholder-shown|unreadable-sheet/i.test(css);
         valueSensitive = /\[\s*value\b/i.test(css);
         styleSensitive = /\[\s*style\b/i.test(css);
@@ -98,6 +121,9 @@ export function trackEditor(selector) {
         checkSheets();
         const state = [innerWidth,innerHeight,scrollX,scrollY,devicePixelRatio,location.hash,
             document.fonts.status,document.fonts.size,document.documentElement.scrollHeight,document.documentElement.scrollWidth];
+        for (const query of media.values()) state.push(query.matches);
+        // Drawing into an existing canvas emits no mutation record.
+        if (document.querySelector("canvas")) invalidate();
         const next = new Map();
         for (const node of document.querySelectorAll("input,textarea,select")) {
             const value = node.value;
@@ -109,7 +135,9 @@ export function trackEditor(selector) {
         }
         fields = next;
         for (const node of document.querySelectorAll("img")) state.push([node.complete,node.naturalWidth,node.currentSrc]);
-        for (const node of document.querySelectorAll(":hover,:focus-visible,:active")) state.push(identity(node));
+        for (const selector of [":hover",":focus-visible",":active",":modal",":popover-open"]) {
+            if (CSS.supports("selector("+selector+")")) state.push([...document.querySelectorAll(selector)].map(identity));
+        }
         for (const animation of document.getAnimations()) {
             const node = animation.effect?.target;
             if (node) state.push([animation.playState,paint(node),box(node.getBoundingClientRect())]);

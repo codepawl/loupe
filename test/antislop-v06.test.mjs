@@ -443,6 +443,60 @@ test("incremental scans keep independent edits, invalidate global changes and re
     }
 });
 
+test("editor invalidates layout for media changes and drawing without DOM mutations", async () => {
+    const browser = await launchBrowser(loadPlaywright([process.cwd()]));
+    const page = await browser.newPage({colorScheme:"light"});
+    const options = {checkFocus:false};
+    const session = createIncrementalAudit(page,"input",options);
+    const compare = async () => {
+        const report = await session.scan();
+        assert.deepEqual(report.result.viewports,(await auditPage(page,options)).result.viewports);
+        return report;
+    };
+    try {
+        await page.setContent('<style>button{width:90px;height:42px}@media(prefers-color-scheme:dark){button{height:12px}}</style>' +
+            '<input aria-label="Draft"><button>Save</button><div popover="manual"><button></button></div>');
+        await page.locator("input").focus();
+        await compare();
+        await page.locator("input").fill("edited");
+        assert.equal((await compare()).path,"fields");
+        await page.emulateMedia({colorScheme:"dark"});
+        assert.ok((await compare()).warnings.some(item=>item.kind==="tiny-target"));
+        await page.evaluate(()=>document.querySelector("[popover]").showPopover());
+        assert.ok((await compare()).findings.some(item=>item.kind==="unlabeled-control"));
+        await page.evaluate(()=>document.querySelector("[popover]").hidePopover());
+        assert.ok(!(await compare()).findings.some(item=>item.kind==="unlabeled-control"));
+        await page.evaluate(()=>document.body.append(document.createElement("canvas")));
+        assert.ok((await compare()).warnings.some(item=>item.kind==="blank-canvas"));
+        await page.evaluate(()=>document.querySelector("canvas").getContext("2d").fillRect(0,0,300,150));
+        assert.ok(!(await compare()).warnings.some(item=>item.kind==="blank-canvas"));
+    } finally {
+        await session.dispose();
+        await browser.close();
+    }
+});
+
+test("app rows recheck keyboard focus after a class hides the outline", async () => {
+    const browser = await launchBrowser(loadPlaywright([process.cwd()]));
+    const page = await browser.newPage();
+    const session = createIncrementalAudit(page,"article");
+    try {
+        await page.setContent('<style>article{height:50px}button{height:36px;width:90px}.lost{outline:none}</style>' +
+            '<article><button>Save</button></article>'.repeat(20));
+        await session.scan();
+        for (const lost of [true,true,false]) {
+            await page.evaluate(value=>document.querySelector("button").classList.toggle("lost",value),lost);
+            const report = await session.scan();
+            assert.equal(report.mode,"incremental",report.reason);
+            assert.deepEqual(report.result.viewports,(await auditPage(page)).result.viewports);
+            assert.equal(report.warnings.some(item=>item.kind==="focus-visible"),lost);
+        }
+    } finally {
+        await session.dispose();
+        await browser.close();
+    }
+});
+
 test("editor attribution follows replacement rules even when the controls do not move", async () => {
     const browser = await launchBrowser(loadPlaywright([process.cwd()]));
     const page = await browser.newPage();

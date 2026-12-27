@@ -146,6 +146,10 @@ On pages with up to 2,500 body descendants, focus an editor before the first sca
 
 Larger pages use the independent list checks. These track field values even when a script changes them without firing an input event. After editing ends, keyboard checks resume.
 
+Changing a row class can hide a focus ring without moving a button. When styles can change that ring, loupe repeats the native Tab check. It samples up to six controls by default.
+
+Editor sessions recheck layout when a tracked media query changes or a popover opens. Pages with a canvas also need fresh checks because drawing can change pixels without changing the DOM.
+
 On smaller pages, loupe can recheck contrast after a vertical scroll from the background samples it already measured. Newly visible text, thin fragments and changed layers can require fresh screenshots.
 
 [Run the comparison against full audits](bench/rust/README.md#check-incremental-css-edits).

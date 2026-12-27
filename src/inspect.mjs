@@ -103,6 +103,7 @@ const installInspector = new Function(`
             result.scanned = options.scope.bodyNodes.length;
             result.changed = options.scope.changed;
             result.modal = options.scope.modal;
+            result.refreshFocus = options.scope.refreshFocus;
             result.elementDelta = options.scope.elementDelta;
             result.controlDelta = options.scope.controlDelta;
             // A DOM selector alone cannot identify a CSS rule after an edit.

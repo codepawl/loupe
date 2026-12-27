@@ -371,6 +371,18 @@ export function createFocusProbe() {
     const parents = new Set();
     const scrollPositions = [];
     let targets = document.querySelectorAll(candidates);
+    // Chromium remembers the previous Tab position even after blur. Start
+    // repeated samples at the same document boundary, without scrolling.
+    const root = document.documentElement;
+    if (targets.length && !root.hasAttribute("tabindex") && !document.querySelector("dialog:modal, [tabindex]:not([tabindex='0'],[tabindex='-1'])")) {
+        root.tabIndex = -1;
+        try {
+            root.focus({preventScroll:true});
+            root.blur();
+        } finally {
+            root.removeAttribute("tabindex");
+        }
+    }
     for (const node of targets) {
         for (let parent = node.parentElement; parent && parent !== document.body && !parents.has(parent); parent = parent.parentElement) {
             parents.add(parent);
