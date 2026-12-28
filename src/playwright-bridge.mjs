@@ -6,7 +6,7 @@ import { collectSearchRoots } from "./browser.mjs";
 import { cssBlameTargets, enrichFindingsWithCssBlame, prepareCssBlame } from "./css-blame.mjs";
 import { checkFocusVisibility } from "./focus.mjs";
 import { inspectPageState } from "./inspect.mjs";
-import { runDualCapturePixelContrast, scorePixelTargets, reusePixelContrast } from "./pixel-contrast.mjs";
+import { runDualCapturePixelContrast, scorePixelTargets, reusePixelContrast, sampleExposedEdge } from "./pixel-contrast.mjs";
 import { formatAgentSummary, formatSummary } from "./report.mjs";
 
 function filterByIgnoreRules(items, ignoreRuleSet) {
@@ -18,6 +18,29 @@ function filterByIgnoreRules(items, ignoreRuleSet) {
 
 export async function auditPage(page, options = {}) {
     return runAudit(page, options);
+}
+
+// Project choices, never inferred from arbitrary pages. Re-read every
+// selector even on a cached editor scan so CSS-only changes are visible.
+function checkDesignValues(checks) {
+    const warnings = [];
+    for (const {selector,property,px} of checks) {
+        if (typeof selector !== "string" || !Number.isFinite(px) || px < 0 ||
+            !/^(padding-(left|right|top|bottom)|row-gap|column-gap|border-top-left-radius|font-size)$/.test(property)) {
+            throw new TypeError("Invalid design check");
+        }
+        const nodes = document.querySelectorAll(selector);
+        if (!nodes.length) throw new Error("No match for design check "+selector);
+        for (const node of nodes) {
+            const {left,top,width,height} = node.getBoundingClientRect();
+            if (!width || !height || getComputedStyle(node).visibility !== "visible") continue;
+            const value = getComputedStyle(node).getPropertyValue(property);
+            if (value.endsWith("px") && Math.abs(Number(value.slice(0,-2))-px)<0.01) continue;
+            warnings.push({kind:"design-value",element:node.localName,selector,box:{left,top,width,height},
+                message:property+" is "+value+", expected "+px+"px"});
+        }
+    }
+    return warnings;
 }
 
 async function runAudit(page, options, session) {
@@ -78,14 +101,19 @@ async function runAudit(page, options, session) {
     if (local) await inspectRules(page,local,inspection,ignoreRuleSet);
     const findings = filterByIgnoreRules([...inspection.findings], ignoreRuleSet);
     const warnings = filterByIgnoreRules([...inspection.warnings], ignoreRuleSet);
+    if (options.designChecks?.length && !ignoreRuleSet.has("design-value")) {
+        warnings.push(...await page.evaluate(checkDesignValues,options.designChecks));
+    }
 
     if (pixels) {
         const reuse = inspection.reuseSurface
             ? scorePixelTargets(inspection.pixelTargets.targets.map(target=>[target,session.capture.surfaces[target.surface]]),session.capture.surfaces)
             : inspection.samePaint && reusePixelContrast(session?.capture,inspection.pixelTargets);
-        const pixelResult = reuse || await runDualCapturePixelContrast(page, ignoreRuleSet, inspection.samePaint ? undefined : inspection.pixelTargets);
+        const edge = !reuse && inspection.samePaint && await sampleExposedEdge(page,session.capture,inspection.pixelTargets);
+        const pixelResult = reuse || edge || await runDualCapturePixelContrast(page, ignoreRuleSet, inspection.samePaint ? undefined : inspection.pixelTargets);
         if (session?.editor) {
-            session.recapture = Boolean(inspection.pixelTargets?.targets.length && !reuse);
+            session.edge = Boolean(edge);
+            session.recapture = Boolean(inspection.pixelTargets?.targets.length && !reuse && !edge);
             if (session.recapture) session.layout = false;
             session.paint = Boolean(reuse);
             session.capture = pixelResult.checked ? pixelResult : null;
@@ -123,7 +151,10 @@ async function runAudit(page, options, session) {
             const missing = [];
             for (const finding of targets) {
                 const key = attributionKey(finding);
-                if (finding.kind === "contrast-check" && inspection.inheritedContrast?.includes(finding.selector)) continue;
+                if (finding.kind === "contrast-check" && inspection.inheritedContrast?.includes(finding.selector)) {
+                    session.rules.set(key,undefined);
+                    continue;
+                }
                 if (!key || !session.rules.has(key)) missing.push(finding);
                 else if (session.rules.get(key)) finding.cssRule = session.rules.get(key);
             }
@@ -209,7 +240,7 @@ export function createIncrementalAudit(page, rowSelector, options = {}) {
         if (state) {
             const delta = await runAudit(page, state.editor ? options : partial, state);
             if (state.editor && !delta.fallback) {
-                const path = state.layout ? (state.prepared ? "prepared" : "fields") : state.paint ? "pixels" : "refresh";
+                const path = state.edge ? "edge" : state.layout ? (state.prepared ? "prepared" : "fields") : state.paint ? "pixels" : "refresh";
                 return { ...delta, mode:path === "refresh" ? "full" : "incremental", path,
                     preparationMs:state.preparationMs,
                     ...(path === "refresh" ? {reason:state.recapture ? "fresh contrast capture" : "layout changed"} : {}),

@@ -220,15 +220,10 @@ export function runSpacingDetectors(ctx) {
         return { red, green, blue, alpha };
     };
     const hasVisibleBorderEdge = (style) => {
-        const edges = [
-            [style.borderTopWidth, style.borderTopColor],
-            [style.borderRightWidth, style.borderRightColor],
-            [style.borderBottomWidth, style.borderBottomColor],
-            [style.borderLeftWidth, style.borderLeftColor],
-        ];
-        if (edges.some(([width, color]) => (parseFloat(width) || 0) >= 1 && !isClearColor(color))) {
-            return true;
-        }
+        if (parseFloat(style.borderTopWidth) >= 1 && !isClearColor(style.borderTopColor) ||
+            parseFloat(style.borderRightWidth) >= 1 && !isClearColor(style.borderRightColor) ||
+            parseFloat(style.borderBottomWidth) >= 1 && !isClearColor(style.borderBottomColor) ||
+            parseFloat(style.borderLeftWidth) >= 1 && !isClearColor(style.borderLeftColor)) return true;
         const shadow = style.boxShadow || "";
         return shadow !== "none" && /\binset\b/i.test(shadow) && /\b1px\b/i.test(shadow);
     };
@@ -315,11 +310,13 @@ export function runSpacingDetectors(ctx) {
 
     // Check 1: cramped bordered/surface text containers (report innermost first)
     const reportedCrampedContainers = new WeakSet();
-    const crampedCandidates = allElements
+    function markCramped(container) {
+        for (let node=container;node;node=node.parentElement) reportedCrampedContainers.add(node);
+    }
+    const crampedCandidates = ctx.select("section, article, div, aside, form, pre, blockquote, ul, ol")
         .filter((element) => {
-            if (!element.matches("section, article, div, aside, form, pre, blockquote, ul, ol")) {
-                return false;
-            }
+            const rect = getRect(element);
+            if (rect.width < 180 || rect.height < 24 || rect.width >= viewportWidth - 8) return false;
             if (element.closest("td, th, table, header, nav, footer")) {
                 return false;
             }
@@ -331,10 +328,6 @@ export function runSpacingDetectors(ctx) {
             if ((style.overflowY === "auto" || style.overflowY === "scroll") && element.scrollHeight > element.clientHeight + 2) {
                 return false;
             }
-            const rect = getRect(element);
-            if (rect.width < 180 || rect.height < 24 || rect.width >= viewportWidth - 8) {
-                return false;
-            }
             const textLength = (element.innerText || "").trim().length;
             if (textLength < 12) {
                 return false;
@@ -344,11 +337,14 @@ export function runSpacingDetectors(ctx) {
         .reverse();
 
     for (const container of crampedCandidates) {
-        if (Array.from(container.querySelectorAll("*")).some((child) => reportedCrampedContainers.has(child))) {
+        if (reportedCrampedContainers.has(container)) {
             continue;
         }
         const style = getStyle(container);
         const rect = getRect(container);
+        const hasBorder = hasVisibleBorderEdge(style);
+        const radius = parseFloat(style.borderTopLeftRadius) || 0;
+        if (!hasBorder && radius < 6) continue;
         const borderLeft = parseFloat(style.borderLeftWidth) || 0;
         const borderRight = parseFloat(style.borderRightWidth) || 0;
         const borderTop = parseFloat(style.borderTopWidth) || 0;
@@ -362,7 +358,14 @@ export function runSpacingDetectors(ctx) {
             continue;
         }
 
-        // Resolve the controls once per container. Larger gaps cannot change an established minimum.
+        // Blocking controls can only increase the minimum clearance. Skip
+        // their walk when even the unfiltered text clears every threshold.
+        const large = hasBorder && rect.width >= 260 && rect.height >= 120;
+        if (!textItems.some(({rect:r}) =>
+            (r.left >= innerLeft-1 && r.left < innerLeft+(large ? 12 : 6)) ||
+            (r.right <= innerRight+1 && r.right > innerRight-6) ||
+            (r.top >= innerTop-1 && r.top < innerTop+(large ? 10 : 5)) ||
+            (r.bottom <= innerBottom+1 && r.bottom > innerBottom-5))) continue;
         const siblings = [];
         for (const element of container.querySelectorAll("button, a[href], input, select, textarea, svg, img, [role='button']")) {
             if (!isVisible(element)) continue;
@@ -393,7 +396,6 @@ export function runSpacingDetectors(ctx) {
             }
         }
 
-        const hasBorder = hasVisibleBorderEdge(style);
         const borderTopVisible = borderTop >= 1 && !isClearColor(style.borderTopColor);
         const borderRightVisible = borderRight >= 1 && !isClearColor(style.borderRightColor);
         const borderBottomVisible = borderBottom >= 1 && !isClearColor(style.borderBottomColor);
@@ -416,13 +418,11 @@ export function runSpacingDetectors(ctx) {
         const boundedBottom = bottomBounded ? minBottom : Infinity;
         const boundedLeft = leftBounded ? minLeft : Infinity;
         const boundedRight = rightBounded ? minRight : Infinity;
-        const radius = parseFloat(style.borderTopLeftRadius) || 0;
         const minVert = Math.min(boundedTop, boundedBottom);
         const minHoriz = Math.min(boundedLeft, boundedRight);
-        const textLength = (container.innerText || "").trim().length;
 
         if (rect.height >= 24 && (hasBorder || radius >= 6) && (minVert < 5 || minHoriz < 6)) {
-            reportedCrampedContainers.add(container);
+            markCramped(container);
             const parts = [];
             if (Number.isFinite(minVert)) {
                 parts.push(`top/bottom min ${Math.round(minVert)}px`);
@@ -437,13 +437,10 @@ export function runSpacingDetectors(ctx) {
             });
             highlightBoxes.push({ label: "CRAMPED", ...boxOf(rect) });
         } else if (
-            rect.width >= 260 &&
-            rect.height >= 120 &&
-            textLength >= 40 &&
-            hasBorder &&
-            (boundedLeft < 12 || boundedTop < 10)
+            large && (boundedLeft < 12 || boundedTop < 10) &&
+            (container.innerText || "").trim().length >= 40
         ) {
-            reportedCrampedContainers.add(container);
+            markCramped(container);
             const tightParts = [];
             if (Number.isFinite(boundedLeft)) {
                 tightParts.push(`left ${Math.round(boundedLeft)}px`);
@@ -464,6 +461,8 @@ export function runSpacingDetectors(ctx) {
         if (!isVisible(control)) {
             continue;
         }
+        const rect = getRect(control);
+        if (rect.height < 18 || rect.height > 64 || rect.width < 24) continue;
         const style = getStyle(control);
         if (style.display === "inline") {
             continue;
@@ -481,10 +480,6 @@ export function runSpacingDetectors(ctx) {
         }
         const text = (control.innerText || control.textContent || "").trim();
         if (text.length < 2) {
-            continue;
-        }
-        const rect = getRect(control);
-        if (rect.height < 18 || rect.height > 64 || rect.width < 24) {
             continue;
         }
         const borderLeft = parseFloat(style.borderLeftWidth) || 0;

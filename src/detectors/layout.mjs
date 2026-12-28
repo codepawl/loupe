@@ -459,26 +459,28 @@ export function runLayoutDetectors(ctx, probeHitTest) {
             if (labeled) continue;
             const isInlineTextLink =
                 item.element.matches("a[href]") &&
-                readNormalizedLabel(item.element).length >= 2 &&
                 item.box.width >= 20 &&
                 item.box.height >= 14 &&
+                readNormalizedLabel(item.element).length >= 2 &&
                 isClearColor(getStyle(item.element).backgroundColor) &&
                 parseFloat(getStyle(item.element).borderTopWidth) === 0;
+            if (isInlineTextLink) continue;
             // A wide text label on a native, auto-height button can be
             // shorter than 24px. Only exempt it if its 24px hit area is clear.
             const nativeLabel = item.element.matches("button") && item.box.width >= 24 &&
                 item.box.height >= 20 && item.element.textContent.trim().length >= 2 &&
                 getStyle(item.element).appearance === "auto" &&
                 item.element.computedStyleMap?.().get("height")?.value === "auto";
+            const x = (item.box.left + item.box.right) / 2;
+            const y = (item.box.top + item.box.bottom) / 2;
             const isolated = (nativeLabel || item.element.matches("a[href]")) && !interactiveBoxes.some(other => {
                 if (other === item || item.floatingLayer !== other.floatingLayer) return false;
-                const x = (item.box.left + item.box.right) / 2;
-                const y = (item.box.top + item.box.bottom) / 2;
-                const dx = Math.max(0, Math.abs(x - (other.box.left + other.box.right) / 2) - Math.max(12, other.box.width / 2));
                 const dy = Math.max(0, Math.abs(y - (other.box.top + other.box.bottom) / 2) - Math.max(12, other.box.height / 2));
+                if (dy >= 11.5) return false;
+                const dx = Math.max(0, Math.abs(x - (other.box.left + other.box.right) / 2) - Math.max(12, other.box.width / 2));
                 return Math.hypot(dx, dy) < 11.5;
             });
-            if (!isInlineTextLink && !isolated) {
+            if (!isolated) {
                 warnings.push({
                     kind: "tiny-target",
                     element: describeElement(item.element),
@@ -531,10 +533,21 @@ export function runLayoutDetectors(ctx, probeHitTest) {
     const reportedIconSizeControls = new WeakSet();
     const reportedTextSizeGroups = new Set();
     const barSelector = 'header, nav, [role="toolbar"], [role="menubar"]';
+    // Outside explicit toolbars only direct siblings can form a button
+    // group. Index the sparse candidates once on link-heavy result pages.
+    const actionParents = ctx.evalOptions.scope ? null : new Map();
+    if (actionParents) {
+        for (const control of document.querySelectorAll('button,[role="button"],a.btn,input[type="submit"],input[type="button"]')) {
+            const parent = control.parentElement;
+            actionParents.set(parent,(actionParents.get(parent) ?? 0)+1);
+        }
+    }
+    const lacksPeers = node => actionParents && (actionParents.get(node) ?? 0) < 2;
     const rowContainers = containers.filter((element) => {
         if (element.matches(barSelector)) {
             return true;
         }
+        if (lacksPeers(element)) return false;
         const style = getStyle(element);
         return (style.display === "flex" || style.display === "inline-flex") && style.flexDirection.startsWith("row") && !element.closest(barSelector);
     });
@@ -652,13 +665,11 @@ export function runLayoutDetectors(ctx, probeHitTest) {
 
     // orphan-wrap: flex-wrap row with 3..12 pill/button/link items where last row has 1 orphan item
     for (const container of groups) {
+        if (container.childElementCount < 3) continue;
         const containerStyle = getStyle(container);
-        const isFlex = containerStyle.display === "flex" || containerStyle.display === "inline-flex";
-        const isRow = containerStyle.flexDirection.startsWith("row");
-        const isWrap = containerStyle.flexWrap === "wrap" || containerStyle.flexWrap === "wrap-reverse";
-        if (!isFlex || !isRow || !isWrap) {
-            continue;
-        }
+        if (containerStyle.flexWrap === "nowrap" ||
+            !["flex","inline-flex"].includes(containerStyle.display) ||
+            !containerStyle.flexDirection.startsWith("row")) continue;
         const containerBox = getRect(container);
         if (containerBox.width < 240) {
             continue;
@@ -811,10 +822,8 @@ export function runLayoutDetectors(ctx, probeHitTest) {
     }
 
     const headerSelector = 'header, [role="banner"], [role="toolbar"]';
-    const headerBackControl = allElements.find((element) => {
-        if (!element.matches('button, a, [role="button"]') || !element.closest(headerSelector)) {
-            return false;
-        }
+    const headerBackControl = ctx.select('button, a, [role="button"]').find((element) => {
+        if (!element.closest(headerSelector)) return false;
         return /^(go\s+)?back\b/i.test(readNormalizedLabel(element));
     });
     if (headerBackControl) {
@@ -834,6 +843,7 @@ export function runLayoutDetectors(ctx, probeHitTest) {
     }
 
     for (const container of groups) {
+        if (lacksPeers(container)) continue;
         const siblingButtons = [...container.children].filter(
             (child) => child.matches("button") && isVisible(child) && !child.disabled
         );
@@ -892,6 +902,7 @@ export function runLayoutDetectors(ctx, probeHitTest) {
             if (second.rect.top >= first.rect.bottom - 4) {
                 break;
             }
+            if (second.rect.left >= first.rect.right - 4 || first.rect.left >= second.rect.right - 4) continue;
             if (first.element.contains(second.element) || second.element.contains(first.element)) {
                 continue;
             }
@@ -1550,10 +1561,8 @@ export function runLayoutDetectors(ctx, probeHitTest) {
         }
         return Boolean(sibling.querySelector(contentDescendantSelector));
     };
-    for (const element of allElements) {
-        if (element.matches("html, body")) {
-            continue;
-        }
+    for (const element of ctx.select('aside, nav, section, :is(main, [role="main"], dialog[open], [role="dialog"], [aria-modal="true"]) > *')) {
+        if (element.matches("html, body")) continue;
         const isSemanticPane = element.matches("aside, nav, section");
         const parent = element.parentElement;
         if (!parent || parent === document.body) {
@@ -1948,6 +1957,7 @@ export function runLayoutDetectors(ctx, probeHitTest) {
         if (destructiveWarnings >= 3) {
             break;
         }
+        if (lacksPeers(container)) continue;
         if (!isVisible(container)) {
             continue;
         }

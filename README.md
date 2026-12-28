@@ -143,11 +143,12 @@ On pages with up to 2,500 body descendants, focus an editor before the first sca
 | `fields` | Remeasured form text and checked local rules using the previous layout. |
 | `prepared` | Validated a layout prepared between edits and checked the current project rules. |
 | `pixels` | Ran DOM detectors again and reused measured background colors or unchanged contrast results. |
+| `edge` | Checked a narrow strip at the top of the viewport against previously measured blank rows below the text. |
 | `refresh` | Needed a fresh layout or new contrast screenshots. Check `reason` for the cause. |
 
 In the development version, editor sessions can prepare layout checks between edits on pages with 150 to 2,500 body descendants. Preparation starts after a short pause if the browser has idle time. A new mutation cancels unfinished work. Calling `scan()` immediately still works.
 
-`report.preparationMs` measures background work since the previous scan, including discarded work. Add it to the elapsed time of `scan()` to estimate total processing time. Pass `prepareOnIdle: false` to `createIncrementalAudit` to run checks only on demand.
+`report.preparationMs` measures background work since the previous scan, including mutation tracking during preparation and discarded work. Add it to the elapsed time of `scan()` to estimate total processing time. Pass `prepareOnIdle: false` to `createIncrementalAudit` to run checks only on demand.
 
 Larger pages use the independent list checks. These track field values even when a script changes them without firing an input event. After editing ends, keyboard checks resume.
 
@@ -156,6 +157,23 @@ Changing a row class can hide a focus ring without moving a button. When styles 
 Editor sessions recheck layout when a tracked media query changes or a popover opens. Pages with a canvas also need fresh checks because drawing can change pixels without changing the DOM.
 
 On smaller pages, loupe can recheck contrast after a vertical scroll from the background samples it already measured. Newly visible text, thin fragments and changed layers can require fresh screenshots.
+
+### Checking dashboard designs in Playwright
+
+The development version warns when two or more labels in the last row cross a rounded card's bottom border (`card-label-overflow`). One floating badge does not trigger this check.
+
+To check a project's CSS values, pass `designChecks` to `auditPage` or `createIncrementalAudit`.
+
+```js
+await auditPage(page, {
+    designChecks: [
+        { selector: ".sidebar a", property: "column-gap", px: 10 },
+        { selector: ".balance", property: "font-size", px: 42 }
+    ]
+})
+```
+
+Each visible mismatch produces a `design-value` warning. A selector with no matches throws an error. Use physical padding sides, row or column gap, top-left border radius or font size. loupe compares computed CSS values in pixels. A percentage or a keyword such as `normal` counts as a mismatch. Omit these checks to leave those design decisions to the project.
 
 [Run the comparison against full audits](bench/rust/README.md#check-incremental-css-edits).
 

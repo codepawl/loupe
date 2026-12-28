@@ -390,7 +390,7 @@ export function createInspectContext(evalOptions) {
     };
 
     const isClearColor = (color) =>
-        !color || color === "transparent" || /(,\s*0\)|\/\s*0\))$/.test(color);
+        !color || color === "transparent" || /^(?:rgba|hsla)\(.*?,\s*0\)$|\/\s*0\)$/.test(color);
 
     const colors = new Map();
     const parseRgba = (colorString) => {
@@ -437,6 +437,9 @@ export function createInspectContext(evalOptions) {
         return rect.width >= viewportWidth * 0.9 && rect.height >= viewportHeight * 0.9;
     };
 
+    const layerSelector = 'dialog[open], [role="dialog"], [role="alertdialog"], [aria-modal="true"], [role="menu"], [role="listbox"], [popover]:popover-open';
+    const layers = evalOptions.scope ? null : new Set(document.querySelectorAll(layerSelector));
+    const inLayer = node => layers ? layers.has(node) : node.matches(layerSelector);
     const getFloatingLayer = (element) => {
         if (!element || element === document.body || element === document.documentElement) {
             return null;
@@ -445,7 +448,7 @@ export function createInspectContext(evalOptions) {
             return floatingLayerCache.get(element);
         }
         let layer = null;
-        if (element.matches('dialog[open], [role="dialog"], [role="alertdialog"], [aria-modal="true"], [role="menu"], [role="listbox"], [popover]:popover-open')) {
+        if (inLayer(element)) {
             layer = element;
         } else {
             const style = getStyle(element);
@@ -592,20 +595,28 @@ export function createInspectContext(evalOptions) {
     const bodyNodes = evalOptions.scope?.bodyNodes ?? document.querySelectorAll("body *");
     const visibleElements = [];
     const backdrops = [];
+    // A full document query is in preorder. Propagate excluded subtrees
+    // instead of walking back to the root for every item in a results list.
+    const excluded = new WeakSet();
+    const excludedTags = new Set(["svg","canvas","script","style","noscript"]);
     for (let i = 0; i < bodyNodes.length; i++) {
         const element = bodyNodes[i];
-        if (element.closest("svg, canvas, script, style, noscript")) continue;
+        if (evalOptions.scope ? element.closest("svg, canvas, script, style, noscript") :
+            excludedTags.has(element.localName) || excluded.has(element.parentElement)) {
+            excluded.add(element);
+            continue;
+        }
         // Decorative layers may be aria-hidden. Keep them for backdrop checks.
         const position = getStyle(element).position;
         if (position === "absolute" || position === "fixed") backdrops.push(element);
         if (isVisible(element) && !isVisuallyHidden(element)) visibleElements.push(element);
     }
-    const activeModals = visibleElements.filter(
-        (element) =>
-            element.matches('dialog[open], [role="dialog"], [role="alertdialog"], [aria-modal="true"]') &&
+    const modalSelector = 'dialog[open], [role="dialog"], [role="alertdialog"], [aria-modal="true"]';
+    const activeModals = (evalOptions.scope || document.querySelector(modalSelector)) ? visibleElements.filter(
+        (element) => element.matches(modalSelector) &&
             !element.matches('[aria-modal="false"]:not(:modal)') &&
             !element.closest('[aria-hidden="true"]')
-    );
+    ) : [];
     const activeModal = activeModals.at(-1) ?? evalOptions.overlay ?? null;
     const allElements = activeModal
         ? visibleElements.filter((element) => element === activeModal || activeModal.contains(element))
@@ -628,17 +639,14 @@ export function createInspectContext(evalOptions) {
         const position = getStyle(element).position;
         const free = position === "fixed" || position === "absolute";
         if (position === "fixed" || position === "sticky") anchored.push(element);
-        if (free || element.matches('dialog[open], [role="dialog"], [role="alertdialog"], [aria-modal="true"], [role="menu"], [role="listbox"], [popover]:popover-open')) {
+        if (free || inLayer(element)) {
             floating.push(element);
         }
     }
     const containers = allElements.filter(element => element.childElementCount > 0);
     const groups = containers.filter(element => element.childElementCount >= 2);
-    const interactive = allElements.filter(
-        (element) =>
-            element.matches('button, [role="button"], [role="tab"], input:not([type="hidden"]), select, textarea, a[href]') &&
-            !isFullscreenBackdrop(element)
-    );
+    const interactive = select('button, [role="button"], [role="tab"], input:not([type="hidden"]), select, textarea, a[href]')
+        .filter(element=>!isFullscreenBackdrop(element));
 
     const findings = [];
     const warnings = [];

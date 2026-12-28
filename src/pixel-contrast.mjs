@@ -249,8 +249,7 @@ export function collectPixelTargets(maxTargets, getStyle = node => window.getCom
         return parts.join(" > ");
     };
 
-    const hasVisualBackdrop = (element, centerX, centerY) => {
-        const hitStack = document.elementsFromPoint(centerX, centerY);
+    const hasVisualBackdrop = (element, hitStack) => {
         let passedElement = false;
         for (const node of hitStack) {
             if (node === element || element.contains(node)) {
@@ -362,11 +361,12 @@ export function collectPixelTargets(maxTargets, getStyle = node => window.getCom
         const selfHasGradient = selfBgImage !== "none" && (selfBgImage.includes("url(") || selfBgImage.includes("gradient("));
         const centerX = Math.max(0, Math.min(viewportWidth - 1, (textRect.left + textRect.right) / 2));
         const centerY = Math.max(0, Math.min(viewportHeight - 1, (textRect.top + textRect.bottom) / 2));
-        const topNode = document.elementFromPoint(centerX, centerY);
+        const stack = selfHasGradient ? null : document.elementsFromPoint(centerX,centerY);
+        const topNode = stack ? stack[0] : document.elementFromPoint(centerX,centerY);
         if (!topNode || (topNode !== element && !element.contains(topNode) && !topNode.contains(element))) {
             continue;
         }
-        if (!selfHasGradient && !hasVisualBackdrop(element, centerX, centerY)) {
+        if (stack && !hasVisualBackdrop(element, stack)) {
             continue;
         }
 
@@ -492,7 +492,18 @@ export async function runDualCapturePixelContrast(page, ignoreRuleSet = new Set(
         }
 
         // Only retain measured glyph colors. Sparse fallback samples depend on the new crop.
-        if (rows && rows.length) bands.push({top:y0+collected.offsetY,rows});
+        if (rows && rows.length) {
+            const edge = [];
+            // Only keep background values for the last few blank rows
+            // below a measured glyph. A partially visible seed is unsafe.
+            if (y0 > 0 && y1 < beforePng.height-1 && scaleX === 1 && bgSamples.length >= MIN_GLYPH_PIXELS) {
+                for (let y=y1; y>=y0 && y>y1-8 && !rows[y-y0].length; y--) {
+                    const start = 4*(y*beforePng.width+x0);
+                    edge.unshift(afterPng.rgba.slice(start,start+4*(x1-x0+1)));
+                }
+            }
+            bands.push({top:y0+collected.offsetY,rows,edge});
+        }
         if (bgSamples.length < MIN_GLYPH_PIXELS) {
             // Near-invisible text (e.g. 1.0:1 fg matching bg) yields near-zero A/B delta.
             // Sample the interior of Buffer B directly when the element is visually on top.
@@ -530,11 +541,74 @@ export function reusePixelContrast(capture,collected) {
     const backgrounds = [];
     for (const [index,target] of collected.targets.entries()) {
         const {top,rows} = capture.bands[index];
+        if (target.rect.bottom-target.rect.top < 8) return null;
         const start = Math.floor(target.rect.top) + collected.offsetY - top;
         const end = Math.min(collected.viewportHeight-1,Math.ceil(target.rect.bottom)) + collected.offsetY - top;
         if (start < 0 || end >= rows.length) return null;
         const samples = rows.slice(start,end+1).flat();
         if (samples.length < MIN_GLYPH_PIXELS) return null;
+        backgrounds.push([target,pickQuantizedBackground(samples)]);
+    }
+    return {...scorePixelTargets(backgrounds,capture.surfaces),bands:capture.bands,offsetY:collected.offsetY};
+}
+
+// No glyph remains in the crop. The full probe uses its sparse background
+// grid here. Re-read the current pixels because a gradient can dither again
+// after scrolling. Reject any new ink or changed layer before scoring.
+export async function sampleExposedEdge(page,capture,collected) {
+    if (!capture?.bands || !Number.isInteger(collected.offsetY) ||
+        capture.bands.length !== collected.targets.length || !collected.targets.length) return null;
+    const strips = [];
+    let height = 0;
+    for (const [index,target] of collected.targets.entries()) {
+        const {top,rows,edge} = capture.bands[index];
+        const end = Math.ceil(target.rect.bottom);
+        if (target.rect.top !== 0 || !edge || end >= edge.length ||
+            end+collected.offsetY !== top+rows.length-1) return null;
+        strips.push(edge.slice(-end-1));
+        height = Math.max(height,end+1);
+    }
+    let png;
+    let probe;
+    try {
+        const selectors = collected.targets.map(target=>target.selector);
+        // Match the full probe's background pass, including the repaint
+        // triggered by hiding text on a composited gradient.
+        probe = await page.evaluateHandle(list=>{
+            if (!list.every(selector=>document.querySelectorAll(selector).length===1)) return null;
+            const style = document.createElement("style");
+            style.setAttribute("data-loupe-pixel-probe","1");
+            style.textContent = list.join(",")+"{color:transparent!important;-webkit-text-fill-color:transparent!important;text-shadow:none!important;text-decoration-color:transparent!important;}";
+            document.head.appendChild(style);
+            return style;
+        },selectors);
+        if (!probe.asElement()) return null;
+        png = decodePngBuffer(await page.screenshot({type:"png",animations:"disabled",
+            clip:{x:0,y:0,width:collected.viewportWidth,height}}));
+    } catch {
+        return null;
+    } finally {
+        if (probe) {
+            await probe.evaluate(style=>style?.remove()).catch(()=>{});
+            await probe.dispose().catch(()=>{});
+        }
+    }
+    if (png.width !== collected.viewportWidth || png.height !== height) return null;
+    const backgrounds = [];
+    for (const [index,target] of collected.targets.entries()) {
+        const left = Math.floor(target.rect.left);
+        const samples = [];
+        for (const [y,line] of strips[index].entries()) {
+            const start = (y*png.width+left)*4;
+            const step = 4*Math.max(1,Math.floor(line.length/32));
+            for (let x=0;x<line.length;x+=4) {
+                for (let channel=0;channel<3;channel++) {
+                    const value = png.rgba[start+x+channel];
+                    if (Math.abs(value-line[x+channel])>2) return null;
+                }
+                if (x%step===0) samples.push(png.rgba.subarray(start+x,start+x+3));
+            }
+        }
         backgrounds.push([target,pickQuantizedBackground(samples)]);
     }
     return {...scorePixelTargets(backgrounds,capture.surfaces),bands:capture.bands,offsetY:collected.offsetY};

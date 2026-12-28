@@ -59,14 +59,12 @@ export function runVisualDetectors(ctx) {
     // contrast-check: WCAG 2.0 text contrast against composited background color
     // plus apca-contrast (0.0.98G-4g) strictly on WCAG 2.0 blind spots (dark-mode reverse polarity & thin fonts)
     for (const element of allElements) {
+        const directText = ctx.directText(element);
+        if (directText.length < 3) continue;
         if (element.matches("input, textarea, select, option, script, style, svg")) {
             continue;
         }
         if (element.disabled || element.closest('[disabled], [aria-disabled="true"]')) {
-            continue;
-        }
-        const directText = ctx.directText(element);
-        if (directText.length < 3) {
             continue;
         }
         const tightRect = getTightTextRect(element);
@@ -194,13 +192,7 @@ export function runVisualDetectors(ctx) {
 
     // badge-pill-sprawl: >= 5 compact non-interactive pill/chip elements inside one container
     const pillsByParent = new Map();
-    for (const element of allElements) {
-        if (!element.matches("span, small, div")) {
-            continue;
-        }
-        if (element.querySelector("button, a, input, select, textarea, [role='button']")) {
-            continue;
-        }
+    for (const element of ctx.select("span, small, div")) {
         const rect = getRect(element);
         if (rect.height < 14 || rect.height > 32 || rect.width < 16 || rect.width > 160) {
             continue;
@@ -208,6 +200,7 @@ export function runVisualDetectors(ctx) {
         const style = getStyle(element);
         const radius = parseFloat(style.borderTopLeftRadius) || 0;
         if (radius < 8) continue;
+        if (element.childElementCount && element.querySelector("button, a, input, select, textarea, [role='button']")) continue;
         const hasDistinctSurface = !isClearColor(style.backgroundColor) || (parseFloat(style.borderTopWidth) >= 1 && !isClearColor(style.borderTopColor));
         if (!hasDistinctSurface) {
             continue;
@@ -534,6 +527,8 @@ export function runVisualDetectors(ctx) {
 
     // nested-card-depth: card-in-card-in-card soup (>= 3 visual card borders/shadows/surfaces)
     const isVisualCard = (element) => {
+        const rect = getRect(element);
+        if (rect.width < 160 || rect.height < 40 || rect.height >= viewportHeight * 0.9) return false;
         if (!element.matches("section, article, div, aside, li")) {
             return false;
         }
@@ -541,10 +536,6 @@ export function runVisualDetectors(ctx) {
             return false;
         }
         if (getFloatingLayer(element) !== null) {
-            return false;
-        }
-        const rect = getRect(element);
-        if (rect.width < 160 || rect.height < 40 || rect.height >= viewportHeight * 0.9) {
             return false;
         }
         const style = getStyle(element);
@@ -590,6 +581,31 @@ export function runVisualDetectors(ctx) {
         if (!isVisualCard(element)) {
             continue;
         }
+        // A row of captions crossing a card's bottom border. Require two
+        // separate labels so a floating badge cannot trigger this warning.
+        const bottom = getRect(element).bottom;
+        if (getStyle(element).overflowY === "visible" && parseFloat(getStyle(element).borderBottomWidth) >= 1 &&
+            element.scrollHeight > element.clientHeight + 2 && !isRuleIgnoredOnElement(element,"card-label-overflow")) {
+            const row = element.lastElementChild;
+            if (row && row.childElementCount >= 2 && row.childElementCount <= 8 &&
+                /^(static|relative)$/.test(getStyle(row).position) && getStyle(row).overflowY === "visible") {
+                const labels = [];
+                for (const cell of row.children) {
+                    const label = cell.lastElementChild ?? cell;
+                    if (!isVisible(label) || label.childElementCount ||
+                        ![cell,label].every(node=>/^(static|relative)$/.test(getStyle(node).position) &&
+                            getStyle(node).overflowY === "visible" && getStyle(node).transform === "none")) continue;
+                    const text = getTightTextRect(label);
+                    if (text && text.top < bottom && text.bottom > bottom+2) labels.push(text);
+                }
+                if (labels.some(a=>labels.some(b=>a.right < b.left && Math.abs(a.bottom-b.bottom)<3))) {
+                    const excess = Math.round(Math.max(...labels.map(text=>text.bottom))-bottom);
+                    warnings.push({kind:"card-label-overflow",element:describeElement(element),
+                        selector:buildCssSelector(element),box:boxOf(getRect(element)),
+                        message:labels.length+" labels cross the bottom border by up to "+excess+"px"});
+                }
+            }
+        }
         const depth = getCardDepth(element);
         if (depth === 3) {
             const key = describeElement(element);
@@ -621,10 +637,7 @@ export function runVisualDetectors(ctx) {
         }
     }
     let microTextCount = 0;
-    for (const element of allElements) {
-        if (!element.matches("p, li, td, button, input, label")) {
-            continue;
-        }
+    for (const element of ctx.select("p, li, td, button, input, label")) {
         const directText = ctx.directText(element);
         if (directText.length < 6) {
             continue;

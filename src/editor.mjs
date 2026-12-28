@@ -78,7 +78,9 @@ export function trackEditor(selector) {
         function begin() {
             idle = requestIdleCallback(advance,{timeout:50});
         }
-        timeout = setTimeout(begin,145);
+        // Large result lists often render a pending state before replacing
+        // the rows. Coalesce those updates. A scan never waits for the timer.
+        timeout = setTimeout(begin,document.body.getElementsByTagName("*").length > 600 ? 380 : 145);
     }
     const record = changes => {
         for (const change of changes) {
@@ -94,8 +96,10 @@ export function trackEditor(selector) {
         }
     };
     const observer = new MutationObserver(changes=>{
+        const start = performance.now();
         record(changes);
         if (dirty.size || attributes.size) schedule();
+        if (prepare) preparationMs += performance.now()-start;
     });
     observer.observe(document,{attributes:true,attributeOldValue:true,characterData:true,childList:true,subtree:true});
     const box = rect => [rect.x,rect.y,rect.width,rect.height];
@@ -254,7 +258,6 @@ export function trackEditor(selector) {
         const absolute = targets.map(({rect,...target})=>({...target,left:rect.left,right:rect.right}));
         const layers = [absolute,collected.viewportWidth,collected.viewportHeight,devicePixelRatio,
             scrollX,document.fonts.status,document.fonts.size];
-        if (targets.some(({rect})=>rect.bottom-rect.top < 8)) layers.push(offset);
         const bottom = Math.max(...targets.map(target=>target.rect.bottom)) + 64;
         // An unchanged layout has the same candidates. Recheck their paint,
         // including generated content, instead of walking every offscreen row.

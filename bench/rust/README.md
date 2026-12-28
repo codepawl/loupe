@@ -93,10 +93,12 @@ Rows marked `prepared` used DOM checks completed between edits. Include every `r
 | Field | Milliseconds measured |
 | --- | --- |
 | `scan` | Elapsed time of the public call, including any fallback. |
-| `preparationMs` | Browser work during the preceding pause, including interrupted passes. |
+| `preparationMs` | Browser work during the preceding pause, including mutation callbacks with preparation enabled and interrupted passes. |
 | `scanPlusPreparation` | Sum of the two timings. Excludes time spent waiting for the page to settle. |
 
 Set `LOUPE_BENCH_IDLE=0` to disable preparation. Use the same app, actions and round count for each comparison. The runner waits 1,150 ms on HN Search and 400 ms elsewhere before calling `scan()`. An immediate call can take longer.
+
+Count `edge` separately from `pixels`. It takes a fresh screenshot of the exposed strip after scrolling. Include this capture and every fallback in the total. Report the initial scan separately. Compare warnings as well as findings because small changes in gradient colors can change contrast ratios.
 
 ## Rebuild the bundled module
 

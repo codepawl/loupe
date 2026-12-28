@@ -1,6 +1,12 @@
 import type { ProbeFinding, ProbeResult } from "./index.js";
 
 export interface AuditPageOptions {
+    designChecks?: Array<{
+        selector: string;
+        property: "padding-left" | "padding-top" | "padding-right" | "padding-bottom" |
+            "row-gap" | "column-gap" | "border-top-left-radius" | "font-size";
+        px: number;
+    }>;
     projectDir?: string;
     noReceipt?: boolean;
     ignoreRules?: string[];
@@ -34,7 +40,7 @@ export declare function auditPage(page: unknown, options?: AuditPageOptions): Pr
 export interface IncrementalAuditReport extends AuditPageReport {
     mode: "full" | "incremental";
     reason?: string;
-    path?: "fields" | "pixels" | "refresh" | "prepared";
+    path?: "fields" | "pixels" | "refresh" | "prepared" | "edge";
     preparationMs?: number;
     scanned: number;
     changed: number;

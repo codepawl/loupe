@@ -2,6 +2,13 @@
 
 Notable changes to `@codepawlhq/loupe` are recorded here.
 
+## Unreleased
+
+- Warn when multiple labels cross the bottom edge of a rounded card. Fix opaque RGB colors with a zero blue channel being treated as transparent.
+- Add optional `designChecks` to Playwright audits for project-specific spacing, corner radius and font size.
+- Reduce repeated layout work on pages with many links. Editor sessions can verify a thin strip of background after scrolling and report this as `edge`.
+- Include background preparation and mutation tracking in editor benchmark totals.
+
 ## 0.7.0 (2026-12-28)
 
 ### Interaction and layout checks

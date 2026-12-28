@@ -17,6 +17,31 @@ async function withHtml(html, callback) {
     }
 }
 
+test("dashboard labels crossing a border and opt-in design values survive a CSS edit", async () => {
+    const browser = await launchBrowser(loadPlaywright([process.cwd()]));
+    try {
+        const page = await browser.newPage();
+        await page.setContent(`<!doctype html><style>
+            article{width:320px;height:80px;border:1px solid;border-radius:12px}
+            footer{display:flex;gap:26px;padding-top:70px;font:16px/20px Arial}
+            </style><input aria-label="Filter"><article><footer><span>Income</span><span>Saved</span></footer></article>`);
+        await page.focus("input");
+        const options = {designChecks:[{selector:"footer",property:"column-gap",px:12}]};
+        const session = createIncrementalAudit(page,"input",options);
+        const relevant = report=>report.warnings.map(item=>item.kind).filter(kind=>["card-label-overflow","design-value"].includes(kind));
+        assert.deepEqual(relevant(await auditPage(page)),["card-label-overflow"]);
+        assert.deepEqual(relevant(await session.scan()),["card-label-overflow","design-value"]);
+        await page.addStyleTag({content:"footer{gap:12px;padding-top:40px}"});
+        assert.deepEqual(relevant(await session.scan()),[]);
+        await session.dispose();
+        await page.addStyleTag({content:"footer{padding-top:70px}span+span{display:none}"});
+        assert.deepEqual(relevant(await auditPage(page)),[]);
+        await assert.rejects(auditPage(page,{designChecks:[{selector:".missing",property:"font-size",px:12}]}),/No match/);
+    } finally {
+        await browser.close();
+    }
+});
+
 test("status-badge-noise flags routine row pill spam, respects exception-only lists, and honors data-loupe-ignore", async () => {
     const brokenHtml = `<!doctype html>
     <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -868,6 +893,47 @@ test("hidden icon text cannot name a button, but sibling text, aria labels and i
         const issues = result.viewports[0].base.findings.filter(item => item.kind === "unlabeled-control");
         assert.deepEqual(issues.map(item => item.selector), ["#menu"]);
     });
+});
+
+test("a verified blank edge uses one fresh strip and rejects changed backgrounds", async () => {
+    const browser = await launchBrowser(loadPlaywright([process.cwd()]));
+    const page = await browser.newPage();
+    const session = createIncrementalAudit(page,"input");
+    try {
+        await page.setContent(`<style>body{margin:0;height:2000px}
+            nav{height:72px;background:linear-gradient(#eee,#eee)}
+            a{font:24px/60px Arial;color:white;text-decoration:none}
+            input{margin-top:100px}</style>
+            <nav><a href="/">Home</a></nav><input aria-label="Filter">`);
+        await page.locator("input").focus();
+        await session.scan();
+        await page.evaluate(()=>{
+            const range = document.createRange();
+            range.selectNodeContents(document.querySelector("a"));
+            scrollTo(0,Math.ceil(range.getBoundingClientRect().bottom)-1);
+        });
+        const captures = [];
+        const original = page.screenshot.bind(page);
+        page.screenshot = options=>{
+            captures.push(options.clip);
+            return original(options);
+        };
+        const edge = await session.scan();
+        assert.equal(edge.path,"edge");
+        assert.equal(captures.length,1);
+        assert.ok(captures[0].height <= 4);
+        assert.deepEqual(edge.result.viewports,(await auditPage(page)).result.viewports);
+        assert.ok(edge.findings.some(item=>item.kind==="pixel-contrast"));
+        await page.locator("nav").evaluate(nav=>nav.style.background="linear-gradient(black,black)");
+        const updated = await session.scan();
+        assert.equal(updated.mode,"full");
+        assert.deepEqual(updated.result.viewports,(await auditPage(page)).result.viewports);
+        assert.ok(!updated.findings.some(item=>item.kind==="pixel-contrast"));
+        assert.equal(await page.locator("[data-loupe-pixel-id]").count(),0);
+    } finally {
+        await session.dispose();
+        await browser.close();
+    }
 });
 
 test("vertical scroll rescores measured glyph rows and recaptures newly exposed text", async () => {
