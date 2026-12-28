@@ -4,6 +4,8 @@ Notable changes to `@codepawlhq/loupe` are recorded here.
 
 ## Unreleased
 
+- Skip contrast warnings for text fully clipped by a collapsed CSS inset or a hidden overflow boundary. Partly visible labels still get checked.
+
 - Add `--infer-design` and the `inferDesign` option for CLI, MCP and Playwright. Inspect repeated components for inconsistent spacing, typography and corner radii without supplying target values.
 
 - Warn when multiple labels cross the bottom edge of a rounded card. Fix opaque RGB colors with a zero blue channel being treated as transparent.

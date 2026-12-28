@@ -17,6 +17,37 @@ async function withHtml(html, callback) {
     }
 }
 
+test("contrast ignores fully clipped captions and checks them again when partly visible", async () => {
+    const browser = await launchBrowser(loadPlaywright([process.cwd()]));
+    try {
+        const page = await browser.newPage();
+        await page.setContent(`<!doctype html><style>
+            body{padding:100px;color:rgb(145,145,145);background:white;font:16px/24px Arial}
+            .window{position:relative;overflow:hidden;height:24px}
+            .window span{position:absolute;transform:translateY(-110%)}
+            .fold{clip-path:inset(50% 0)}
+            </style><input aria-label="Filter">
+            <div class="window"><span>Previous</span></div>
+            <div class="fold"><span>Income</span></div>
+            <div style="clip-path:inset(0 50%)"><span>Expenses</span></div>
+            <div style="overflow:visible;height:10px"><span>Current</span></div>`);
+        await page.focus("input");
+        const session = createIncrementalAudit(page,"input");
+        const labels = report=>report.warnings.filter(item=>item.kind==="contrast-check").map(item=>item.element);
+        const initial = labels(await session.scan());
+        assert.equal(initial.length,1);
+        assert.match(initial[0],/Current/);
+        await page.addStyleTag({content:".window span{transform:translateY(-40%)}.fold{clip-path:inset(20% 0)}"});
+        const restored = labels(await session.scan());
+        assert.deepEqual(restored,labels(await auditPage(page)));
+        assert.equal(restored.length,3);
+        assert.match(restored.join(" "),/Previous.*Income.*Current/);
+        await session.dispose();
+    } finally {
+        await browser.close();
+    }
+});
+
 test("inferDesign learns repeated item CSS, separates variants and verifies the repair", async () => {
     const browser = await launchBrowser(loadPlaywright([process.cwd()]));
     try {

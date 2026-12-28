@@ -56,6 +56,33 @@ export function runVisualDetectors(ctx) {
     // A media-free page needs no per-label hit-stack walk. When media is
     // present, ask the browser only at points within its painted bounds.
     const media = [...ctx.lookup("img,video,canvas")].map(node=>ctx.getRect(node));
+    // Range rectangles survive clipping. A rolled-out label may still have
+    // a nonempty range in the viewport while none of its ink can be seen.
+    const clippedText = (element, text) => {
+        let positioned = false;
+        for (let node=element; node; node=node.parentElement) {
+            const style = getStyle(node);
+            if (style.display === "contents" || style.display === "inline") continue;
+            const clip = style.clipPath;
+            if (clip?.startsWith("inset(")) {
+                const sides = clip.slice(6,-1).split(" round ")[0].split(/\s+/);
+                const [top,right=top,bottom=top,left=right] = sides;
+                const percent = value=>value.endsWith("%") ? parseFloat(value) : NaN;
+                if (percent(top)+percent(bottom)>=100 || percent(left)+percent(right)>=100) return true;
+            }
+            // Absolute descendants can escape an intervening overflow box.
+            if (positioned && style.position !== "static") positioned = false;
+            if (!positioned && node!==document.body && node!==document.documentElement &&
+                (style.overflowX==="hidden" || style.overflowY==="hidden")) {
+                const box = getRect(node);
+                if (style.overflowX==="hidden" && (text.right<=box.left || text.left>=box.right)) return true;
+                if (style.overflowY==="hidden" && (text.bottom<=box.top || text.top>=box.bottom)) return true;
+            }
+            if (style.position==="fixed") break;
+            if (style.position==="absolute") positioned = true;
+        }
+        return false;
+    };
     // contrast-check: WCAG 2.0 text contrast against composited background color
     // plus apca-contrast (0.0.98G-4g) strictly on WCAG 2.0 blind spots (dark-mode reverse polarity & thin fonts)
     for (const element of allElements) {
@@ -102,6 +129,7 @@ export function runVisualDetectors(ctx) {
         const isLargeText = fontSize >= 24 || (fontSize >= 18.66 && fontWeight >= 700);
         const minWarning = isLargeText ? 3.0 : 4.5;
         const minCritical = isLargeText ? 2.0 : 2.5;
+        if (ratio < minWarning && clippedText(element,tightRect)) continue;
         if (ratio < minCritical) {
             findings.push({
                 kind: "contrast-check",
@@ -120,7 +148,7 @@ export function runVisualDetectors(ctx) {
             const absLc = Math.abs(lc);
             const isReversePolarityDark = bgY < txtY && fontSize < 18 && absLc < 45;
             const isThinFontGap = fontWeight <= 300 && fontSize <= 18 && absLc < 60;
-            if (isReversePolarityDark || isThinFontGap) {
+            if ((isReversePolarityDark || isThinFontGap) && !clippedText(element,tightRect)) {
                 warnings.push({
                     kind: "apca-contrast",
                     element: describeElement(element),
