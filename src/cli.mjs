@@ -114,6 +114,8 @@ const KNOWN_FLAGS = new Set([
     "--before",
     "--strict-warnings",
     "--slop-copy",
+    "--infer-design",
+    "--no-infer-design",
     "--no-slop-copy",
     "--a11y",
     "--no-a11y",
@@ -180,6 +182,8 @@ export function printUsage() {
         "  --before <path>         Previous PNG or proof folder to render diff-pair.png",
         "  --strict-warnings       Exit with code 1 on warnings as well as findings",
         "  --slop-copy             Warn on AI marketing clichés in headings/paragraphs (on in landing preset)",
+        "  --infer-design          Compare spacing, type and radii across repeated components",
+        "  --no-infer-design       Disable design inference from project config",
         "  --no-slop-copy          Disable slop-copy warnings (overrides landing preset)",
         "  --a11y                  Run opt-in axe-core accessibility audit (requires optional axe-core)",
         "  --no-a11y               Disable axe-core accessibility audit",
@@ -407,6 +411,9 @@ function parseArgumentsInternal(argv) {
         } else if (flag === "--strict-warnings") {
             options.strictWarnings = true;
             providedFlags.add("strictWarnings");
+        } else if (flag === "--infer-design" || flag === "--no-infer-design") {
+            options.inferDesign = flag === "--infer-design";
+            providedFlags.add("inferDesign");
         } else if (flag === "--slop-copy") {
             options.slopCopy = true;
             providedFlags.add("slopCopy");

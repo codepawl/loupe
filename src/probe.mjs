@@ -1,6 +1,7 @@
 import os from "node:os";
 import path from "node:path";
 import { runAxeAudit } from "./a11y.mjs";
+import { inferDesign } from "./design.mjs";
 import { collectSearchRoots, launchBrowser, loadPlaywright } from "./browser.mjs";
 import { checkPlatformWebfontFallback, createCdpAuditSession } from "./cdp-audits.mjs";
 import { enrichFindingsWithCssBlame } from "./css-blame.mjs";
@@ -672,6 +673,8 @@ async function probeViewport(browser, targetUrl, viewport, options, screenshotsD
         }
 
         const rawBaseResult = await inspectPageState(page, { slopCopy: Boolean(options.slopCopy), scroll: true });
+        const design = options.inferDesign ? await page.evaluate(inferDesign) : null;
+        if (design) rawBaseResult.warnings.push(...design.warnings);
         if (!ignoreRuleSet.has("stuck-loading-state")) {
             const loading = await checkLoading(page);
             if (loading) rawBaseResult.warnings.push(loading);
@@ -997,6 +1000,7 @@ async function probeViewport(browser, targetUrl, viewport, options, screenshotsD
             base: {
                 interactiveCount: baseResult.interactiveCount,
                 metrics: baseResult.metrics,
+                ...(design ? {designProfiles:design.profiles} : {}),
                 findingsTotal: baseResult.findingsTotal,
                 warningsTotal: baseResult.warningsTotal,
                 findings: baseResult.findings,

@@ -1,5 +1,6 @@
 import { setupRules, inspectRules, finalizeRules } from "./rules/runtime.mjs";
 import { trackEditor } from "./editor.mjs";
+import { inferDesign } from "./design.mjs";
 import { trackRows } from "./incremental.mjs";
 import { runAxeAudit } from "./a11y.mjs";
 import { collectSearchRoots } from "./browser.mjs";
@@ -101,6 +102,8 @@ async function runAudit(page, options, session) {
     if (local) await inspectRules(page,local,inspection,ignoreRuleSet);
     const findings = filterByIgnoreRules([...inspection.findings], ignoreRuleSet);
     const warnings = filterByIgnoreRules([...inspection.warnings], ignoreRuleSet);
+    const design = options.inferDesign ? await page.evaluate(inferDesign) : null;
+    if (design && !ignoreRuleSet.has("design-outlier")) warnings.push(...design.warnings);
     if (options.designChecks?.length && !ignoreRuleSet.has("design-value")) {
         warnings.push(...await page.evaluate(checkDesignValues,options.designChecks));
     }
@@ -206,6 +209,7 @@ async function runAudit(page, options, session) {
 
     return {
         url: probeShape.url,
+        ...(design ? {designProfiles:design.profiles} : {}),
         ...(inspection.focusDeferred ? { focusDeferred:true } : {}),
         passed,
         findings,

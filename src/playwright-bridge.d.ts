@@ -1,6 +1,7 @@
-import type { ProbeFinding, ProbeResult } from "./index.js";
+import type { DesignProfile, ProbeFinding, ProbeResult } from "./index.js";
 
 export interface AuditPageOptions {
+    inferDesign?: boolean;
     designChecks?: Array<{
         selector: string;
         property: "padding-left" | "padding-top" | "padding-right" | "padding-bottom" |
@@ -19,6 +20,7 @@ export interface AuditPageOptions {
 }
 
 export interface AuditPageReport {
+    designProfiles?: DesignProfile[];
     focusDeferred?: boolean;
     url: string;
     passed: boolean;

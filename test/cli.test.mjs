@@ -717,6 +717,8 @@ test("slopCopy flag, landing preset, and .louperc.json precedence", () => {
     assert.equal(parseArguments(["https://a.test", "--preset", "landing"]).slopCopy, true);
     assert.equal(parseArguments(["https://a.test", "--preset", "landing", "--no-slop-copy"]).slopCopy, false);
     assert.equal(parseArguments(["https://a.test", "--slop-copy"]).slopCopy, true);
+    assert.equal(parseArguments(["https://a.test", "--infer-design"]).inferDesign, true);
+    assert.equal(parseArguments(["https://a.test", "--infer-design", "--no-infer-design"]).inferDesign, false);
 
     const tempDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "loupe-slop-cfg-"));
     try {

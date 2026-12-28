@@ -49,6 +49,7 @@ export interface ProbeOptions {
     beforePath?: string;
     strictWarnings?: boolean;
     slopCopy?: boolean;
+    inferDesign?: boolean;
     a11y?: boolean;
     stress?: boolean;
     baselinePath?: string;
@@ -96,6 +97,7 @@ export interface ParsedArguments extends Omit<ProbeOptions, "browser" | "onProgr
     beforePath: string;
     strictWarnings: boolean;
     slopCopy: boolean;
+    inferDesign: boolean;
     a11y: boolean;
     stress: boolean;
     baselinePath: string;
@@ -135,6 +137,7 @@ export interface LoadedConfigFile {
     beforePath?: string;
     strictWarnings?: boolean;
     slopCopy?: boolean;
+    inferDesign?: boolean;
     a11y?: boolean;
     stress?: boolean;
     baselinePath?: string;
@@ -165,7 +168,17 @@ export interface RuleEvidence {
     viewport: [number, number];
 }
 
+export interface DesignProfile {
+    property: string;
+    expected: number;
+    unit: string;
+    count: number;
+    total: number;
+    example: string;
+}
+
 export interface ProbeFinding {
+    design?: { property: string; actual: number; expected: number; unit: string; count: number; total: number };
     evidence?: RuleEvidence;
     kind: string;
     element?: string;
@@ -277,6 +290,7 @@ export interface ViewportReport {
     base: {
         interactiveCount: number;
         metrics?: ProbeMetrics;
+        designProfiles?: DesignProfile[];
         findingsTotal: number;
         warningsTotal: number;
         findings: ProbeFinding[];

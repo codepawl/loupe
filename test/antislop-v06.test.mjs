@@ -17,6 +17,43 @@ async function withHtml(html, callback) {
     }
 }
 
+test("inferDesign learns repeated item CSS, separates variants and verifies the repair", async () => {
+    const browser = await launchBrowser(loadPlaywright([process.cwd()]));
+    try {
+        const page = await browser.newPage();
+        await page.setContent(`<!doctype html><style>
+          li{background:#eee;border-radius:8px;display:flex;gap:8px;padding:10px;font:16px/1.5 Arial}
+          li[aria-current]{padding:30px;font-size:24px}
+          </style><input aria-label="Filter"><ul>
+          ${"<li><b>A</b><span>Row</span></li>".repeat(5)}
+          <li aria-current="page">Selected</li><li hidden style="display:none">Hidden</li></ul>`);
+        await page.focus("input");
+        const options = {inferDesign:true,noReceipt:true};
+        const issues = report=>report.warnings.filter(w=>w.kind==="design-outlier");
+        const session = createIncrementalAudit(page,"input",options);
+        const seed = await session.scan();
+        assert.deepEqual(issues(seed),[]);
+        assert.ok(seed.designProfiles.some(profile=>profile.property==="column-gap" && profile.count===5 && profile.expected===8));
+        const rule = await page.addStyleTag({content:
+            "li:first-child{gap:20px;border-radius:20px}li:first-child span{font-size:22px}"});
+        const changed = await session.scan();
+        assert.deepEqual(issues(changed),issues(await auditPage(page,options)));
+        assert.deepEqual(issues(changed).map(w=>w.design.property).sort(),["border-radius","column-gap","font-size"]);
+        for (const warning of issues(changed)) {
+            assert.equal(warning.design.count,4);
+            assert.equal(await page.locator(warning.selector).count(),1);
+        }
+        assert.deepEqual(issues(await auditPage(page)),[]);
+        await rule.evaluate(node=>node.remove());
+        assert.deepEqual(issues(await session.scan()),[]);
+        await session.dispose();
+        await page.addStyleTag({content:"li:nth-child(-n+2){padding-left:25px}"});
+        assert.deepEqual(issues(await auditPage(page,options)),[]);
+    } finally {
+        await browser.close();
+    }
+});
+
 test("dashboard labels crossing a border and opt-in design values survive a CSS edit", async () => {
     const browser = await launchBrowser(loadPlaywright([process.cwd()]));
     try {

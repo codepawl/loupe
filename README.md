@@ -162,6 +162,19 @@ On smaller pages, loupe can recheck contrast after a vertical scroll from the ba
 
 The development version warns when two or more labels in the last row cross a rounded card's bottom border (`card-label-overflow`). One floating badge does not trigger this check.
 
+To infer styles from the current page, run `loupe --file index.html --infer-design --json`. You can also set `inferDesign: true` in the project config, MCP probe arguments, `auditPage` or `createIncrementalAudit`.
+
+loupe compares at least four visible peers with matching markup and classes, including labels in the same position inside repeated rows. At least 75% must agree. It skips selected controls and active animations. A single heading or a uniformly awkward design has no local counterexample.
+
+| Computed CSS | Minimum difference |
+| --- | --- |
+| Padding, flex or grid gap, line height | 4 px |
+| Font size | 2 px |
+| Font weight | 200 |
+| Uniform corner radius on a painted surface | 3 px |
+
+Each `design-outlier` warning includes the selector, measured and expected values, unit and vote counts in `design`. Read `designProfiles` on the Playwright report or a CLI viewport's `base` to inspect the supporting examples. These are suggestions. Review intentional exceptions before applying CSS. Inference is off by default and runs across the document on every enabled scan, including incremental scans.
+
 To check a project's CSS values, pass `designChecks` to `auditPage` or `createIncrementalAudit`.
 
 ```js
