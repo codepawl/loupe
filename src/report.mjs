@@ -1,5 +1,6 @@
 const FIX_HINTS = Object.freeze({
     "invisible-icon": "Check the SVG fill and stroke against the rendered button background.",
+    "connector-icon-overlap": "Start the connector below the icon and leave a gap before the first branch.",
     "svg-viewbox-clipped": "Expand the viewBox or move the artwork inside its bounds.",
     "icon-off-center": "Center the icon within the control and check asymmetric padding.",
     "stuck-scroll-lock": "Restore the original overflow and positioning when the dialog closes.",

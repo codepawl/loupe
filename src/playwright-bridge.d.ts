@@ -38,6 +38,13 @@ export interface LoupeFixture {
 }
 
 export declare function auditPage(page: unknown, options?: AuditPageOptions): Promise<AuditPageReport>;
+export declare function previewRepairs(page: unknown, options?: AuditPageOptions): Promise<{
+    before: AuditPageReport;
+    after: AuditPageReport;
+    edits: Array<{kind: string; selector: string; property: string; value: string}>;
+    verified: boolean;
+    undo(): Promise<void>;
+}>;
 
 export interface IncrementalAuditReport extends AuditPageReport {
     mode: "full" | "incremental";

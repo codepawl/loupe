@@ -178,6 +178,7 @@ export interface DesignProfile {
 }
 
 export interface ProbeFinding {
+    connector?: string;
     design?: { property: string; actual: number; expected: number; unit: string; count: number; total: number };
     evidence?: RuleEvidence;
     kind: string;
@@ -656,5 +657,5 @@ export function manageRules(options: {
     action: "dismiss" | "disable";
     template: LocalTemplate;
 }): LocalRuleStatus;
-export { auditPage, createIncrementalAudit, withLoupe } from "./playwright-bridge.js";
+export { auditPage, createIncrementalAudit, previewRepairs, withLoupe } from "./playwright-bridge.js";
 export type { AuditPageOptions, AuditPageReport, IncrementalAuditReport, LoupeFixture } from "./playwright-bridge.js";

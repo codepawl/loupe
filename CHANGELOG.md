@@ -4,6 +4,9 @@ Notable changes to `@codepawlhq/loupe` are recorded here.
 
 ## Unreleased
 
+- Detect SVG navigation connectors that cross the painted area of a separate icon. The finding identifies both the icon and the connector.
+- Add Playwright `previewRepairs` for reversible CSS changes to inferred styles, overflowing cards and simple SVG connectors. A second audit checks the edits and rolls back failed attempts.
+
 - Skip contrast warnings for text fully clipped by a collapsed CSS inset or a hidden overflow boundary. Partly visible labels still get checked.
 
 - Add `--infer-design` and the `inferDesign` option for CLI, MCP and Playwright. Inspect repeated components for inconsistent spacing, typography and corner radii without supplying target values.

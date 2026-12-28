@@ -1,6 +1,7 @@
 import { setupRules, inspectRules, finalizeRules } from "./rules/runtime.mjs";
 import { trackEditor } from "./editor.mjs";
 import { inferDesign } from "./design.mjs";
+import { tryRepairs } from "./repairs.mjs";
 import { trackRows } from "./incremental.mjs";
 import { runAxeAudit } from "./a11y.mjs";
 import { collectSearchRoots } from "./browser.mjs";
@@ -19,6 +20,47 @@ function filterByIgnoreRules(items, ignoreRuleSet) {
 
 export async function auditPage(page, options = {}) {
     return runAudit(page, options);
+}
+
+// Explicitly opt in to a reversible live preview. Ordinary audits never
+// enter this path. Reject new issues even if the overall count decreases.
+export async function previewRepairs(page, options = {}) {
+    const settings = {inferDesign:true,...options,noReceipt:true};
+    const before = await auditPage(page,settings);
+    const issues = report=>[...report.findings,...report.warnings];
+    const handle = await page.evaluateHandle(tryRepairs,issues(before));
+    let disposed = false;
+    const undo = async ()=>{
+        if (disposed) return;
+        disposed = true;
+        try {
+            await handle.evaluate(preview=>preview.undo());
+        } finally {
+            await handle.dispose();
+        }
+    };
+    try {
+        const edits = await handle.evaluate(preview=>preview.edits);
+        const after = await auditPage(page,settings);
+        const remaining = issues(after);
+        const key = item=>JSON.stringify([item.kind,item.selector,item.element,item.message]);
+        const original = new Map();
+        for (const item of issues(before)) original.set(key(item),(original.get(key(item)) ?? 0)+1);
+        const verified = edits.length>0 && remaining.length<issues(before).length &&
+            remaining.every(item=>{
+                const count = original.get(key(item));
+                if (!count) return false;
+                original.set(key(item),count-1);
+                return true;
+            }) &&
+            !edits.some(edit=>remaining.some(item=>item.kind===edit.kind &&
+                (item.connector || item.selector)===edit.selector));
+        if (!verified) await undo();
+        return {before,after,edits,verified,undo};
+    } catch (error) {
+        await undo();
+        throw error;
+    }
 }
 
 // Project choices, never inferred from arbitrary pages. Re-read every

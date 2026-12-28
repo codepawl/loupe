@@ -175,6 +175,24 @@ loupe compares at least four visible peers with matching markup and classes, inc
 
 Each `design-outlier` warning includes the selector, measured and expected values, unit and vote counts in `design`. Read `designProfiles` on the Playwright report or a CLI viewport's `base` to inspect the supporting examples. These are suggestions. Review intentional exceptions before applying CSS. Inference is off by default and runs across the document on every enabled scan, including incremental scans.
 
+In navigation, sidebars and lists, `connector-icon-overlap` flags a mostly vertical SVG connector crossing a separate icon. loupe samples the painted shapes in screen coordinates. Overlapping SVG bounds alone do not trigger a finding. This check covers positioned SVG overlays and icons 10 to 48 CSS pixels wide and tall. It skips masked and clip-path content.
+
+Use `previewRepairs` on a stable Playwright page to try inline styles. It enables design inference by default and can adjust inferred values, grow aligned cards together or shorten a simple vertical SVG path before its first bend. Ordinary audits leave these styles alone.
+
+```js
+import { previewRepairs } from "@codepawlhq/loupe/playwright";
+
+const preview = await previewRepairs(page, { strictWarnings: true });
+try {
+    console.log(preview.edits, preview.verified, preview.after.passed);
+    if (preview.verified) await page.screenshot({ path: "preview.png" });
+} finally {
+    await preview.undo();
+}
+```
+
+loupe runs a second audit and rolls back if a targeted issue remains or a new issue appears. `verified` means the edits passed that check. Other issues can remain, so inspect `after` before accepting a change. The preview only changes the open page. Review the result before editing source files.
+
 To check a project's CSS values, pass `designChecks` to `auditPage` or `createIncrementalAudit`.
 
 ```js

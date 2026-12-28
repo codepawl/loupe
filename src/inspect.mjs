@@ -11,6 +11,7 @@ import { runVisualDetectors } from "./detectors/visual.mjs";
 
 import { createReporter } from "./detectors/evidence.mjs";
 import { inspectIcons } from "./detectors/svg.mjs";
+import { inspectConnectors } from "./detectors/connectors.mjs";
 import { inspectCardsAndForms } from "./detectors/cards-and-forms.mjs";
 import { inspectTheme } from "./detectors/theme.mjs";
 import { inspectScroll } from "./detectors/scroll.mjs";
@@ -44,6 +45,7 @@ if (saved) {
     runSpacingDetectors(ctx);
     if (evalOptions.prepare) yield;
     (${inspectIcons.toString()})(ctx, report);
+    (${inspectConnectors.toString()})(ctx, report);
     if (memo) memo.core = {ctx, findings:ctx.findings.length, warnings:ctx.warnings.length, boxes:ctx.highlightBoxes.length};
 }
 let result = saved?.report;

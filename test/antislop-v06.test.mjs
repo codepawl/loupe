@@ -5,6 +5,88 @@ import path from "node:path";
 import test from "node:test";
 import { VIEWPORT_PRESETS, auditPage, createIncrementalAudit, buildVlmHandoff, formatAgentSummary, formatSummary, runProbe } from "../src/index.mjs";
 import { launchBrowser, loadPlaywright } from "../src/browser.mjs";
+import { previewRepairs } from "../src/index.mjs";
+
+test("navigation connectors must cross visible SVG ink, including during an editor scan", async () => {
+    const browser = await launchBrowser(loadPlaywright([process.cwd()]));
+    try {
+        const page = await browser.newPage();
+        await page.setContent(`<!doctype html><style>
+            body{margin:0;overflow:hidden}aside{position:absolute;top:20px;left:40px;width:230px;height:170px}
+            .glyph{position:absolute;left:20px;top:20px;width:24px;height:24px}
+            #rail{position:absolute;inset:0;pointer-events:none}
+            </style><input aria-label="Search"><aside>
+            <div><span><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24">
+            <path stroke="black" fill="none" stroke-width="2" d="M3 8L12 12L21 8M3 14L12 18L21 14"/>
+            </svg></span>Transactions</div>
+            <svg width="230" height="170" id="rail">
+            <path d="M32 30v42q0 6 6 6" fill="none" stroke="gray"/></svg></aside>`);
+        const options = {noReceipt:true};
+        const hits = report=>report.findings.filter(item=>item.kind==="connector-icon-overlap");
+        await page.focus("input");
+        const session = createIncrementalAudit(page,"input",options);
+        const original = await session.scan();
+        assert.equal(hits(original).length,1);
+        assert.equal(hits(original)[0].connector,"#rail > path");
+        const preview = await previewRepairs(page);
+        assert.ok(preview.verified);
+        assert.equal(hits(preview.after).length,0);
+        assert.equal(hits(await session.scan()).length,0);
+        assert.equal(await page.locator("#rail path").evaluate(node=>node.getBoundingClientRect().top),70);
+        await preview.undo();
+        assert.equal(hits(await session.scan()).length,1);
+        await session.dispose();
+        const path = page.locator("#rail path");
+        for (const [attribute,value] of [
+            ["d","M32 51v21q0 6 6 6"],["d","M32 41v31"],["stroke","none"],
+            ["stroke-opacity","0"],["stroke-dasharray","0 80"],["data-loupe-ignore","connector-icon-overlap"],
+        ]) {
+            const previous = await path.getAttribute(attribute);
+            await path.evaluate((node,[key,next])=>node.setAttribute(key,next),[attribute,value]);
+            assert.equal(hits(await auditPage(page,options)).length,0,attribute+"="+value);
+            await path.evaluate((node,[key,old])=>old===null ? node.removeAttribute(key) : node.setAttribute(key,old),[attribute,previous]);
+        }
+        await page.locator("aside").evaluate(node=>node.style.transform="scale(1.2)");
+        assert.equal(hits(await auditPage(page,options)).length,1);
+        const cover = await page.addStyleTag({content:".glyph{z-index:2;background:white}"});
+        assert.equal(hits(await auditPage(page,options)).length,0);
+        await cover.evaluate(node=>node.remove());
+        await page.locator(".glyph").evaluate(node=>node.style.opacity="0");
+        assert.equal(hits(await auditPage(page,options)).length,0);
+    } finally {
+        await browser.close();
+    }
+});
+
+test("repair preview rechecks peer sizes and restores inline styles", async () => {
+    const browser = await launchBrowser(loadPlaywright([process.cwd()]));
+    try {
+        const page = await browser.newPage();
+        await page.setContent(`<!doctype html><style>
+            article{height:80px;width:320px;border:1px solid;border-radius:12px}
+            section,footer{display:flex;gap:20px}footer{padding-top:70px;font:16px/20px Arial}
+            li{padding:14px;border-radius:8px;background:#eee;font-size:17px}
+            </style><section><article>One</article><article><footer><span>Income</span><span>Saved</span></footer></article></section>
+            <ul><li style="padding-left:32px;font-size:23px;border-radius:22px">Alpha</li>
+            <li>Beta</li><li>Gamma</li><li>Delta</li></ul>`);
+        const crowded = await page.content();
+        const rejected = await previewRepairs(page);
+        assert.equal(rejected.verified,false);
+        assert.equal(await page.content(),crowded);
+        await page.addStyleTag({content:"footer{padding-inline:14px}"});
+        const original = await page.content();
+        const trial = await previewRepairs(page);
+        assert.ok(trial.verified,trial.before.summary+"\n"+trial.after.summary);
+        assert.equal(trial.edits.length,5);
+        for (const edit of trial.edits) assert.equal(await page.locator(edit.selector).count(),1);
+        assert.ok(!trial.after.warnings.some(item=>["design-outlier","card-label-overflow"].includes(item.kind)));
+        await trial.undo();
+        await trial.undo();
+        assert.equal(await page.content(),original);
+    } finally {
+        await browser.close();
+    }
+});
 
 async function withHtml(html, callback) {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "loupe-antislop-v06-"));
