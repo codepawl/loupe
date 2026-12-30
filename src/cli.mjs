@@ -116,6 +116,8 @@ const KNOWN_FLAGS = new Set([
     "--slop-copy",
     "--infer-design",
     "--no-infer-design",
+    "--text-load",
+    "--no-text-load",
     "--no-slop-copy",
     "--a11y",
     "--no-a11y",
@@ -184,6 +186,8 @@ export function printUsage() {
         "  --slop-copy             Warn on AI marketing clichés in headings/paragraphs (on in landing preset)",
         "  --infer-design          Compare spacing, type and radii across repeated components",
         "  --no-infer-design       Disable design inference from project config",
+        "  --text-load             Warn on high text-to-visual ratio, wordy cards, or 3+ text-only card groups",
+        "  --no-text-load          Disable text-load warnings from project config",
         "  --no-slop-copy          Disable slop-copy warnings (overrides landing preset)",
         "  --a11y                  Run opt-in axe-core accessibility audit (requires optional axe-core)",
         "  --no-a11y               Disable axe-core accessibility audit",
@@ -414,6 +418,9 @@ function parseArgumentsInternal(argv) {
         } else if (flag === "--infer-design" || flag === "--no-infer-design") {
             options.inferDesign = flag === "--infer-design";
             providedFlags.add("inferDesign");
+        } else if (flag === "--text-load" || flag === "--no-text-load") {
+            options.textLoad = flag === "--text-load";
+            providedFlags.add("textLoad");
         } else if (flag === "--slop-copy") {
             options.slopCopy = true;
             providedFlags.add("slopCopy");

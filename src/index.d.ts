@@ -50,6 +50,7 @@ export interface ProbeOptions {
     strictWarnings?: boolean;
     slopCopy?: boolean;
     inferDesign?: boolean;
+    textLoad?: boolean;
     a11y?: boolean;
     stress?: boolean;
     baselinePath?: string;
@@ -98,6 +99,7 @@ export interface ParsedArguments extends Omit<ProbeOptions, "browser" | "onProgr
     strictWarnings: boolean;
     slopCopy: boolean;
     inferDesign: boolean;
+    textLoad: boolean;
     a11y: boolean;
     stress: boolean;
     baselinePath: string;
@@ -138,6 +140,7 @@ export interface LoadedConfigFile {
     strictWarnings?: boolean;
     slopCopy?: boolean;
     inferDesign?: boolean;
+    textLoad?: boolean;
     a11y?: boolean;
     stress?: boolean;
     baselinePath?: string;
@@ -285,6 +288,32 @@ export interface BaselineDiffSummary {
     viewports?: BaselineViewportDiff[];
 }
 
+export interface TextLoadLongParagraph {
+    words: number;
+    text: string;
+}
+
+export interface TextLoadCardGroup {
+    cards: number;
+    sample: string;
+}
+
+export interface TextLoadReport {
+    viewport: string;
+    firstViewportWords: number;
+    firstViewportVisuals: number;
+    pageWords: number;
+    visuals: number;
+    wordsPerVisual: number | null;
+    longParagraphs: TextLoadLongParagraph[];
+    cards: number;
+    textOnlyCards: number;
+    wordyCards: number;
+    repeatedCardGroups: TextLoadCardGroup[];
+    flags: string[];
+    verdict: "within budget" | "over budget";
+}
+
 export interface ViewportReport {
     viewport: string;
     runtimeErrors: RuntimeError[];
@@ -292,6 +321,7 @@ export interface ViewportReport {
         interactiveCount: number;
         metrics?: ProbeMetrics;
         designProfiles?: DesignProfile[];
+        textLoad?: TextLoadReport;
         findingsTotal: number;
         warningsTotal: number;
         findings: ProbeFinding[];
@@ -657,5 +687,13 @@ export function manageRules(options: {
     action: "dismiss" | "disable";
     template: LocalTemplate;
 }): LocalRuleStatus;
+export declare const TEXT_LOAD_BUDGET: Readonly<{
+    firstViewportWords: number;
+    paragraphWords: number;
+    cardWords: number;
+    wordsPerVisual: number;
+}>;
+export function measureTextLoad(budgetOverrides?: Partial<typeof TEXT_LOAD_BUDGET>): TextLoadReport;
+export function textLoadWarnings(report: TextLoadReport | null | undefined): ProbeWarning[];
 export { auditPage, createIncrementalAudit, previewRepairs, withLoupe } from "./playwright-bridge.js";
 export type { AuditPageOptions, AuditPageReport, IncrementalAuditReport, LoupeFixture } from "./playwright-bridge.js";

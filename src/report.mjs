@@ -98,6 +98,7 @@ const FIX_HINTS = Object.freeze({
     "focus-trap": "Use native <dialog>.showModal() or trap Tab/Shift+Tab inside the modal container.",
     "focus-visible": "Keep a visible :focus-visible outline or ring (for example outline or box-shadow).",
     "baseline-bloat": "Remove unnecessary controls, badges, or persistent chrome introduced since baseline.",
+    "text-load": "Show the thing or its shape instead of prose: keep first-viewport words <= 40, card body <= 12, and replace 3+ repeated text-only cards with real visuals.",
     "disclosure-sibling-shift": "Render disclosure content outside the horizontal row or align items-start.",
     "page-error": "Fix the uncaught runtime JavaScript exception.",
     "console-error": "Resolve the error logged to the browser console.",

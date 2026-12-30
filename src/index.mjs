@@ -24,6 +24,7 @@ export { startManagedServer } from "./serve.mjs";
 export { startStaticDirectoryServer, startStaticFileServer } from "./server.mjs";
 export { discoverStorybookStories, runStorybookProbe } from "./storybook.mjs";
 export { extractBreakpointViewports } from "./sweep.mjs";
+export { TEXT_LOAD_BUDGET, measureTextLoad, textLoadWarnings } from "./text-load.mjs";
 export { buildVlmHandoff } from "./vlm-handoff.mjs";
 export {
     addTasteEntry,
