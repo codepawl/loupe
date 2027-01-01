@@ -1400,3 +1400,55 @@ test("isVisible excludes links inside closed <details> while keeping <summary> v
         assert.equal(result.viewports[0].base.findings.some((item) => item.kind === "click-intercepted"), false, formatSummary(result));
     });
 });
+
+test("action-overload honors data-loupe-ignore", async () => {
+    const html = `<!doctype html>
+    <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <style>
+      body { margin: 0; padding: 24px; background: #fff; font-family: system-ui, sans-serif; }
+      .row { display: flex; gap: 12px; }
+      .cta { background: #111; color: #fff; border: 0; padding: 10px 16px; }
+    </style></head>
+    <body>
+      <div class="row" id="active"><button class="cta">Save</button><button class="cta">Publish</button></div>
+      <div class="row" id="ignored" data-loupe-ignore="action-overload"><button class="cta">Save</button><button class="cta">Publish</button></div>
+    </body></html>`;
+    await withHtml(html, async (filePath) => {
+        const result = await runProbe({ file: filePath, viewports: [VIEWPORT_PRESETS.desktop], crawl: false, noScreenshots: true });
+        const hits = result.viewports[0].base.warnings.filter((item) => item.kind === "action-overload");
+        assert.equal(hits.length, 1, JSON.stringify(hits));
+        assert.ok(hits[0].element.includes("#active"), JSON.stringify(hits));
+    });
+});
+
+test("Impeccable anti-slop DOM detectors flag slop and honor data-loupe-ignore", async () => {
+    const html = `<!doctype html>
+    <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <style>
+      body { margin: 0; padding: 24px; background: #fff; color: #111; font-family: system-ui, sans-serif; }
+      .grad { font-size: 32px; background-image: linear-gradient(90deg, #6366f1, #06b6d4); -webkit-background-clip: text; background-clip: text; color: transparent; -webkit-text-fill-color: transparent; } /* house-lint-disable-line ui/no-gradient-text -- fixture testing gradient-text-slop detector */
+      .sidetab { width: 240px; height: 48px; padding: 12px; border-left: 4px solid #6366f1; } /* house-lint-disable-line ui/no-accent-left-border -- fixture testing side-tab-border detector */
+      .outer { width: 320px; padding: 16px; border: 1px solid #d4d4d8; }
+      .inner { width: 240px; height: 80px; border: 1px solid #d4d4d8; padding: 12px; }
+      .tiny { font-size: 9px; }
+    </style></head>
+    <body>
+      <h1 class="grad">Gradient headline</h1>
+      <h1 class="grad" data-loupe-ignore="gradient-text-slop">Allowed gradient</h1>
+      <div class="sidetab">Callout card</div>
+      <div class="sidetab" data-loupe-ignore="side-tab-border">Allowed callout</div>
+      <div class="outer"><div class="inner">Nested panel</div></div>
+      <div class="outer" data-loupe-ignore="nested-card-borders"><div class="inner">Allowed panel</div></div>
+      <p class="tiny">Too small copy</p>
+      <p class="tiny" data-loupe-ignore="micro-text-floor">Allowed tiny</p>
+      <p class="normal" style="font-size: 14px">Readable copy</p>
+    </body></html>`;
+    await withHtml(html, async (filePath) => {
+        const result = await runProbe({ file: filePath, viewports: [VIEWPORT_PRESETS.desktop], crawl: false, noScreenshots: true });
+        const warns = result.viewports[0].base.warnings;
+        for (const kind of ["gradient-text-slop", "side-tab-border", "nested-card-borders", "micro-text-floor"]) {
+            const hits = warns.filter((item) => item.kind === kind);
+            assert.equal(hits.length, 1, `${kind}: ${JSON.stringify(hits)}`);
+        }
+    });
+});

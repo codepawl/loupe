@@ -272,11 +272,15 @@ export function runVisualDetectors(ctx) {
     });
     const reportedActionOverload = new WeakSet();
     for (const container of actionContainers) {
-        if (reportedActionOverload.has(container)) {
+        if (reportedActionOverload.has(container) || isRuleIgnoredOnElement(container, "action-overload")) {
             continue;
         }
         const directButtons = [...container.children].filter(
-            (child) => child.matches('button, [role="button"]') && isVisible(child) && !child.disabled
+            (child) =>
+                child.matches('button, [role="button"]') &&
+                isVisible(child) &&
+                !child.disabled &&
+                !isRuleIgnoredOnElement(child, "action-overload")
         );
         if (directButtons.length >= 8) {
             reportedActionOverload.add(container);
@@ -648,7 +652,7 @@ export function runVisualDetectors(ctx) {
         }
     }
 
-    // weak-hierarchy: inverted/flat H1, unreadable micro text (< 10px), or bad prose measure
+    // weak-hierarchy: inverted/flat H1 or bad prose measure (micro text < 11px handled by micro-text-floor)
     const firstHeading = allElements.find((element) => element.matches("h1"));
     const bodyParagraph = allElements.find(
         (element) => element.matches("p") && (element.innerText || element.textContent || "").trim().length >= 40
@@ -664,36 +668,25 @@ export function runVisualDetectors(ctx) {
             });
         }
     }
-    let microTextCount = 0;
-    for (const element of ctx.select("p, li, td, button, input, label")) {
+    for (const element of ctx.select("p")) {
         const directText = ctx.directText(element);
-        if (directText.length < 6) {
+        if (directText.length < 140) {
             continue;
         }
         const fontSize = parseFloat(getStyle(element).fontSize) || 16;
-        if (fontSize < 10 && microTextCount < 5) {
-            microTextCount += 1;
+        const rect = getRect(element);
+        if (rect.width > fontSize * 65) {
             warnings.push({
                 kind: "weak-hierarchy",
                 element: describeElement(element),
-                message: `Very small text size (${fontSize}px < 10px minimum readability)`,
+                message: `Paragraph measure is too wide (${Math.round(rect.width)}px > ${Math.round(fontSize * 65)}px for ${Math.round(fontSize)}px font)`,
             });
-        }
-        if (element.matches("p") && directText.length >= 140) {
-            const rect = getRect(element);
-            if (rect.width > fontSize * 65) {
-                warnings.push({
-                    kind: "weak-hierarchy",
-                    element: describeElement(element),
-                    message: `Paragraph measure is too wide (${Math.round(rect.width)}px > ${Math.round(fontSize * 65)}px for ${Math.round(fontSize)}px font)`,
-                });
-            } else if (rect.width < 120 && countTextLines(element) >= 4) {
-                warnings.push({
-                    kind: "weak-hierarchy",
-                    element: describeElement(element),
-                    message: `Paragraph column is crushed narrow (${Math.round(rect.width)}px across ${countTextLines(element)} lines)`,
-                });
-            }
+        } else if (rect.width < 120 && countTextLines(element) >= 4) {
+            warnings.push({
+                kind: "weak-hierarchy",
+                element: describeElement(element),
+                message: `Paragraph column is crushed narrow (${Math.round(rect.width)}px across ${countTextLines(element)} lines)`,
+            });
         }
     }
 
@@ -1288,5 +1281,116 @@ export function runVisualDetectors(ctx) {
             box: boxOf(getRect(targetChild)),
             message: `Decorative left accent borders detected (${reasonLabel}); use uniform neutral framing or typography instead`,
         });
+    }
+
+    // Impeccable rendered-DOM anti-slop detectors (warnings, all respect data-loupe-ignore)
+    const hasFourSidedVisibleBorder = (style) => {
+        const sides = [
+            [parseFloat(style.borderTopWidth) || 0, style.borderTopStyle, style.borderTopColor],
+            [parseFloat(style.borderRightWidth) || 0, style.borderRightStyle, style.borderRightColor],
+            [parseFloat(style.borderBottomWidth) || 0, style.borderBottomStyle, style.borderBottomColor],
+            [parseFloat(style.borderLeftWidth) || 0, style.borderLeftStyle, style.borderLeftColor],
+        ];
+        return sides.every(([w, st, col]) => w >= 0.9 && st !== "none" && st !== "hidden" && !isClearColor(col));
+    };
+    const isCardLike = (el) => {
+        if (el.matches('body, html, input, select, textarea, button, table, thead, tbody, tr, td, th, dialog, [role="dialog"], [role="menu"], [role="listbox"], [role="tooltip"]')) {
+            return false;
+        }
+        const rect = getRect(el);
+        if (rect.width < 120 || rect.height < 60) {
+            return false;
+        }
+        return hasFourSidedVisibleBorder(getStyle(el));
+    };
+    const reportedNestedCards = new WeakSet();
+    for (const element of allElements) {
+        if (!isVisible(element)) {
+            continue;
+        }
+        const style = getStyle(element);
+        const rect = getRect(element);
+        const directText = ctx.directText(element);
+
+        // gradient-text-slop: background-clip: text with gradient background and transparent text fill (skip animated working shimmers)
+        if (
+            directText.length >= 2 &&
+            !isRuleIgnoredOnElement(element, "gradient-text-slop") &&
+            !(typeof element.getAnimations === "function" && element.getAnimations().some((a) => a.playState === "running")) &&
+            ((style.backgroundClip || "").includes("text") || (style.webkitBackgroundClip || "").includes("text")) &&
+            (style.backgroundImage || "").includes("gradient(")
+        ) {
+            const fillRgba = parseRgba(style.webkitTextFillColor || style.color);
+            const textRgba = parseRgba(style.color);
+            if ((fillRgba && fillRgba[3] < 0.15) || (textRgba && textRgba[3] < 0.15)) {
+                warnings.push({
+                    kind: "gradient-text-slop",
+                    element: describeElement(element),
+                    selector: buildCssSelector(element),
+                    box: boxOf(rect),
+                    message: "Gradient text fill detected; use solid high-contrast ink instead",
+                });
+            }
+        }
+
+        // side-tab-border: single box with thick colored left border and hairline/no border on other 3 sides
+        if (
+            rect.width >= 80 &&
+            rect.height >= 28 &&
+            !element.matches('blockquote, nav, [role="alert"], [aria-current="page"], [aria-selected="true"]') &&
+            !isRuleIgnoredOnElement(element, "side-tab-border")
+        ) {
+            const lw = parseFloat(style.borderLeftWidth) || 0;
+            const tw = parseFloat(style.borderTopWidth) || 0;
+            const rw = parseFloat(style.borderRightWidth) || 0;
+            const bw = parseFloat(style.borderBottomWidth) || 0;
+            const lRgba = parseRgba(style.borderLeftColor);
+            if (lw >= 3 && style.borderLeftStyle !== "none" && tw <= 1.5 && rw <= 1.5 && bw <= 1.5 && lRgba && lRgba[3] >= 0.4) {
+                warnings.push({
+                    kind: "side-tab-border",
+                    element: describeElement(element),
+                    selector: buildCssSelector(element),
+                    box: boxOf(rect),
+                    message: `Thick side-tab left border (${Math.round(lw)}px) detected; separate with whitespace or tonal surface instead`,
+                });
+            }
+        }
+
+        // nested-card-borders: bordered card inside another bordered card
+        if (!reportedNestedCards.has(element) && !isRuleIgnoredOnElement(element, "nested-card-borders") && isCardLike(element)) {
+            let ancestor = element.parentElement;
+            while (ancestor && ancestor !== document.body && ancestor !== document.documentElement) {
+                if (!isRuleIgnoredOnElement(ancestor, "nested-card-borders") && isCardLike(ancestor)) {
+                    reportedNestedCards.add(element);
+                    warnings.push({
+                        kind: "nested-card-borders",
+                        element: describeElement(element),
+                        selector: buildCssSelector(element),
+                        box: boxOf(rect),
+                        message: `Bordered container nested inside bordered ${describeElement(ancestor)}; flatten the inner layer with tonal fill or whitespace`,
+                    });
+                    break;
+                }
+                ancestor = ancestor.parentElement;
+            }
+        }
+
+        // micro-text-floor: visible readable text under 11px outside code/svg/sub/sup
+        if (
+            directText.length >= 3 &&
+            !element.closest("code, pre, kbd, samp, svg, script, style, sub, sup") &&
+            !isRuleIgnoredOnElement(element, "micro-text-floor")
+        ) {
+            const fs = parseFloat(style.fontSize);
+            if (Number.isFinite(fs) && fs > 0 && fs < 11) {
+                warnings.push({
+                    kind: "micro-text-floor",
+                    element: describeElement(element),
+                    selector: buildCssSelector(element),
+                    box: boxOf(rect),
+                    message: `Text size ${fs.toFixed(1)}px is below the 11px legibility floor`,
+                });
+            }
+        }
     }
 }

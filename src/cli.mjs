@@ -154,7 +154,7 @@ export function printUsage() {
         "  loupe mcp",
         "",
         "Examples:",
-        "  npx @codepawlhq/loupe http://127.0.0.1:5173",
+        "  loupe http://127.0.0.1:5173 --format agent",
         "  loupe https://codepawl.com https://an.codepawl.com --format agent",
         "  loupe http://127.0.0.1:5173 --daemon --format agent",
         "",

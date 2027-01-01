@@ -248,7 +248,7 @@ export function buildVariantReviewHtml({
 <title>${escapeHtml(title)}</title>
 <style>
   * { box-sizing: border-box; }
-  html, body { margin: 0; padding: 0; background: #111114; color: #f4f4f5; font-family: Inter, ui-sans-serif, system-ui, -apple-system, sans-serif; }
+  html, body { margin: 0; padding: 0; background: #111114; color: #f4f4f5; font-family: 'Pawl Sans', ui-sans-serif, system-ui, -apple-system, sans-serif; }
   .stage { min-height: 100vh; display: flex; flex-direction: column; align-items: center; padding: 20px 20px 128px; }
   .meta { width: 100%; max-width: 1440px; display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 14px; font-size: 13px; color: #a1a1aa; }
   .meta strong { color: #f4f4f5; font-weight: 500; }
@@ -257,7 +257,7 @@ export function buildVariantReviewHtml({
   .frame.zoom-native img { max-width: none; }
   .command { width: 100%; max-width: 1440px; margin-top: 14px; padding: 10px 12px; border-radius: 8px; background: rgba(255,255,255,0.06); color: #e4e4e7; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-x: auto; white-space: nowrap; }
   .picker { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 2px; padding: 4px; border-radius: 999px; background: rgba(17,17,20,0.92); box-shadow: 0 0 0 1px rgba(255,255,255,0.12) inset, 0 10px 28px rgba(0,0,0,0.45); backdrop-filter: blur(12px); }
-  .picker button { border: 0; background: transparent; color: rgba(255,255,255,0.62); font: 500 13px/1 Inter, ui-sans-serif, system-ui, sans-serif; height: 30px; padding: 0 12px; border-radius: 999px; cursor: pointer; white-space: nowrap; }
+  .picker button { border: 0; background: transparent; color: rgba(255,255,255,0.62); font: 500 13px/1 'Pawl Sans', ui-sans-serif, system-ui, sans-serif; height: 30px; padding: 0 12px; border-radius: 999px; cursor: pointer; white-space: nowrap; }
   .picker button:hover { color: #ffffff; }
   .picker button[data-active="true"] { background: rgba(255,255,255,0.16); color: #ffffff; }
   .picker .sep { width: 1px; height: 16px; margin: 0 4px; background: rgba(255,255,255,0.16); }
